@@ -434,8 +434,8 @@ impl Context {
         handle: &Texture,
         data: &[u8],
         size: Size,
-        x: u16,
-        y: u16,
+        x: u32,
+        y: u32,
     ) -> Result<(), GpuError> {
         let (texture, device) = self.texture_entry(handle)?;
         texture.upload_sub_region(gpu, device, data, size, x, y)

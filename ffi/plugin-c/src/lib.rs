@@ -12,6 +12,7 @@
 
 mod convert;
 pub mod expression;
+mod extension;
 mod layer;
 mod program;
 mod projection;
@@ -27,3 +28,11 @@ pub use source::{
     invalidate_source_region_with_completion, invalidate_source_tile, invalidate_source_tile_with_completion,
     register_source_type_with_queue,
 };
+
+/// Returns the current monotonic clock timestamp in nanoseconds on the same
+/// epoch as plugin [`mln_plugin::FrameInfo::time_point_ns`].
+#[must_use]
+pub fn clock_now_ns() -> i64 {
+    // SAFETY: `mln_clock_now_ns` has no preconditions.
+    unsafe { sys::mln_clock_now_ns() }
+}

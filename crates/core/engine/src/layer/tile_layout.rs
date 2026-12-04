@@ -184,6 +184,10 @@ pub struct Built {
     /// The buckets, and each layer's.
     pub(crate) buckets: LayoutBuckets,
     pub(crate) feature_index: FeatureIndexBuilder,
+    /// Style images depended on during build (e.g. plugin `depend_on_image`).
+    pub(crate) image_dependencies: ImageDependencies,
+    /// Missing images observed by `["image", ...]` expressions during build.
+    pub(crate) unavailable_images: UnavailableImages,
 }
 
 /// Builds the layouts of the groups that can need glyphs
@@ -248,8 +252,12 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
 /// each in group order.
 pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &Resolved) -> Result<Built, Error> {
     let Discovered { groups, mut filter_groups, dependencies: _ } = discovered;
-    let mut built =
-        Built { buckets: LayoutBuckets::default(), feature_index: FeatureIndexBuilder::new(input.data.cloned()) };
+    let mut built = Built {
+        buckets: LayoutBuckets::default(),
+        feature_index: FeatureIndexBuilder::new(input.data.cloned()),
+        image_dependencies: ImageDependencies::default(),
+        unavailable_images: UnavailableImages::new(),
+    };
     let Some(data) = input.data else {
         return Ok(built);
     };
@@ -289,12 +297,19 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
         if layout.needs_resources() {
             waiting.push(layout);
         } else {
-            layout.build(None, &tile_layers, &mut built, &bucket_parameters, first_load)?;
+            layout.build(None, &tile_layers, &mut built, &bucket_parameters, input.available_images, first_load)?;
         }
     }
 
     for layout in waiting {
-        layout.build(Some(resolved), &tile_layers, &mut built, &bucket_parameters, first_load)?;
+        layout.build(
+            Some(resolved),
+            &tile_layers,
+            &mut built,
+            &bucket_parameters,
+            input.available_images,
+            first_load,
+        )?;
     }
     built.buckets.shrink_to_fit();
     Ok(built)

@@ -138,8 +138,8 @@ async function setup(module) {
   const layerName = bytesView(
     new TextEncoder().encode("test.web-plugin-layer"),
   );
-  const desc = alloc(44, 4);
-  view().setUint32(desc + 0, 44, true);
+  const desc = alloc(48, 4);
+  view().setUint32(desc + 0, 48, true);
   view().setUint32(desc + 4, layerName.data, true);
   view().setUint32(desc + 8, layerName.size, true);
   view().setUint32(desc + 12, 2, true); // MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES

@@ -54,6 +54,12 @@ pub trait Router: Send + Sync {
     fn route(&self, style: &Style, routes: &mut Routes);
 }
 
+impl Router for &'static dyn Router {
+    fn route(&self, style: &Style, routes: &mut Routes) {
+        (**self).route(style, routes);
+    }
+}
+
 /// What the routers declare for the frames of a style: the shared targets,
 /// and the layers routed into them.
 #[derive(Default)]
@@ -92,7 +98,7 @@ pub(crate) struct Routing {
 impl Routing {
     /// What `routers` route of `style`, whose layers are at their index in
     /// `indexes`.
-    pub(crate) fn of(routers: &[&'static dyn Router], style: &Style, indexes: &HashMap<String, usize>) -> Routing {
+    pub(crate) fn of(routers: &[Arc<dyn Router>], style: &Style, indexes: &HashMap<String, usize>) -> Routing {
         let mut routes = Routes::default();
         for router in routers {
             router.route(style, &mut routes);

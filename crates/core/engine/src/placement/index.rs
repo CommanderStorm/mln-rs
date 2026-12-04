@@ -3,6 +3,7 @@
 //! for, which rendered-feature queries of the placement find.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use glam::{DVec2, Vec2};
 use mln_style::feature::{GeometryCoordinate, GeometryCoordinates};
@@ -18,6 +19,20 @@ use crate::map::MapMode;
 use crate::query::feature_index::{FeatureIndex, IndexedSubfeature};
 use crate::tile::OverscaledTileID;
 use crate::worker::job::SourceKey;
+
+/// Allocates a globally unique non-zero `bucket_instance_id` shared across all
+/// placement participants (`SymbolPlacement` and `DynamicPlacement`) so their
+/// [`RetainedQueryData`] entries never collide in [`CollisionIndex`].
+#[must_use]
+pub fn next_bucket_instance_id() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        if id != 0 {
+            return id;
+        }
+    }
+}
 
 /// How far the grid reaches past each edge of the viewport, in pixels.
 /// Shapes that cross into the viewport change what shows near its edge, so

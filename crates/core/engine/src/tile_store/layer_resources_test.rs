@@ -88,7 +88,9 @@ fn layer_type(name: &'static str) -> (&'static DynamicLayerType, Arc<TextLayer>)
             attribute: None,
             paint_lays_out: false,
             resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 0 }),
+            transitions: false,
         }],
+        reports_content_elevation: false,
     })
     .unwrap();
     let handler = Arc::new(TextLayer { decoded: Mutex::default(), png_bytes: sample_png() });

@@ -14,3 +14,10 @@ pub(crate) extern "C" fn mln_c_version() -> u32 {
 pub(crate) extern "C" fn mln_supported_render_backend_mask() -> mln_render_backend_flags {
     crate::gpu_device::supported_backend_mask()
 }
+
+/// `mln_clock_now_ns()`: current monotonic timestamp in nanoseconds on the
+/// same epoch as plugin `mln_plugin_frame_info.time_point_ns`.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_clock_now_ns() -> i64 {
+    mln_style::time::clock_now_ns()
+}

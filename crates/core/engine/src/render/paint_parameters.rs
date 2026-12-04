@@ -390,7 +390,9 @@ impl<'a> PaintParameters<'a> {
             composites_with_frame_depth: self.composites_with_frame_depth,
             ground: self.ground.clone(),
             time_point: self.time_point,
+            placement_fade: self.symbol_fade_change,
             collision_shapes: self.collision_shapes,
+            clip_depth: self.context.caps().clip_depth,
             into: if self.drape_tile.is_some() { DrawsInto::Drape { lit: self.drape_lit } } else { DrawsInto::Map },
         }
     }

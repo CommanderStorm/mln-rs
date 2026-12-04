@@ -84,12 +84,17 @@ pub struct LayerFrame<'a> {
     /// The frame's time, from the host's clock; `None` in still modes, which
     /// have no clock and show transitions and animations as ended.
     pub time_point: Option<Instant>,
+    /// Fade progress since the last placement commit (`[0.0, 1.0]`, `1.0` in
+    /// still modes and drapes).
+    pub placement_fade: f32,
     /// The shapes the frame's placement tested, while a layer the frame
     /// draws reads them ([`Evaluation::reads_collision_shapes`]); empty
     /// otherwise.
     ///
     /// [`Evaluation::reads_collision_shapes`]: crate::layer::render_layer::Evaluation::reads_collision_shapes
     pub collision_shapes: &'a [TestedShape],
+    /// The backend's clip-space depth convention (`ZeroToOne` or `NegativeOneToOne`).
+    pub clip_depth: crate::camera::ClipDepthRange,
     pub(crate) into: DrawsInto,
 }
 

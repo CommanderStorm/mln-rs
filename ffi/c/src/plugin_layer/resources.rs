@@ -363,7 +363,7 @@ fn to_texture_format(fmt: mln_plugin_texture_format) -> Result<TextureFormat, Er
     }
 }
 
-fn to_channel_type(ty: mln_plugin_texture_channel_type) -> Result<TextureChannelDataType, Error> {
+pub(crate) fn to_channel_type(ty: mln_plugin_texture_channel_type) -> Result<TextureChannelDataType, Error> {
     match ty {
         MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE => Ok(TextureChannelDataType::UnsignedByte),
         MLN_PLUGIN_TEXTURE_CHANNEL_HALF_FLOAT => Ok(TextureChannelDataType::HalfFloat),
@@ -678,6 +678,69 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_write_texture(
     })
 }
 
+/// `mln_plugin_resources_write_texture_region()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_resources_write_texture_region(
+    res: *mut mln_plugin_resources,
+    texture: *const mln_plugin_texture,
+    data: mln_buffer_view,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        // SAFETY: caller's contract.
+        let texture = unsafe { arg::<CTexture>(texture, "texture must not be null") }?;
+        // SAFETY: caller's contract.
+        let bytes = unsafe { buffer::bytes(data, "data") }?;
+        res.with_result(|r| {
+            r.write_texture_region(&texture.inner, bytes, x, y, Size::new(width, height))
+                .map_err(|e| Error::failed(format!("write_texture_region failed: {e}")))
+        })
+    })
+}
+
+/// `mln_plugin_texture_clone()`.
+///
+/// # Safety
+///
+/// `texture` is null or a valid owned handle pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_texture_clone(
+    texture: *const mln_plugin_texture,
+) -> *mut mln_plugin_texture {
+    value_call(core::ptr::null_mut(), || {
+        // SAFETY: caller's contract.
+        let Some(texture) = (unsafe { texture.cast::<CTexture>().as_ref() }) else {
+            return core::ptr::null_mut();
+        };
+        Box::into_raw(Box::new(CTexture { inner: texture.inner.clone() })).cast()
+    })
+}
+
+/// `mln_plugin_texture_id()`.
+///
+/// # Safety
+///
+/// `texture` is null or a valid owned handle pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_texture_id(texture: *const mln_plugin_texture) -> u64 {
+    value_call(0, || {
+        // SAFETY: caller's contract.
+        let Some(texture) = (unsafe { texture.cast::<CTexture>().as_ref() }) else {
+            return 0;
+        };
+        texture.inner.id()
+    })
+}
+
 /// `mln_plugin_resources_create_target()`.
 ///
 /// # Safety
@@ -718,6 +781,53 @@ pub(crate) unsafe extern "C" fn mln_plugin_target_texture(target: *const mln_plu
             return core::ptr::null_mut();
         };
         Box::into_raw(Box::new(CTexture { inner: target.inner.texture().clone() })).cast()
+    })
+}
+
+/// `mln_plugin_target_set_size()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_target_set_size(
+    target: *const mln_plugin_target,
+    res: *mut mln_plugin_resources,
+    width: u32,
+    height: u32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let target = unsafe { arg::<CTarget>(target, "target must not be null") }?;
+        // SAFETY: caller's contract.
+        let res = unsafe { arg::<CResources>(res, "res must not be null") }?;
+        res.with_result(|r| {
+            target.inner.set_size(r, Size::new(width, height));
+            Ok(())
+        })
+    })
+}
+
+/// `mln_plugin_target_holds()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_target_holds(
+    target: *const mln_plugin_target,
+    res: *const mln_plugin_resources,
+) -> bool {
+    value_call(false, || {
+        // SAFETY: caller's contract.
+        let Some(target) = (unsafe { target.cast::<CTarget>().as_ref() }) else {
+            return false;
+        };
+        // SAFETY: caller's contract.
+        let Some(res) = (unsafe { res.cast::<CResources>().as_ref() }) else {
+            return false;
+        };
+        res.with_result(|r| Ok(target.inner.holds(r))).unwrap_or(false)
     })
 }
 

@@ -16,7 +16,7 @@ use mln_style::color::Color;
 use mln_style::expression::Dependency;
 use mln_style::layer::{ErasedLayerStyle, LayerStyle, PaintSet, SourceKind, StyleLayerType};
 use mln_style::time::Instant;
-use mln_style::types::{LayerBlendType, VisibilityType};
+use mln_style::types::{LayerBlendType, TranslateAnchorType, VisibilityType};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 use smallvec::SmallVec;
 
@@ -26,6 +26,7 @@ use crate::draw::draws::{DrawOrder, Draws, Group, LayerFrame, LendAt, Lent};
 use crate::draw::resources::Resources;
 use crate::draw::store::Texture;
 use crate::geo::ScreenCoordinate;
+use crate::image::image_store::ImageStore;
 use crate::layer::bucket::ErasedBucket;
 use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_drawing::{ChangedBuckets, TileMap};
@@ -33,6 +34,7 @@ use crate::layer::layer_resource::{DrawResourceRef, HeldResources};
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer, entry};
 use crate::layer::tile_input::input::Find;
 use crate::layer::tile_input::{TileData, TileInput};
+use crate::placement::Overlap;
 use crate::query::feature_index::{Hit, QueryRegion};
 use crate::render::paint_parameters::PaintParameters;
 use crate::render::pass::RenderPass;
@@ -218,7 +220,7 @@ pub struct LayerUpdateParameters<'a> {
     /// What each of the source's render tiles shows, at its index.
     pub(crate) contents: &'a [Option<TileContent<'a>>],
     /// The images of the style.
-    pub images: &'a crate::image::image_store::ImageStore,
+    pub images: &'a ImageStore,
     /// The tiles of the frame's layers, as their updates find them, which
     /// the update adds the layer's to: those the encode draws.
     pub(crate) found: &'a mut Vec<FoundTile>,
@@ -339,6 +341,33 @@ impl<T: StyleLayerType> LayerValues<T> {
     }
 }
 
+/// Per-frame placement parameters for a dynamic layer whose
+/// `participates_in_placement` is `true`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynamicPlacementParams {
+    pub overlap: Overlap,
+    pub ignore_placement: bool,
+    pub pitch_with_map: bool,
+    pub rotate_with_map: bool,
+    pub translate_px: [f32; 2],
+    pub translate_anchor: TranslateAnchorType,
+    pub box_scale: f32,
+}
+
+impl Default for DynamicPlacementParams {
+    fn default() -> Self {
+        DynamicPlacementParams {
+            overlap: Overlap::Never,
+            ignore_placement: false,
+            pitch_with_map: false,
+            rotate_with_map: false,
+            translate_px: [0.0, 0.0],
+            translate_anchor: TranslateAnchorType::Map,
+            box_scale: 1.0,
+        }
+    }
+}
+
 /// What a layer's evaluation says of how it draws with its values.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Evaluation {
@@ -369,6 +398,13 @@ pub struct Evaluation {
     ///
     /// [`LayerFrame::collision_shapes`]: crate::draw::draws::LayerFrame::collision_shapes
     pub reads_collision_shapes: bool,
+    /// Whether the layer's composite blend mode reads the backdrop behind it.
+    pub reads_backdrop: bool,
+    /// Whether the layer uses a non-normal composite blend mode.
+    pub blends: bool,
+    /// Placement parameters for a placing dynamic layer (`None` skips
+    /// placement for this frame).
+    pub placement: Option<DynamicPlacementParams>,
 }
 
 impl Evaluation {
@@ -382,6 +418,9 @@ impl Evaluation {
         needs_repaint: false,
         repaint_at: None,
         reads_collision_shapes: false,
+        reads_backdrop: false,
+        blends: false,
+        placement: None,
     };
     /// The layer draws, translucent.
     pub const TRANSLUCENT: Evaluation = Evaluation { draws: true, drapes_by_zoom: true, ..Evaluation::NONE };
@@ -997,6 +1036,7 @@ pub trait RenderLayer {
         parameters: &mut PaintParameters<'_>,
         source: Option<FrameSourceTiles<'_>>,
         targets: &mut SharedTargets,
+        images: &ImageStore,
     );
 
     /// How the layer meets terrain ([`Layer::TERRAIN`]).
@@ -1047,6 +1087,7 @@ pub trait RenderLayer {
         source: Option<FrameSourceTiles<'_>>,
         drape: DrapeTile<'_>,
         draws: &mut Draws,
+        images: &ImageStore,
     );
 
     /// Records that the buckets in `changed` changed, for the tiles whose
@@ -1245,6 +1286,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         parameters: &mut PaintParameters<'_>,
         source: Option<FrameSourceTiles<'_>>,
         targets: &mut SharedTargets,
+        _images: &ImageStore,
     ) {
         let stands = L::TERRAIN.stands() && parameters.ground.is_some();
         self.use_projection_variant(ProjectionVariant::new(parameters.view.is_globe(), stands));
@@ -1308,6 +1350,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         source: Option<FrameSourceTiles<'_>>,
         drape: DrapeTile<'_>,
         draws: &mut Draws,
+        _images: &ImageStore,
     ) {
         // Only a layer that drapes builds the code of its draws in a drape.
         if !L::TERRAIN.drapes() {

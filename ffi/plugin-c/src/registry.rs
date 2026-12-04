@@ -1,9 +1,12 @@
 //! Safe RAII wrappers for `mln_registry_builder` and `mln_registry` (`registry.h`).
 
-use mln_plugin::{ExpressionPlugin, LayerPlugin, ProjectionPlugin, Result, SourcePlugin};
+use mln_plugin::{
+    ExpressionPlugin, LayerPlugin, PluginRegistrar, ProjectionPlugin, Result, SourcePlugin, StyleMember, TargetRouter,
+};
 
 use crate::convert::{check_diagnostic, new_diagnostic};
 use crate::expression::register_expression_function;
+use crate::extension::{register_member, register_router};
 use crate::layer::register_layer_type;
 use crate::projection::register_projection;
 use crate::source::{register_source_type, register_source_type_with_queue};
@@ -69,6 +72,18 @@ impl RegistryBuilder {
         Ok(self)
     }
 
+    /// Registers a custom style extension [`StyleMember`] on this builder.
+    pub fn register_member<M: StyleMember>(&mut self, member: M) -> Result<&mut Self> {
+        register_member(self.raw, member)?;
+        Ok(self)
+    }
+
+    /// Registers a custom shared-target [`TargetRouter`] on this builder.
+    pub fn register_router<R: TargetRouter>(&mut self, router: R) -> Result<&mut Self> {
+        register_router(self.raw, router)?;
+        Ok(self)
+    }
+
     /// Consumes this builder and returns the built immutable [`Registry`].
     pub fn build(self) -> Result<Registry> {
         let mut raw_reg = sys::MLN_HANDLE_NULL;
@@ -83,6 +98,23 @@ impl RegistryBuilder {
     #[must_use]
     pub const fn raw(&self) -> sys::mln_registry_builder {
         self.raw
+    }
+}
+
+impl PluginRegistrar for RegistryBuilder {
+    fn add_layer_plugin<P: LayerPlugin>(&mut self, plugin: P) -> Result<()> {
+        self.register_layer(plugin)?;
+        Ok(())
+    }
+
+    fn add_member_plugin<M: StyleMember>(&mut self, member: M) -> Result<()> {
+        self.register_member(member)?;
+        Ok(())
+    }
+
+    fn add_router_plugin<R: TargetRouter>(&mut self, router: R) -> Result<()> {
+        self.register_router(router)?;
+        Ok(())
     }
 }
 

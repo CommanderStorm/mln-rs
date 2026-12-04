@@ -1,14 +1,12 @@
-//! How an image-process layer's operations become the passes it draws, each
-//! a sample of its input through a kernel, then pointwise operations.
+//! How an image-process layer's evaluated operations become the passes it
+//! draws, each a sample of its input through a kernel, then pointwise
+//! operations.
 
 use std::sync::Arc;
 
-use mln_gfx::Size;
-use mln_style::color::Color;
-use mln_style::expression::{EvaluationContext, ValueConverter};
-use mln_style::property::value::PropertyValue;
+use mln_plugin::Color;
 
-use crate::members::Operation;
+use crate::members::Combine;
 use crate::program::ImageProcessUBO;
 
 /// The most taps a blur takes each side of a texel, each between two
@@ -20,6 +18,29 @@ const MAX_OPS: usize = 8;
 
 /// A blur's reach, in standard deviations.
 const REACH: f32 = 3.0;
+
+/// Width and height in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Size {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl Size {
+    pub(crate) const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+}
+
+/// One operation evaluated at the current frame's zoom/camera/global state.
+#[derive(Clone, Debug)]
+pub(crate) enum EvaluatedOperation {
+    Blur { size: f32 },
+    Threshold { cutoff: f32 },
+    Color { value: Color },
+    Opacity { value: f32 },
+    Combine { target: Arc<str>, mode: Combine },
+}
 
 /// One pass of a frame's processing.
 #[derive(Debug)]
@@ -50,37 +71,31 @@ impl Pass {
     }
 }
 
-/// `value` at `zoom`, or `default` where it is undefined.
-fn at<T: Clone + ValueConverter>(value: &PropertyValue<T>, zoom: f64, default: T) -> T {
-    match value {
-        PropertyValue::Undefined => default,
-        PropertyValue::Constant(value) => value.clone(),
-        PropertyValue::Expression(expression) => expression.evaluate(&EvaluationContext::new(zoom), default),
-    }
+fn premultiplied(color: Color) -> [f32; 4] {
+    [color.r * color.a, color.g * color.a, color.b * color.a, color.a]
 }
 
-/// The passes that apply `operations` at `zoom` to a texture of `frame`'s
-/// size, whose logical pixels are `logical`, the last drawing at `frame`'s
-/// size. Scratch passes draw at logical pixels at most.
-pub(crate) fn plan(operations: &[Operation], zoom: f64, frame: Size, logical: Size) -> Vec<Pass> {
+/// The passes that apply `operations` to a texture of `frame`'s size, whose
+/// logical pixels are `logical`, the last drawing at `frame`'s size. Scratch
+/// passes draw at logical pixels at most.
+pub(crate) fn plan(operations: &[EvaluatedOperation], frame: Size, logical: Size) -> Vec<Pass> {
     let mut passes: Vec<Pass> = Vec::new();
     let has_room = |pass: &Pass| pass.ops() < MAX_OPS;
     for operation in operations {
         match operation {
-            Operation::Blur { size } => blur(&mut passes, at(size, zoom, 0.0).clamp(0.0, 64.0), frame, logical),
-            Operation::Threshold { cutoff } => {
-                let cutoff = at(cutoff, zoom, 128.0).clamp(0.0, 255.0) / 255.0;
+            EvaluatedOperation::Blur { size } => blur(&mut passes, size.clamp(0.0, 64.0), frame, logical),
+            EvaluatedOperation::Threshold { cutoff } => {
+                let cutoff = cutoff.clamp(0.0, 255.0) / 255.0;
                 last(&mut passes, frame, has_room).push(1.0, cutoff, [0.0; 4]);
             }
-            Operation::Color { value } => {
-                let color = at(value, zoom, Color::white());
-                last(&mut passes, frame, has_room).push(2.0, 0.0, color.to_premultiplied());
+            EvaluatedOperation::Color { value } => {
+                last(&mut passes, frame, has_room).push(2.0, 0.0, premultiplied(*value));
             }
-            Operation::Opacity { value } => {
-                let opacity = at(value, zoom, 1.0).clamp(0.0, 1.0);
+            EvaluatedOperation::Opacity { value } => {
+                let opacity = value.clamp(0.0, 1.0);
                 last(&mut passes, frame, has_room).push(3.0, opacity, [0.0; 4]);
             }
-            Operation::Combine { target, mode } => {
+            EvaluatedOperation::Combine { target, mode } => {
                 let free = |pass: &Pass| has_room(pass) && pass.other.as_ref().is_none_or(|other| other == target);
                 let pass = last(&mut passes, frame, free);
                 pass.other = Some(Arc::clone(target));
@@ -166,11 +181,6 @@ mod tests {
     use approx::assert_abs_diff_eq;
 
     use super::*;
-    use crate::members::Combine;
-
-    fn constant(value: f32) -> PropertyValue<f32> {
-        PropertyValue::Constant(value)
-    }
 
     fn sizes(passes: &[Pass]) -> Vec<(u32, u32)> {
         passes.iter().map(|pass| (pass.size.width, pass.size.height)).collect()
@@ -182,11 +192,11 @@ mod tests {
     #[test]
     fn pointwise_operations_draw_in_one_pass_at_the_frames_size() {
         let operations = [
-            Operation::Threshold { cutoff: constant(51.0) },
-            Operation::Opacity { value: constant(0.5) },
-            Operation::Combine { target: "other".into(), mode: Combine::Max },
+            EvaluatedOperation::Threshold { cutoff: 51.0 },
+            EvaluatedOperation::Opacity { value: 0.5 },
+            EvaluatedOperation::Combine { target: "other".into(), mode: Combine::Max },
         ];
-        let passes = plan(&operations, 0.0, FRAME, LOGICAL);
+        let passes = plan(&operations, FRAME, LOGICAL);
         assert_eq!(sizes(&passes), [(200, 100)]);
         let block = &passes[0].block;
         assert_eq!(block.texel, [1.0 / 200.0, 1.0 / 100.0, 3.0, 0.0]);
@@ -198,8 +208,8 @@ mod tests {
 
     #[test]
     fn a_blur_draws_along_each_axis_at_logical_pixels_and_the_operations_after_it_join_the_last() {
-        let operations = [Operation::Blur { size: constant(2.0) }, Operation::Threshold { cutoff: constant(128.0) }];
-        let passes = plan(&operations, 0.0, FRAME, LOGICAL);
+        let operations = [EvaluatedOperation::Blur { size: 2.0 }, EvaluatedOperation::Threshold { cutoff: 128.0 }];
+        let passes = plan(&operations, FRAME, LOGICAL);
         assert_eq!(sizes(&passes), [(100, 50), (200, 100)]);
         // Along x, from the frame's texels: 4 of them a logical pixel's 2.
         assert_eq!(passes[0].block.blur[..3], [1.0 / 200.0, 0.0, 6.0]);
@@ -215,7 +225,7 @@ mod tests {
         // 0.04 logical pixels are 0.04 texels along y, whose neighbors'
         // weights underflow; at 1e-23 the square of the deviation does.
         for size in [0.04, 1e-23] {
-            let passes = plan(&[Operation::Blur { size: constant(size) }], 0.0, FRAME, LOGICAL);
+            let passes = plan(&[EvaluatedOperation::Blur { size }], FRAME, LOGICAL);
             assert_eq!(passes[1].block.blur[2..], [0.0, 1.0], "only the center, wholly, at {size}");
             for pass in &passes {
                 assert!(pass.block.taps.as_flattened().iter().all(|value| value.is_finite()), "at {size}");
@@ -225,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_wide_blur_runs_on_its_input_halved() {
-        let passes = plan(&[Operation::Blur { size: constant(40.0) }], 0.0, FRAME, LOGICAL);
+        let passes = plan(&[EvaluatedOperation::Blur { size: 40.0 }], FRAME, LOGICAL);
         // 40 logical pixels are 80 of the frame's, then 40, then 20 texels:
         // 60 a side at three deviations.
         assert_eq!(sizes(&passes), [(100, 50), (50, 25), (50, 25), (200, 100)]);
@@ -235,11 +245,11 @@ mod tests {
     #[test]
     fn a_second_target_to_combine_with_starts_a_pass() {
         let operations = [
-            Operation::Combine { target: "a".into(), mode: Combine::Multiply },
-            Operation::Combine { target: "a".into(), mode: Combine::Over },
-            Operation::Combine { target: "b".into(), mode: Combine::Under },
+            EvaluatedOperation::Combine { target: "a".into(), mode: Combine::Multiply },
+            EvaluatedOperation::Combine { target: "a".into(), mode: Combine::Over },
+            EvaluatedOperation::Combine { target: "b".into(), mode: Combine::Under },
         ];
-        let passes = plan(&operations, 0.0, FRAME, LOGICAL);
+        let passes = plan(&operations, FRAME, LOGICAL);
         assert_eq!(sizes(&passes), [(200, 100), (200, 100)]);
         assert_eq!(passes[0].other.as_deref(), Some("a"));
         assert_eq!(passes[0].block.texel[2], 2.0);
@@ -248,7 +258,7 @@ mod tests {
 
     #[test]
     fn no_operations_copy_the_source() {
-        let passes = plan(&[Operation::Blur { size: constant(0.0) }], 0.0, FRAME, LOGICAL);
+        let passes = plan(&[EvaluatedOperation::Blur { size: 0.0 }], FRAME, LOGICAL);
         assert_eq!(sizes(&passes), [(200, 100)]);
         let texel = [1.0 / 200.0, 0.01, 0.0, 0.0];
         assert_eq!(passes[0].block, ImageProcessUBO { texel, ..ImageProcessUBO::default() });

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use common::CMapHost;
 use mln_plugin::{
     EvaluateCx, EvaluatedLayer, Evaluation, ImageAlpha, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
-    PropertyDesc, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceUse, Result, TerrainMode, TileBuildCx,
-    TileCx, TileGeometryBuilder, TileOrder, WeakResource,
+    PropertyDesc, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceUse, Result, TileBuildCx, TileCx,
+    TileGeometryBuilder, WeakResource,
 };
 use mln_plugin_c::RegistryBuilder;
 use parking_lot::Mutex;
@@ -45,10 +45,8 @@ impl LayerPlugin for ModelPlugin {
         LayerDesc {
             name: "org.maplibre.test-model-layer",
             input: LayerInput::GeometryTiles,
-            tile_order: TileOrder::ById,
-            terrain_mode: TerrainMode::Flat,
-            is_volume: false,
             properties: PROPERTIES,
+            ..LayerDesc::default()
         }
     }
 
@@ -177,10 +175,8 @@ impl LayerPlugin for LayoutPlugin {
         LayerDesc {
             name: "org.maplibre.test-layout-model-layer",
             input: LayerInput::GeometryTiles,
-            tile_order: TileOrder::ById,
-            terrain_mode: TerrainMode::Flat,
-            is_volume: false,
             properties: LAYOUT_PROPERTIES,
+            ..LayerDesc::default()
         }
     }
 
@@ -289,10 +285,8 @@ impl LayerPlugin for PaintResourcePlugin {
         LayerDesc {
             name: "org.maplibre.test-paint-resource-layer",
             input: LayerInput::Frame,
-            tile_order: TileOrder::ById,
-            terrain_mode: TerrainMode::Flat,
-            is_volume: false,
             properties: PAINT_PROPERTIES,
+            ..LayerDesc::default()
         }
     }
 
@@ -349,4 +343,146 @@ fn paint_resources_cross_the_c_abi() {
     host.render_still();
     assert_eq!(*record.decoded.lock(), [(21, "asset://puck.txt".to_owned())]);
     assert_eq!(record.seen_paint.lock().last(), Some(&Some("paint:puck".to_owned())));
+}
+
+type PreparedEntry = (Option<String>, Option<Vec<u8>>);
+
+#[derive(Default)]
+struct ComposedRecord {
+    build_count: Mutex<usize>,
+    layout_image_names: Mutex<Vec<Option<String>>>,
+    prepared: Mutex<Vec<PreparedEntry>>,
+}
+
+struct ComposedPlugin {
+    record: Arc<ComposedRecord>,
+}
+
+struct ComposedInstance {
+    record: Arc<ComposedRecord>,
+}
+
+const COMPOSED_PROPERTIES: &[PropertyDesc<'static>] =
+    &[PropertyDesc::resource_kind("model", "", ResourceUse::LAYOUT.union(ResourceUse::DRAW), 9)];
+
+impl LayerPlugin for ComposedPlugin {
+    type Instance = ComposedInstance;
+
+    fn desc(&self) -> LayerDesc<'_> {
+        LayerDesc {
+            name: "org.maplibre.test-layout-and-style-image-layer",
+            input: LayerInput::GeometryTiles,
+            properties: COMPOSED_PROPERTIES,
+            reads_style_images: true,
+            ..LayerDesc::default()
+        }
+    }
+
+    fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<ComposedInstance> {
+        Ok(ComposedInstance { record: Arc::clone(&self.record) })
+    }
+
+    fn decode_resource(&self, cx: &ResourceDecodeCx<'_>, out: &mut ResourceBuilder<'_>) -> Result<()> {
+        out.set_layout(cx.bytes())?;
+        out.add_buffer(b"composed-mesh")?;
+        Ok(())
+    }
+
+    fn build_tile_geometry(&self, cx: &mut TileBuildCx<'_>, out: &mut TileGeometryBuilder<'_>) -> Result<()> {
+        *self.record.build_count.lock() += 1;
+        for i in 0..cx.feature_count() {
+            cx.load_feature(i)?;
+            let _ = cx.eval_draw_resource(0, 0, true)?;
+            let image_name = cx.eval_layout_resource(0, 0, true)?.map(|r| String::from_utf8(r.bytes.to_vec()).unwrap());
+            if let Some(name) = &image_name {
+                cx.depend_on_image(name)?;
+                out.set_metadata(name.as_bytes())?;
+            }
+            self.record.layout_image_names.lock().push(image_name);
+        }
+        Ok(())
+    }
+}
+
+impl LayerInstance for ComposedInstance {
+    type TileResources = ();
+
+    fn evaluate(&mut self, _cx: EvaluateCx<'_>) -> Evaluation {
+        Evaluation::passes(RenderPasses::TRANSLUCENT)
+    }
+
+    fn prepare(&mut self, cx: &mut mln_plugin::PrepareCx<'_, ()>, _out: &mut mln_plugin::Draws<'_>) {
+        if let Some(tile) = cx.tile(0) {
+            let draw = tile.resource(0).map(|r| String::from_utf8(r.buffer(0).unwrap_or(&[]).to_vec()).unwrap());
+            let pixels = cx.style_image_pixels("badge-icon").map(<[u8]>::to_vec);
+            self.record.prepared.lock().push((draw, pixels));
+        }
+    }
+}
+
+#[test]
+fn layout_resources_compose_with_reads_style_images() {
+    let assets = tempfile::tempdir().expect("tempdir");
+    std::fs::write(assets.path().join("manifest.txt"), "badge-icon").expect("write manifest");
+
+    let record = Arc::new(ComposedRecord::default());
+    let mut builder = RegistryBuilder::new().expect("RegistryBuilder::new");
+    builder.register_builtins().expect("register_builtins");
+    builder.register_layer(ComposedPlugin { record: Arc::clone(&record) }).expect("register_layer");
+    let registry = builder.build().expect("build registry");
+
+    let host = CMapHost::with_asset_path(&registry, 64, 64, assets.path().to_str().expect("UTF-8 path"));
+    host.set_style_json(
+        r#"{
+  "version": 8,
+  "center": [0, 0],
+  "zoom": 0,
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          { "type": "Feature", "properties": {},
+            "geometry": { "type": "Point", "coordinates": [0, 0] } }
+        ]
+      }
+    }
+  },
+  "layers": [
+    { "id": "composed", "type": "org.maplibre.test-layout-and-style-image-layer", "source": "points",
+      "layout": { "model": "asset://manifest.txt" } }
+  ]
+}"#,
+    );
+
+    let px_v1 = [10u8, 20, 30, 255];
+    host.set_style_image("badge-icon", 1, 1, &px_v1, 1.0, false);
+    host.render_still();
+
+    assert_eq!(
+        record.layout_image_names.lock().last(),
+        Some(&Some("badge-icon".to_owned())),
+        "build_tile_geometry must observe resolved layout resources even when reads_style_images is true"
+    );
+    assert_eq!(record.prepared.lock().last(), Some(&(Some("composed-mesh".to_owned()), Some(px_v1.to_vec()))));
+    let builds_v1 = *record.build_count.lock();
+
+    // Same-size update exposes new pixels in prepare() without forcing relayout.
+    let px_v2 = [90u8, 80, 70, 255];
+    host.set_style_image("badge-icon", 1, 1, &px_v2, 1.0, false);
+    host.render_still();
+    assert_eq!(record.prepared.lock().last(), Some(&(Some("composed-mesh".to_owned()), Some(px_v2.to_vec()))));
+
+    // Changing dimensions of the depended style image must trigger tile relayout
+    // (still seeing the resolved layout resource) and expose the new pixels.
+    let px_v3 = [
+        1u8, 2, 3, 255, 4, 5, 6, 255, // row 0
+        7, 8, 9, 255, 10, 11, 12, 255, // row 1
+    ];
+    host.set_style_image("badge-icon", 2, 2, &px_v3, 1.0, false);
+    host.render_still();
+    assert!(*record.build_count.lock() > builds_v1, "changing depended style image dimensions must trigger relayout");
+    assert_eq!(record.layout_image_names.lock().last(), Some(&Some("badge-icon".to_owned())));
+    assert_eq!(record.prepared.lock().last(), Some(&(Some("composed-mesh".to_owned()), Some(px_v3.to_vec()))));
 }

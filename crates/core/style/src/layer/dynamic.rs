@@ -101,10 +101,32 @@ impl DynamicDefault {
     }
 
     /// Whether a paint property of this type can be bound as a vertex attribute
-    /// in dynamic paint binders (`Float` or `Color`).
+    /// in dynamic paint binders (`Float`, `Color`, `Vec2`, `Rotation`, `Enum`,
+    /// or `Bool`).
     #[must_use]
     pub fn supports_paint_binder(&self) -> bool {
-        matches!(self, DynamicDefault::Float(_) | DynamicDefault::Color(_))
+        matches!(
+            self,
+            DynamicDefault::Float(_)
+                | DynamicDefault::Color(_)
+                | DynamicDefault::Vec2(_)
+                | DynamicDefault::Rotation(_)
+                | DynamicDefault::Enum { .. }
+                | DynamicDefault::Bool(_)
+        )
+    }
+
+    /// Whether a paint property of this type transitions by default.
+    #[must_use]
+    pub fn default_transitions(&self) -> bool {
+        matches!(
+            self,
+            DynamicDefault::Float(_)
+                | DynamicDefault::Color(_)
+                | DynamicDefault::Vec2(_)
+                | DynamicDefault::LatLng(_)
+                | DynamicDefault::Rotation(_)
+        )
     }
 
     /// An undefined [`DynamicPropertyValue`] matching this default's type.
@@ -269,8 +291,9 @@ pub struct DynamicPropertyDesc {
     /// Whether the property accepts feature-dependent expressions.
     pub data_driven: bool,
     pub default: DynamicDefault,
-    /// Shader vertex attribute name for dynamic paint binders; valid only on
-    /// `Paint` + `data_driven` + (`Float` | `Color`).
+    /// Shader vertex attribute name for dynamic paint binders; valid on
+    /// `Paint` + `data_driven` + (`Float` | `Color` | `Vec2` | `Rotation` |
+    /// `Enum` | `Bool`).
     pub attribute: Option<&'static str>,
     /// Whether any change to this paint property requires tile relayout.
     pub paint_lays_out: bool,
@@ -278,6 +301,8 @@ pub struct DynamicPropertyDesc {
     /// `String` layout property of a geometry layer whose empty value names
     /// no file.
     pub resource: Option<ResourceSpec>,
+    /// Whether this paint property interpolates across style transitions.
+    pub transitions: bool,
 }
 
 impl DynamicPropertyDesc {
@@ -296,6 +321,9 @@ impl DynamicPropertyDesc {
 pub struct DynamicLayerDesc {
     pub info: LayerTypeInfo,
     pub properties: Vec<DynamicPropertyDesc>,
+    /// Whether tile buckets for this layer report content elevation for
+    /// high-pitch tile cover and LOD horizons.
+    pub reports_content_elevation: bool,
 }
 
 /// Why a [`DynamicLayerDesc`] failed validation.
@@ -402,7 +430,7 @@ pub fn validate_dynamic_layer_desc(desc: &DynamicLayerDesc) -> Result<(), Dynami
             if !prop.default.supports_paint_binder() {
                 return Err(DynamicLayerError::InvalidAttribute {
                     property: prop.name.to_owned(),
-                    reason: "attributes are only supported on Float and Color paint properties",
+                    reason: "attributes are not supported on String or LatLng paint properties",
                 });
             }
             if !attributes.insert(attr) {
@@ -445,6 +473,8 @@ fn validate_resource(desc: &DynamicLayerDesc, prop: &DynamicPropertyDesc) -> Res
         "layout resource properties need a geometry layer"
     } else if prop.attribute.is_some() || prop.paint_lays_out {
         "resource properties take no attribute and don't lay out paint"
+    } else if prop.transitions {
+        "resource properties do not support transitions"
     } else {
         return Ok(());
     };
@@ -459,6 +489,7 @@ pub struct DynamicStyleLayerType {
     layout_properties: Vec<DynamicPropertyDesc>,
     /// `(name, scope, scope_slot)` sorted by `name`.
     by_name: Vec<(&'static str, PropertyScope, usize)>,
+    reports_content_elevation: bool,
     self_ref: OnceLock<&'static Self>,
 }
 
@@ -501,6 +532,7 @@ impl DynamicStyleLayerType {
             paint_properties,
             layout_properties,
             by_name,
+            reports_content_elevation: desc.reports_content_elevation,
             self_ref: OnceLock::new(),
         }));
         let _ = leaked.self_ref.set(leaked);
@@ -517,6 +549,7 @@ impl DynamicStyleLayerType {
                 paint_properties: Vec::new(),
                 layout_properties: Vec::new(),
                 by_name: Vec::new(),
+                reports_content_elevation: false,
                 self_ref: OnceLock::new(),
             })
         })
@@ -1043,6 +1076,11 @@ impl DynamicEvaluated {
         self.as_vec2().map(|v| v.evaluate(context))
     }
 
+    #[must_use]
+    pub fn evaluate_rotation(&self, context: &EvaluationContext<'_>) -> Option<Rotation> {
+        self.as_rotation().map(|v| v.evaluate(context))
+    }
+
     /// Evaluates a string property against a feature context (for `hit()`).
     #[must_use]
     pub fn evaluate_string(&self, context: &EvaluationContext<'_>) -> Option<String> {
@@ -1220,11 +1258,10 @@ impl DynamicLayerStyle {
         let values = self
             .paint
             .iter()
-            .zip(self.dynamic_type().paint_properties())
+            .zip(&self.layer_type.paint_properties)
             .map(|(prop, desc)| match prior_iter.next() {
-                // A file doesn't fade into another: a URL switches at once.
-                Some(p) if desc.resource.is_none() => prop.transitioned(parameters, p),
-                Some(_) | None => prop.untransitioned(),
+                Some(p) if desc.transitions => prop.transitioned(parameters, p),
+                _ => prop.untransitioned(),
             })
             .collect();
         DynamicUnevaluatedPaint { values }
@@ -1356,6 +1393,10 @@ impl ErasedLayerStyle for DynamicLayerStyle {
 
     fn content_elevation(&self) -> Option<&PropertyValue<f32>> {
         None
+    }
+
+    fn reports_bucket_elevation(&self) -> bool {
+        self.layer_type.reports_content_elevation
     }
 
     fn layer_type(&self) -> &'static dyn ErasedStyleLayerType {
@@ -1546,6 +1587,7 @@ mod tests {
     use crate::time::Instant;
 
     fn prop(name: &'static str, scope: PropertyScope, default: DynamicDefault) -> DynamicPropertyDesc {
+        let transitions = default.default_transitions();
         DynamicPropertyDesc {
             name,
             scope,
@@ -1554,6 +1596,7 @@ mod tests {
             attribute: None,
             paint_lays_out: false,
             resource: None,
+            transitions,
         }
     }
 
@@ -1561,6 +1604,7 @@ mod tests {
         DynamicLayerDesc {
             info: LayerTypeInfo { name: "test:dynamic", source: SourceKind::Geometry, from_json: true },
             properties,
+            reports_content_elevation: false,
         }
     }
 
@@ -1580,6 +1624,7 @@ mod tests {
                 attribute: None,
                 paint_lays_out: false,
                 resource: None,
+                transitions: true,
             })
             .collect();
         let resource = |scope, default| DynamicPropertyDesc {
@@ -1589,12 +1634,13 @@ mod tests {
         };
         let invalid_resource = |reason| DynamicLayerError::InvalidResource { property: "model".to_owned(), reason };
 
-        let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 19] = [
+        let cases: [(&str, DynamicLayerDesc, DynamicLayerError); 20] = [
             (
                 "empty layer name",
                 DynamicLayerDesc {
                     info: LayerTypeInfo { name: "", source: SourceKind::None, from_json: true },
                     properties: vec![],
+                    reports_content_elevation: false,
                 },
                 DynamicLayerError::EmptyLayerName,
             ),
@@ -1672,7 +1718,7 @@ mod tests {
                 }]),
                 DynamicLayerError::InvalidAttribute {
                     property: "label".to_owned(),
-                    reason: "attributes are only supported on Float and Color paint properties",
+                    reason: "attributes are not supported on String or LatLng paint properties",
                 },
             ),
             (
@@ -1735,6 +1781,7 @@ mod tests {
                 DynamicLayerDesc {
                     info: LayerTypeInfo { name: "test:dynamic", source: SourceKind::Raster, from_json: true },
                     properties: vec![resource(PropertyScope::Layout, DynamicDefault::String(""))],
+                    reports_content_elevation: false,
                 },
                 invalid_resource("layout resource properties need a geometry layer"),
             ),
@@ -1745,6 +1792,15 @@ mod tests {
                     ..resource(PropertyScope::Layout, DynamicDefault::String(""))
                 }]),
                 invalid_resource("resource properties take no attribute and don't lay out paint"),
+            ),
+            (
+                "resource with transitions enabled",
+                base_desc(vec![DynamicPropertyDesc {
+                    data_driven: false,
+                    transitions: true,
+                    ..resource(PropertyScope::Paint, DynamicDefault::String(""))
+                }]),
+                invalid_resource("resource properties do not support transitions"),
             ),
         ];
 
@@ -1788,6 +1844,7 @@ mod tests {
                     },
                     prop("l-size", PropertyScope::Layout, DynamicDefault::Float(8.0)),
                 ],
+                reports_content_elevation: false,
             })
             .unwrap()
         })
@@ -1907,6 +1964,7 @@ mod tests {
                 resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 3 }),
                 ..prop("model", PropertyScope::Paint, DynamicDefault::String(""))
             }],
+            reports_content_elevation: false,
         })
         .unwrap();
         let registry = registry_with(layer_type);
@@ -2027,5 +2085,71 @@ mod tests {
         let f_bad = StubGeometryTileFeature::new(props_bad);
         let ctx_bad = EvaluationContext::with_zoom_feature(0.0, Some(&f_bad));
         assert_eq!(eval_end.get(7).and_then(|v| v.evaluate_enum_index(&ctx_bad, &variants, 0)), Some(0));
+    }
+
+    #[test]
+    fn transitions_disabled_snaps_immediately_and_reports_content_elevation() {
+        let layer_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
+            info: LayerTypeInfo { name: "test:snap-and-elev", source: SourceKind::Geometry, from_json: true },
+            properties: vec![
+                DynamicPropertyDesc {
+                    name: "snap-val",
+                    scope: PropertyScope::Paint,
+                    data_driven: false,
+                    default: DynamicDefault::Float(0.0),
+                    attribute: None,
+                    paint_lays_out: false,
+                    resource: None,
+                    transitions: false,
+                },
+                DynamicPropertyDesc {
+                    name: "smooth-val",
+                    scope: PropertyScope::Paint,
+                    data_driven: false,
+                    default: DynamicDefault::Float(0.0),
+                    attribute: None,
+                    paint_lays_out: false,
+                    resource: None,
+                    transitions: true,
+                },
+            ],
+            reports_content_elevation: true,
+        })
+        .unwrap();
+        let registry = registry_with(layer_type);
+        let style_a = Style::from_json(
+            &registry,
+            r#"{"version":8,"sources":{},"layers":[{"id":"l","type":"test:snap-and-elev","source":"s","paint":{"snap-val":0,"smooth-val":0}}]}"#,
+        )
+        .unwrap();
+        let style_b = Style::from_json(
+            &registry,
+            r#"{"version":8,"sources":{},"layers":[{"id":"l","type":"test:snap-and-elev","source":"s","paint":{"snap-val":100,"smooth-val":100}}]}"#,
+        )
+        .unwrap();
+        let layer_a = style_a.layer("l").unwrap();
+        assert!(layer_a.style().reports_bucket_elevation());
+
+        let dyn_a = DynamicLayerStyle::recover(layer_a.style()).unwrap();
+        let dyn_b = DynamicLayerStyle::recover(style_b.layer("l").unwrap().style()).unwrap();
+
+        let t0 = Instant::now();
+        let default_eval = layer_type.default_evaluated_paint();
+        let mut uneval = dyn_a.untransitioned_paint();
+        let eval_t0 = uneval.evaluate_with_previous(layer_type, &eval_params(t0), &default_eval);
+
+        let trans_params = TransitionParameters {
+            now: Some(t0),
+            transition: TransitionOptions::with_duration(Duration::from_millis(1000)),
+            global_state_change: None,
+        };
+        let mut transitioned = dyn_b.transitioned_paint(&trans_params, uneval);
+        let eval_mid =
+            transitioned.evaluate_with_previous(layer_type, &eval_params(t0 + Duration::from_millis(500)), &eval_t0);
+        // `snap-val` has transitions: false, so it snaps to 100 immediately.
+        assert_eq!(eval_mid.get(0).and_then(DynamicEvaluated::uniform_float), Some(100.0));
+        // `smooth-val` interpolates to ~50 at midpoint.
+        let smooth_mid = eval_mid.get(1).and_then(DynamicEvaluated::uniform_float).unwrap();
+        assert!((smooth_mid - 50.0).abs() < 1.0, "expected midpoint near 50, got {smooth_mid}");
     }
 }

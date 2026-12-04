@@ -2,7 +2,6 @@
 //! programs, tile-worker geometry layout, GPU draw submission, and hit-testing.
 
 use core::ptr::NonNull;
-use std::sync::LazyLock;
 
 use mln_engine::MapMode;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
@@ -25,30 +24,16 @@ use crate::generated::types::{
 };
 
 pub(crate) mod context;
+pub(crate) mod extension;
 pub(crate) mod layer;
 pub(crate) mod program;
 pub(crate) mod query;
 pub(crate) mod resources;
 
-/// Process-wide reference instant used to convert `mln_style::time::Instant`
-/// into signed nanosecond offsets across the C ABI.
-static TIME_ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
-
-/// Converts `instant` to signed nanoseconds relative to [`TIME_ORIGIN`].
-///
-/// Uses two-way `checked_duration_since` so held-clock instants earlier than
-/// [`TIME_ORIGIN`] produce accurate negative values instead of clamping or
-/// underflowing.
+/// Converts `instant` to signed nanoseconds relative to the shared process
+/// clock epoch (`mln_style::time::instant_to_ns`).
 pub(crate) fn instant_to_ns(instant: Instant) -> i64 {
-    let origin = *TIME_ORIGIN;
-    if let Some(after) = instant.checked_duration_since(origin) {
-        i64::try_from(after.as_nanos()).unwrap_or(i64::MAX)
-    } else if let Some(before) = origin.checked_duration_since(instant) {
-        let nanos = i64::try_from(before.as_nanos()).unwrap_or(i64::MAX);
-        nanos.saturating_neg()
-    } else {
-        0
-    }
+    mln_style::time::instant_to_ns(instant)
 }
 
 /// Runs a fallible plugin host-call body that returns `mln_status` (without an

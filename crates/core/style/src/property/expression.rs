@@ -179,7 +179,7 @@ impl PropertyExpressionBase {
     }
 
     #[must_use]
-    pub(crate) fn dependencies(&self) -> Dependency {
+    pub fn dependencies(&self) -> Dependency {
         self.expression.dependencies()
     }
 

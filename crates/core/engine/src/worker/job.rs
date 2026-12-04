@@ -430,7 +430,7 @@ fn layout(
 
     // A resume of the same generation discovers what its first try did.
     let memoized = memo.and_then(|memo| memo.take(&id, &style, &available_images));
-    let (discovered, deps) = if let Some(memoized) = memoized {
+    let (discovered, mut deps) = if let Some(memoized) = memoized {
         memoized
     } else {
         let start = Instant::now();
@@ -455,10 +455,36 @@ fn layout(
     let built = build(discovered, &input, &resolved);
     times.build = start.elapsed();
     let result = match built {
-        Ok(built) => JobResult::Laid(LayoutOutput {
-            result: LayoutResult::new(built.buckets, Arc::new(built.feature_index.finish())),
-            deps,
-        }),
+        Ok(built) => {
+            let mut missing_build_image = false;
+            for (name, kind) in built.image_dependencies {
+                if !available_images.contains(&name)
+                    && !resolved.icons.contains_key(&name)
+                    && !resolved.missing_images.contains(&name)
+                {
+                    missing_build_image = true;
+                }
+                deps.images.entry(name).or_insert(kind);
+            }
+            for name in built.unavailable_images.into_inner() {
+                if !available_images.contains(&name)
+                    && !resolved.icons.contains_key(&name)
+                    && !resolved.missing_images.contains(&name)
+                {
+                    missing_build_image = true;
+                }
+                deps.images.entry(name.clone()).or_insert(crate::image::image_store::ImageType::Icon);
+                deps.unavailable_images.insert(name);
+            }
+            if missing_build_image {
+                JobResult::NeedsDeps(deps)
+            } else {
+                JobResult::Laid(LayoutOutput {
+                    result: LayoutResult::new(built.buckets, Arc::new(built.feature_index.finish())),
+                    deps,
+                })
+            }
+        }
         Err(error) => JobResult::Failed(error),
     };
     (result, times)

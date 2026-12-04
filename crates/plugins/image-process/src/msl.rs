@@ -1,8 +1,8 @@
 //! The MSL of the passes' program.
 
-use mln_gfx::shaders::source::MslSource;
+use mln_plugin::MslSource;
 
-pub(crate) const IMAGE_PROCESS: MslSource = MslSource {
+pub(crate) const IMAGE_PROCESS: MslSource<'static> = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
     source: r"

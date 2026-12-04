@@ -31,6 +31,12 @@ extern "C" {
 // NOLINTBEGIN(modernize-use-using,modernize-use-trailing-return-type)
 
 /**
+ * Coordinate extent of one tile along each axis
+ * (`[0, MLN_PLUGIN_TILE_EXTENT]`).
+ */
+#define MLN_PLUGIN_TILE_EXTENT 8192
+
+/**
  * A validated, process-lifetime shader program for plugin layers.
  *
  * Lifetimes:
@@ -705,6 +711,8 @@ typedef enum MLN_BINDING(
 ) mln_plugin_property_flag : uint32_t {
   MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN = 1U << 0U,
   MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT = 1U << 1U,
+  /** Disables smooth paint transitions on this property so changes snap. */
+  MLN_PLUGIN_PROPERTY_FLAG_NO_TRANSITIONS = 1U << 2U,
 } mln_plugin_property_flag;
 
 /** A set of mln_plugin_property_flag bits. */
@@ -753,7 +761,8 @@ typedef struct mln_plugin_property_desc {
   mln_plugin_property_flags flags;
   /**
    * Optional vertex attribute name for automatic dynamic paint binders. Valid
-   * only on data-driven FLOAT or COLOR paint properties.
+   * only on data-driven FLOAT, COLOR, VEC2, ROTATION, ENUM, or BOOL paint
+   * properties.
    */
   mln_buffer_view attribute_name;
   mln_plugin_property_default default_value MLN_BINDING("tag=type");
@@ -775,6 +784,39 @@ typedef enum MLN_BINDING(
   MLN_PLUGIN_TERRAIN_DRAPES = 3,
 } mln_plugin_terrain_mode;
 
+/** How a plugin layer's collision items test against other placed items. */
+typedef enum MLN_BINDING(
+  "native_only=true"
+) mln_plugin_overlap_mode : uint32_t {
+  /** Never overlap previously placed items. */
+  MLN_PLUGIN_OVERLAP_NEVER = 0,
+  /** Place regardless of existing collisions. */
+  MLN_PLUGIN_OVERLAP_ALWAYS = 1,
+  /** Collide with `NEVER` items, overlap with `ALWAYS` items. */
+  MLN_PLUGIN_OVERLAP_COOPERATIVE = 2,
+} mln_plugin_overlap_mode;
+
+/**
+ * Per-frame placement parameters returned from a layer's evaluate callback when
+ * `mln_plugin_layer_type_desc.participates_in_placement` is true.
+ */
+typedef struct mln_plugin_placement_params {
+  uint32_t size;
+  mln_plugin_overlap_mode overlap;
+  /** Whether this layer's placed items do not block lower-priority items. */
+  bool ignore_placement;
+  /** Whether collision boxes tilt with the map pitch. */
+  bool pitch_with_map;
+  /** Whether collision boxes rotate with the map bearing. */
+  bool rotate_with_map;
+  /** Screen-space translation in logical pixels. */
+  mln_plugin_vec2 translate_px;
+  /** Frame of reference for `translate_px`. */
+  mln_plugin_alignment translate_anchor;
+  /** Uniform scale applied to each item's collision box (0 defaults to 1). */
+  float box_scale;
+} mln_plugin_placement_params MLN_BINDING("native_only=true");
+
 /** Result written by a layer's evaluate callback. */
 typedef struct mln_plugin_evaluation_result {
   uint32_t size;
@@ -793,6 +835,23 @@ typedef struct mln_plugin_evaluation_result {
    * while a layer the frame draws reads them.
    */
   bool reads_collision_shapes;
+  /**
+   * Whether the layer's composite blend mode reads the backdrop behind it
+   * (prevents routing into a shared target).
+   */
+  bool reads_backdrop;
+  /**
+   * Whether the layer uses a non-normal composite blend mode (affects terrain
+   * drape stacking).
+   */
+  bool blends;
+  /**
+   * Whether `placement` is populated for this frame's placement pass.
+   * Effective when `mln_plugin_layer_type_desc.participates_in_placement` is
+   * true.
+   */
+  bool has_placement;
+  mln_plugin_placement_params placement;
 } mln_plugin_evaluation_result MLN_BINDING("native_only=true");
 
 /** Creates per-style-layer state on the renderer thread. */
@@ -1360,6 +1419,21 @@ typedef struct mln_plugin_layer_type_desc {
   size_t property_count;
   const mln_plugin_layer_vtable* vtable;
   void* user_data MLN_BINDING("kind=context");
+  /**
+   * Whether the tile cover should read this layer's tile geometry max
+   * elevation so tall geometry stays in the frustum at high pitch.
+   */
+  bool reports_content_elevation;
+  /**
+   * Whether this layer reads style images during prepare() and declares
+   * per-tile image dependencies via mln_plugin_tile_build_cx_depend_on_image().
+   */
+  bool reads_style_images;
+  /**
+   * Whether this layer participates in the engine's style-ordered collision
+   * placement pass alongside built-in symbol layers.
+   */
+  bool participates_in_placement;
 } mln_plugin_layer_type_desc MLN_BINDING("native_only=true");
 
 /**
@@ -1649,6 +1723,61 @@ MLN_API mln_plugin_texture* mln_plugin_prepare_cx_read_shared_target(
   mln_plugin_prepare_cx* cx, mln_buffer_view name
 ) MLN_NOEXCEPT;
 
+/** Metadata of a CPU-side style image stored in the map's image store. */
+typedef struct mln_plugin_style_image_info {
+  uint32_t size;
+  uint32_t width;
+  uint32_t height;
+  float pixel_ratio;
+  bool sdf;
+} mln_plugin_style_image_info MLN_BINDING("native_only=true");
+
+/**
+ * Returns a monotonic version that increments whenever a style image is added,
+ * updated, removed, or cleared.
+ */
+MLN_BINDING("native_only=true")
+MLN_API uint64_t mln_plugin_prepare_cx_style_image_version(
+  const mln_plugin_prepare_cx* cx
+) MLN_NOEXCEPT;
+
+/**
+ * Reads metadata of the style image named `name`.
+ *
+ * Returns MLN_STATUS_NOT_FOUND if no style image with `name` exists.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_prepare_cx_style_image_info(
+  const mln_plugin_prepare_cx* cx, mln_buffer_view name,
+  mln_plugin_style_image_info* out_info MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Reads borrowed premultiplied RGBA8 pixel bytes of the style image named
+ * `name` (valid for the duration of prepare()).
+ *
+ * Returns MLN_STATUS_NOT_FOUND if no style image with `name` exists.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_prepare_cx_style_image_pixels(
+  const mln_plugin_prepare_cx* cx, mln_buffer_view name,
+  mln_buffer_view* out_pixels MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Requests another frame on the next vsync (in continuous mode). */
+MLN_BINDING("native_only=true")
+MLN_API mln_status
+mln_plugin_prepare_cx_request_repaint(mln_plugin_prepare_cx* cx) MLN_NOEXCEPT;
+
+/**
+ * Requests another frame after `delay_ns` nanoseconds from the current frame's
+ * time point (in continuous mode; ignored in still modes).
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_prepare_cx_request_repaint_after_ns(
+  mln_plugin_prepare_cx* cx, uint64_t delay_ns
+) MLN_NOEXCEPT;
+
 /* -------------------------------------------------------------------------
  * Frame tile & tile geometry accessors
  * ------------------------------------------------------------------------- */
@@ -1734,6 +1863,37 @@ MLN_BINDING("native_only=true")
 MLN_API mln_plugin_paint_attributes* mln_plugin_tile_paint_attributes(
   const mln_plugin_tile* tile, mln_plugin_resources* res,
   const mln_plugin_evaluated_layer* evaluated
+) MLN_NOEXCEPT;
+
+/**
+ * Placement state for one collision item in a tile, indexed in the order items
+ * were emitted during tile build.
+ */
+typedef struct mln_plugin_placement_item_state {
+  /** Base fade opacity in `[0, 1]` at the last placement commit. */
+  float opacity;
+  /** Whether the item won placement on the last pass. */
+  bool placed;
+} mln_plugin_placement_item_state MLN_BINDING("native_only=true");
+
+/**
+ * Returns the monotonic counter incremented each time placement updates
+ * `tile`'s collision item states, or 0 if placement has not updated it.
+ */
+MLN_BINDING("native_only=true")
+MLN_API uint64_t
+mln_plugin_tile_placement_version(const mln_plugin_tile* tile) MLN_NOEXCEPT;
+
+/**
+ * Reads the borrowed per-item placement states of `tile` (empty if `tile` has
+ * no geometry or placement has not run on it).
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_placement_states(
+  const mln_plugin_tile* tile,
+  const mln_plugin_placement_item_state** out_states
+    MLN_BINDING("direction=out"),
+  size_t* out_count MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
 
 /**
@@ -2196,6 +2356,51 @@ MLN_API mln_status mln_plugin_tile_build_cx_index_current_feature(
   mln_plugin_tile_build_cx* cx
 ) MLN_NOEXCEPT;
 
+/** Kind of a vector tile or GeoJSON feature identifier. */
+typedef enum mln_plugin_feature_id_kind : uint32_t {
+  MLN_PLUGIN_FEATURE_ID_NONE = 0u,
+  MLN_PLUGIN_FEATURE_ID_U64 = 1u,
+  MLN_PLUGIN_FEATURE_ID_I64 = 2u,
+  MLN_PLUGIN_FEATURE_ID_STRING = 3u,
+} mln_plugin_feature_id_kind MLN_BINDING("native_only=true");
+
+/**
+ * Identifier of the currently loaded feature in a tile build context.
+ *
+ * Lifetimes:
+ * When `kind == MLN_PLUGIN_FEATURE_ID_STRING`, `string_value` is borrowed
+ * until the next mln_plugin_tile_build_cx_load_feature() call or until
+ * build_tile_geometry returns.
+ */
+typedef struct mln_plugin_feature_id {
+  uint32_t size;
+  mln_plugin_feature_id_kind kind;
+  uint64_t u64_value;
+  int64_t i64_value;
+  mln_buffer_view string_value;
+} mln_plugin_feature_id MLN_BINDING("native_only=true");
+
+/**
+ * Reads the identifier of the currently loaded feature (after applying any
+ * source `promoteId`).
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_feature_id(
+  const mln_plugin_tile_build_cx* cx,
+  mln_plugin_feature_id* out_id MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Records a style-image dependency for this tile, triggering
+ * `styleimagemissing` when absent and relayout when added or updated.
+ *
+ * Effective when `mln_plugin_layer_type_desc.reads_style_images` is true.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_build_cx_depend_on_image(
+  mln_plugin_tile_build_cx* cx, mln_buffer_view name
+) MLN_NOEXCEPT;
+
 /** Appends a raw vertex stream to `builder` and writes its stream index. */
 MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_tile_geometry_builder_add_vertices(
@@ -2230,6 +2435,42 @@ MLN_API mln_status mln_plugin_tile_geometry_builder_set_max_elevation(
   mln_plugin_tile_geometry_builder* builder, float max_elevation
 ) MLN_NOEXCEPT;
 
+/**
+ * One screen-space collision box declared during tile build for a layer with
+ * `mln_plugin_layer_type_desc.participates_in_placement` set.
+ */
+typedef struct mln_plugin_collision_item {
+  uint32_t size;
+  /** Anchor position in tile coordinates `[0, MLN_PLUGIN_TILE_EXTENT]`. */
+  float anchor_x;
+  float anchor_y;
+  /** Anchor elevation in meters above the tile's terrain ground. */
+  float elevation;
+  /** Collision box corners in logical pixels relative to the projected anchor.
+   */
+  float box_x1;
+  float box_y1;
+  float box_x2;
+  float box_y2;
+  /** Lower values place first within the same layer; NaN sorts last. */
+  float sort_key;
+  /** Non-zero key deduplicating the same item across adjacent tiles. */
+  uint64_t cross_tile_key;
+  /** Index into the tile's features for `query_rendered_features`. */
+  uint32_t feature_index;
+} mln_plugin_collision_item MLN_BINDING("native_only=true");
+
+/**
+ * Appends a screen-space collision item to `builder` and optionally writes its
+ * zero-based item index.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_tile_geometry_builder_add_collision_item(
+  mln_plugin_tile_geometry_builder* builder,
+  const mln_plugin_collision_item* item,
+  size_t* out_item_index MLN_BINDING("direction=out;nullable=true")
+) MLN_NOEXCEPT;
+
 /* -------------------------------------------------------------------------
  * Frame, View, Projection, and Terrain Ground helpers
  * ------------------------------------------------------------------------- */
@@ -2257,6 +2498,11 @@ typedef struct mln_plugin_frame_info {
   bool has_time_point;
   /** Frame clock timestamp in signed nanoseconds relative to process origin. */
   int64_t time_point_ns;
+  /**
+   * Fade step `[0, 1]` applied since the previous placement commit to
+   * transition newly placed items toward 1 and hidden items toward 0.
+   */
+  float placement_fade;
 } mln_plugin_frame_info MLN_BINDING("native_only=true");
 
 /**
@@ -2281,6 +2527,12 @@ typedef struct mln_plugin_view_info {
   double camera_to_center_distance;
   bool is_globe;
   bool world_wraps;
+  /** Unwrapped geographic center of the view. */
+  mln_lat_lng center;
+  /** Camera roll angle in radians. */
+  double roll_rad;
+  /** Vertical field of view in radians. */
+  double fov_rad;
 } mln_plugin_view_info MLN_BINDING("native_only=true");
 
 /** Tile transform parameters for mln_plugin_frame_tile_projection(). */
@@ -2290,7 +2542,33 @@ typedef struct mln_plugin_tile_transform {
   mln_plugin_alignment translate_anchor;
   bool near_clipped;
   bool pixel_aligned;
+  /**
+   * Remap clip-space depth to [0, 1] parity on OpenGL backends for 3D volume
+   * layers (no-op on Metal, Vulkan, D3D12, WebGPU, and globe projection).
+   */
+  bool volume_depth;
+  /** Optional clip-space depth setback (`z + depth_setback * w`). */
+  float depth_setback;
 } mln_plugin_tile_transform MLN_BINDING("native_only=true");
+
+/** Frame of reference for the style's directional light. */
+typedef enum MLN_BINDING(
+  "native_only=true"
+) mln_plugin_light_anchor : uint32_t {
+  MLN_PLUGIN_LIGHT_ANCHOR_MAP = 0,
+  MLN_PLUGIN_LIGHT_ANCHOR_VIEWPORT = 1,
+} mln_plugin_light_anchor;
+
+/** Snapshot of the style's evaluated directional light for the frame. */
+typedef struct mln_plugin_light_info {
+  uint32_t size;
+  mln_plugin_light_anchor anchor;
+  /** Cartesian `[x, y, z]` light direction/position vector. */
+  float position[3];
+  /** Straight RGBA light color. */
+  mln_plugin_color color;
+  float intensity;
+} mln_plugin_light_info MLN_BINDING("native_only=true");
 
 /** Result of projecting a tile point through the active projection. */
 typedef struct mln_plugin_projected_point {
@@ -2313,6 +2591,13 @@ MLN_API const mln_plugin_view* mln_plugin_frame_view(
   const mln_plugin_frame* frame
 ) MLN_NOEXCEPT;
 
+/** Reads the style's evaluated directional light for `frame`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_frame_light(
+  const mln_plugin_frame* frame,
+  mln_plugin_light_info* out_light MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
 /**
  * Computes the tile projection UBO for `tile_id` in `frame`.
  *
@@ -2323,6 +2608,16 @@ MLN_API mln_status mln_plugin_frame_tile_projection(
   const mln_plugin_frame* frame, mln_tile_id tile_id,
   const mln_plugin_tile_transform* transform MLN_BINDING("nullable=true"),
   mln_plugin_projection_ubo* out_ubo MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Computes a column-major world-to-clip matrix in f64 relative to
+ * `origin_world` (`[world_x, world_y, altitude_m]`) before casting to f32.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_frame_camera_relative_projection(
+  const mln_plugin_frame* frame, const double origin_world[3],
+  bool volume_depth, float out_matrix[16]
 ) MLN_NOEXCEPT;
 
 /**
@@ -2401,6 +2696,15 @@ MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_view_info_get(
   const mln_plugin_view* view,
   mln_plugin_view_info* out_info MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Reads the camera eye position in `[world_x, world_y, altitude_m]`
+ * coordinates.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_view_eye_world(
+  const mln_plugin_view* view, double out_xyz[3]
 ) MLN_NOEXCEPT;
 
 /** Maps `lat_lng` into the view's world square `[0, 1]^2` coordinates. */
@@ -2765,6 +3069,33 @@ MLN_API mln_status mln_plugin_resources_write_texture(
   mln_buffer_view data, uint32_t width, uint32_t height
 ) MLN_NOEXCEPT;
 
+/**
+ * Writes texels of `width x height` into the sub-rectangle at `(x, y)` of
+ * `texture`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_resources_write_texture_region(
+  mln_plugin_resources* res, const mln_plugin_texture* texture,
+  mln_buffer_view data, uint32_t x, uint32_t y, uint32_t width, uint32_t height
+) MLN_NOEXCEPT;
+
+/**
+ * Clones a texture handle on the renderer thread (release with
+ * mln_plugin_texture_release()). Returns null if `texture` is null.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_texture* mln_plugin_texture_clone(
+  const mln_plugin_texture* texture
+) MLN_NOEXCEPT;
+
+/**
+ * Returns a stable, non-zero identifier for `texture`, or 0 if `texture` is
+ * null.
+ */
+MLN_BINDING("native_only=true")
+MLN_API uint64_t
+mln_plugin_texture_id(const mln_plugin_texture* texture) MLN_NOEXCEPT;
+
 /** Creates an offscreen render target of `width x height` device pixels. */
 MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_resources_create_target(
@@ -2778,6 +3109,25 @@ MLN_API mln_status mln_plugin_resources_create_target(
 MLN_BINDING("native_only=true")
 MLN_API mln_plugin_texture* mln_plugin_target_texture(
   const mln_plugin_target* target
+) MLN_NOEXCEPT;
+
+/**
+ * Resizes `target` to `width x height` device pixels in place without changing
+ * its texture identity. Changing the size discards any previously rendered
+ * contents.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_target_set_size(
+  const mln_plugin_target* target, mln_plugin_resources* res, uint32_t width,
+  uint32_t height
+) MLN_NOEXCEPT;
+
+/**
+ * Returns whether `target` still holds contents rendered in a prior frame.
+ */
+MLN_BINDING("native_only=true")
+MLN_API bool mln_plugin_target_holds(
+  const mln_plugin_target* target, const mln_plugin_resources* res
 ) MLN_NOEXCEPT;
 
 /**
@@ -3073,12 +3423,79 @@ MLN_API mln_status mln_plugin_hit_cx_eval_paint_enum(
 ) MLN_NOEXCEPT;
 
 /**
+ * Evaluates a rotation paint property in degrees for the candidate feature
+ * and state.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_paint_rotation(
+  const mln_plugin_hit_cx* cx, uint32_t paint_slot,
+  float* out_degrees MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
  * Evaluates a string or enum paint property for the candidate feature into a
  * caller-supplied buffer, always writing the full UTF-8 length to `out_length`.
  */
 MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_hit_cx_eval_paint_string(
   const mln_plugin_hit_cx* cx, uint32_t paint_slot,
+  char* out_text MLN_BINDING("nullable=true"), size_t capacity,
+  size_t* out_length MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates a float layout property for the candidate feature and state. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_layout_f32(
+  const mln_plugin_hit_cx* cx, uint32_t layout_slot,
+  float* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates a bool layout property for the candidate feature and state. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_layout_bool(
+  const mln_plugin_hit_cx* cx, uint32_t layout_slot,
+  bool* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates a color layout property for the candidate feature and state. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_layout_color(
+  const mln_plugin_hit_cx* cx, uint32_t layout_slot,
+  mln_plugin_color* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates a vec2 layout property for the candidate feature and state. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_layout_vec2(
+  const mln_plugin_hit_cx* cx, uint32_t layout_slot,
+  mln_plugin_vec2* out_value MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates a rotation layout property in degrees for the candidate feature
+ * and state.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_layout_rotation(
+  const mln_plugin_hit_cx* cx, uint32_t layout_slot,
+  float* out_degrees MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/** Evaluates an enum layout property (0-based variant index) for the feature.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_layout_enum(
+  const mln_plugin_hit_cx* cx, uint32_t layout_slot,
+  uint32_t* out_index MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates a string layout property for the candidate feature into a
+ * caller-supplied buffer, always writing the full UTF-8 length to `out_length`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_hit_cx_eval_layout_string(
+  const mln_plugin_hit_cx* cx, uint32_t layout_slot,
   char* out_text MLN_BINDING("nullable=true"), size_t capacity,
   size_t* out_length MLN_BINDING("direction=out")
 ) MLN_NOEXCEPT;
@@ -3201,6 +3618,233 @@ MLN_API mln_status mln_plugin_frame_query_cx_push_feature_json(
 MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_frame_query_cx_push_point_feature(
   mln_plugin_frame_query_cx* cx, mln_lat_lng position
+) MLN_NOEXCEPT;
+
+/* -------------------------------------------------------------------------
+ * Style extension members, compiled expressions, and shared-target routing
+ * ------------------------------------------------------------------------- */
+
+/** Opaque compiled f32 or color expression for style extension members. */
+typedef struct mln_plugin_compiled_expr mln_plugin_compiled_expr
+  MLN_BINDING("native_only=true");
+
+/** Opaque context for compiling expressions inside a member parse callback. */
+typedef struct mln_plugin_expr_compile_cx mln_plugin_expr_compile_cx
+  MLN_BINDING("native_only=true");
+
+/** Opaque read-only view of a style passed to a target router callback. */
+typedef struct mln_plugin_style_view mln_plugin_style_view
+  MLN_BINDING("native_only=true");
+
+/** Opaque route collector passed to a target router callback. */
+typedef struct mln_plugin_routes mln_plugin_routes
+  MLN_BINDING("native_only=true");
+
+/** Where a style extension member appears in style JSON. */
+typedef enum MLN_BINDING(
+  "native_only=true"
+) mln_plugin_member_place : uint32_t {
+  MLN_PLUGIN_MEMBER_PLACE_ROOT = 0,
+  MLN_PLUGIN_MEMBER_PLACE_LAYER = 1,
+} mln_plugin_member_place;
+
+/**
+ * Parses and validates a style extension member's JSON value once at style
+ * load. Writes a plugin-owned value pointer to `out_value` on success.
+ *
+ * Lifetimes:
+ * `json` and `cx` stay valid until the callback returns.
+ */
+MLN_BINDING("native_only=true;synchronous=true")
+typedef mln_status (*mln_plugin_member_parse_fn)(
+  void* user_data, mln_buffer_view json, mln_plugin_expr_compile_cx* cx,
+  void** out_value MLN_BINDING("direction=out"), mln_diagnostic* out_diagnostic
+);
+
+/**
+ * Destroys a parsed member value returned by mln_plugin_member_parse_fn.
+ */
+MLN_BINDING("native_only=true;synchronous=true")
+typedef void (*mln_plugin_member_destroy_value_fn)(
+  void* user_data, void* value
+);
+
+/** Registration descriptor for a namespaced style extension member. */
+typedef struct mln_plugin_member_registration {
+  uint32_t size;
+  /** Namespaced JSON key `<namespace>:<name>`. */
+  mln_buffer_view name;
+  mln_plugin_member_place place;
+  void* user_data;
+  mln_user_data_release release_user_data;
+  mln_plugin_member_parse_fn parse;
+  mln_plugin_member_destroy_value_fn destroy_value;
+} mln_plugin_member_registration MLN_BINDING("native_only=true");
+
+/**
+ * Registers a style extension member on `builder`.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `registration` is null, `name` does not
+ *   have the form `<namespace>:<name>`, or `parse` is null.
+ * - MLN_STATUS_ALREADY_EXISTS when a member with the same `(place, name)` is
+ *   already registered.
+ * - MLN_STATUS_INVALID_STATE when `builder` has already been built.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_registry_builder_register_member(
+  mln_registry_builder builder,
+  const mln_plugin_member_registration* registration,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Compiles a JSON f32 constant, legacy stops object, or
+ * camera/zoom/global-state expression. Data expressions are rejected.
+ *
+ * Lifetimes:
+ * Release `out_expr` with mln_plugin_compiled_expr_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_expr_compile_cx_compile_f32(
+  mln_plugin_expr_compile_cx* cx,
+  mln_buffer_view json MLN_BINDING("encoding=json"),
+  mln_plugin_compiled_expr** out_expr MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Compiles a JSON color string, legacy stops object, or
+ * camera/zoom/global-state expression. Data expressions are rejected.
+ *
+ * Lifetimes:
+ * Release `out_expr` with mln_plugin_compiled_expr_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_expr_compile_cx_compile_color(
+  mln_plugin_expr_compile_cx* cx,
+  mln_buffer_view json MLN_BINDING("encoding=json"),
+  mln_plugin_compiled_expr** out_expr MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Releases a compiled expression handle. Safe to call from any thread. */
+MLN_BINDING("native_only=true")
+MLN_API void mln_plugin_compiled_expr_release(
+  mln_plugin_compiled_expr* expr
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates a compiled f32 expression against `cx`, returning `fallback` when
+ * `cx` or `expr` is null, mismatched, or evaluates to undefined.
+ */
+MLN_BINDING("native_only=true")
+MLN_API float mln_plugin_evaluate_cx_eval_expr_f32(
+  const mln_plugin_evaluate_cx* cx, const mln_plugin_compiled_expr* expr,
+  float fallback
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates a compiled color expression against `cx`, returning `fallback`
+ * when `cx` or `expr` is null, mismatched, or evaluates to undefined.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_color mln_plugin_evaluate_cx_eval_expr_color(
+  const mln_plugin_evaluate_cx* cx, const mln_plugin_compiled_expr* expr,
+  mln_plugin_color fallback
+) MLN_NOEXCEPT;
+
+/**
+ * Returns the parsed value pointer of layer extension member `name` on
+ * `layer`, or null if unset or not registered via
+ * mln_registry_builder_register_member().
+ */
+MLN_BINDING("native_only=true")
+MLN_API const void* mln_plugin_evaluated_layer_member(
+  const mln_plugin_evaluated_layer* layer, mln_buffer_view name
+) MLN_NOEXCEPT;
+
+/**
+ * Inspects `style` and declares shared render targets and layer routes on
+ * `routes`.
+ *
+ * Lifetimes:
+ * `style` and `routes` stay valid until the callback returns.
+ */
+MLN_BINDING("native_only=true;synchronous=true")
+typedef void (*mln_plugin_router_route_fn)(
+  void* user_data, const mln_plugin_style_view* style, mln_plugin_routes* routes
+);
+
+/** Registration descriptor for a shared-target router. */
+typedef struct mln_plugin_router_registration {
+  uint32_t size;
+  void* user_data;
+  mln_user_data_release release_user_data;
+  mln_plugin_router_route_fn route;
+} mln_plugin_router_registration MLN_BINDING("native_only=true");
+
+/**
+ * Registers a shared-target router on `builder`.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `registration` or `route` is null.
+ * - MLN_STATUS_INVALID_STATE when `builder` has already been built.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_registry_builder_register_router(
+  mln_registry_builder builder,
+  const mln_plugin_router_registration* registration,
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Returns the parsed value pointer of root extension member `name` on `style`,
+ * or null if unset or not registered via
+ * mln_registry_builder_register_member().
+ */
+MLN_BINDING("native_only=true")
+MLN_API const void* mln_plugin_style_view_root_member(
+  const mln_plugin_style_view* style, mln_buffer_view name
+) MLN_NOEXCEPT;
+
+/** Returns the number of layers in `style`, or 0 if `style` is null. */
+MLN_BINDING("native_only=true")
+MLN_API size_t mln_plugin_style_view_layer_count(
+  const mln_plugin_style_view* style
+) MLN_NOEXCEPT;
+
+/**
+ * Returns the borrowed UTF-8 ID of the layer at `index` in `style`, or an
+ * empty view if `style` is null or `index` is out of range.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_buffer_view mln_plugin_style_view_layer_id(
+  const mln_plugin_style_view* style, size_t index
+) MLN_NOEXCEPT;
+
+/**
+ * Returns the parsed value pointer of layer extension member `name` on layer
+ * `index` of `style`, or null if unset, out of range, or not registered via
+ * mln_registry_builder_register_member().
+ */
+MLN_BINDING("native_only=true")
+MLN_API const void* mln_plugin_style_view_layer_member(
+  const mln_plugin_style_view* style, size_t index, mln_buffer_view name
+) MLN_NOEXCEPT;
+
+/** Declares a shared render target `name` with `channel_type` on `routes`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_routes_declare_target(
+  mln_plugin_routes* routes, mln_buffer_view name,
+  mln_plugin_texture_channel_type channel_type
+) MLN_NOEXCEPT;
+
+/** Routes layer `layer_id` into shared render target `target_name`. */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_routes_route_layer(
+  mln_plugin_routes* routes, mln_buffer_view layer_id,
+  mln_buffer_view target_name
 ) MLN_NOEXCEPT;
 
 // NOLINTEND(modernize-use-using,modernize-use-trailing-return-type)

@@ -243,3 +243,26 @@ fn requested_images_in_use_stay_past_the_cache_size() {
     assert_eq!(unused.len(), 2 * COUNT);
     assert!(!unused.contains(&"sprite".to_owned()));
 }
+
+#[test]
+fn images_version_tracks_mutations_only() {
+    let mut store = ImageStore::default();
+    assert_eq!(store.images_version(), 0);
+
+    // Non-image state updates do not bump images_version.
+    store.begin_update();
+    store.set_loaded(true);
+    assert_eq!(store.images_version(), 0);
+
+    store.add_image(image("a", 8, 1.0, false));
+    assert_eq!(store.images_version(), 1);
+
+    store.update_image(image("a", 8, 1.0, false));
+    assert_eq!(store.images_version(), 2);
+
+    store.remove_image("a");
+    assert_eq!(store.images_version(), 3);
+
+    store.clear();
+    assert_eq!(store.images_version(), 4);
+}

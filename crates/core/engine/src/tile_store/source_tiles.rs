@@ -1153,6 +1153,9 @@ impl SourceTiles {
             match layer.style().content_elevation() {
                 Some(PropertyValue::Constant(height_offset)) => max = max.max(*height_offset),
                 Some(PropertyValue::Expression(_)) => expression_layers.push(layer.style()),
+                Some(PropertyValue::Undefined) | None if layer.style().reports_bucket_elevation() => {
+                    expression_layers.push(layer.style());
+                }
                 Some(PropertyValue::Undefined) | None => {}
             }
         }

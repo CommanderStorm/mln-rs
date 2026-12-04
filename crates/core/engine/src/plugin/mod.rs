@@ -6,11 +6,13 @@
 //! natively, on Wasm, and over the C ABI (`mln_plugin_c`).
 
 mod expression;
+mod extension;
 mod layer;
 mod program;
 mod projection;
 
 pub(crate) use expression::register_expression_plugin;
+pub(crate) use extension::{build_member_plugin, build_router_plugin};
 pub use layer::build_layer_type;
 pub(crate) use projection::register_projection_plugin;
 

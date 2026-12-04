@@ -152,11 +152,14 @@ impl Texture2D {
         device: &mut Device,
         data: &[u8],
         size: Size,
-        x: u16,
-        y: u16,
+        x: u32,
+        y: u32,
     ) -> Result<(), GpuError> {
+        if size.is_empty() {
+            return Ok(());
+        }
         let texture = self.create(gpu, device)?;
-        let region = TextureRegion { x: u32::from(x), y: u32::from(y), size };
+        let region = TextureRegion { x, y, size };
         write(gpu, &mut device.stats, texture, data, region)
     }
 

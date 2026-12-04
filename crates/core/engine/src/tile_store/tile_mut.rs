@@ -626,7 +626,12 @@ impl<'a> TileMut<'a> {
                 }
                 self.install(Some(Contents::Geometry(Box::new(GeometryContents::new(result, missing, answer, deps)))));
             }
-            JobResult::NeedsDeps(needs) if known.is_none() => {
+            JobResult::NeedsDeps(needs)
+                if known.as_ref().is_none_or(|known| {
+                    needs.images.keys().any(|id| !known.images.contains_key(id))
+                        || needs.unavailable_images.iter().any(|id| !known.unavailable_images.contains(id))
+                }) =>
+            {
                 let wait = DependencyWait::default();
                 layout.work = LayoutWork::Waiting(Waiting { lane: job.lane, needs, wait, images });
             }

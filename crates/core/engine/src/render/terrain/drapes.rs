@@ -65,6 +65,7 @@ use crate::draw::context::Context;
 use crate::draw::draws::{DrawGroups, DrawOrder, Draws};
 use crate::draw::resources::{GpuTexture, attachment_bytes};
 use crate::draw::store::Texture;
+use crate::image::image_store::ImageStore;
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{DrapeTile, FrameSourceTiles, RenderLayer};
@@ -787,6 +788,10 @@ impl Drapes {
     /// drape's `parameters`, from its `source`, for the surface to shade if
     /// it `lit` the stack ([`PaintParameters::drape_lit`]). The stack's
     /// layers update in drawing order.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "drape layer update needs stack, gpu, parameters, layer, source, lit, and images"
+    )]
     pub(crate) fn update_layer(
         &mut self,
         stack: usize,
@@ -795,6 +800,7 @@ impl Drapes {
         layer: &mut dyn RenderLayer,
         source: Option<FrameSourceTiles<'_>>,
         lit: bool,
+        images: &ImageStore,
     ) {
         let (globe, tiles) = (self.globe, &self.tiles);
         let style = Arc::clone(&layer.base().style);
@@ -816,7 +822,7 @@ impl Drapes {
             let mut parameters = parameters.drape(transform, clip_masks, layer_composite, size, unwrapped);
             parameters.drape_lit = lit;
             let drape = DrapeTile { tile: *tile, globe, tiles };
-            layer.update_drape_draws(gpu, &mut parameters, source, drape, &mut kept.draws);
+            layer.update_drape_draws(gpu, &mut parameters, source, drape, &mut kept.draws, images);
             layers.push(kept);
         }
     }

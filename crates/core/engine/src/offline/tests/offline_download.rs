@@ -1305,6 +1305,7 @@ fn a_download_fetches_the_files_plugin_layers_name_in_the_style() {
         attribute: None,
         paint_lays_out: false,
         resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 0 }),
+        transitions: false,
     };
     let style_type = DynamicStyleLayerType::leak(DynamicLayerDesc {
         info: LayerTypeInfo { name: "test:offline-models", source: SourceKind::Geometry, from_json: true },
@@ -1312,6 +1313,7 @@ fn a_download_fetches_the_files_plugin_layers_name_in_the_style() {
             resource("model", PropertyScope::Layout, true, "https://example.com/fallback.glb"),
             resource("icon", PropertyScope::Paint, false, ""),
         ],
+        reports_content_elevation: false,
     })
     .unwrap();
     let layer_type = DynamicLayerType::leak(DynamicLayerConfig::new(style_type), Arc::new(Models));

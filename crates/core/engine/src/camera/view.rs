@@ -471,9 +471,9 @@ impl View {
         self.params.roll
     }
 
-    /// The vertical field of view.
+    /// The vertical field of view in radians.
     #[must_use]
-    pub(crate) fn fov(&self) -> f64 {
+    pub fn fov(&self) -> f64 {
         self.params.fov
     }
 
@@ -589,7 +589,7 @@ impl View {
     /// the center, with y past 0 or 1 over a polar cap, and the eye's height
     /// above the sea-level sphere.
     #[must_use]
-    pub(crate) fn eye_position(&self) -> DVec3 {
+    pub fn eye_position(&self) -> DVec3 {
         if self.is_globe() && self.is_valid() {
             let eye = self.matrices.globe_camera_position;
             return VerticalPerspectiveProjection::sphere_point_to_world(self, eye).unwrap_or(eye);

@@ -70,6 +70,9 @@ pub struct ImageStore {
     /// Whether this update asked for an image.
     asked_this_update: bool,
     revision: u64,
+    /// Monotonic version incremented only when images are added, updated,
+    /// removed, or cleared (used by plugins to detect CPU image changes).
+    images_version: u64,
     /// What the store reported since the last `take_events`: the images it
     /// asked the app for and the ones it asks the app to remove.
     events: Vec<RendererEvent>,
@@ -87,6 +90,7 @@ impl Default for ImageStore {
             update: 0,
             asked_this_update: false,
             revision: 0,
+            images_version: 0,
             events: Vec::new(),
         }
     }
@@ -101,6 +105,12 @@ impl ImageStore {
     /// Changes whenever a resolve that waited could now give another answer.
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Changes whenever a style image is added, updated, removed, or cleared.
+    #[must_use]
+    pub fn images_version(&self) -> u64 {
+        self.images_version
     }
 
     /// Starts an update: the images asked for in the last one now resolve as
@@ -144,6 +154,7 @@ impl ImageStore {
         Arc::make_mut(&mut self.available_images).insert(image.id.clone());
         self.images.entry(image.id.clone()).or_insert(image);
         self.revision += 1;
+        self.images_version += 1;
     }
 
     /// Replaces an image; true when the tiles that use it need a relayout:
@@ -161,6 +172,7 @@ impl ImageStore {
         }
         self.images.insert(image.id.clone(), image);
         self.revision += 1;
+        self.images_version += 1;
         size_changed || sdf_changed
     }
 
@@ -174,6 +186,7 @@ impl ImageStore {
         }
         Arc::make_mut(&mut self.available_images).remove(id);
         self.revision += 1;
+        self.images_version += 1;
     }
 
     /// The images of `wants`, once each is there or known missing. Until
@@ -244,6 +257,7 @@ impl ImageStore {
         self.asked.clear();
         self.loaded = false;
         self.revision += 1;
+        self.images_version += 1;
     }
 }
 

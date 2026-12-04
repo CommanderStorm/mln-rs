@@ -105,6 +105,9 @@ impl LayerPlugin for LendTestPlugin {
             terrain_mode: TerrainMode::Flat,
             is_volume: false,
             properties: &[],
+            reports_content_elevation: false,
+            reads_style_images: false,
+            participates_in_placement: false,
         }
     }
 

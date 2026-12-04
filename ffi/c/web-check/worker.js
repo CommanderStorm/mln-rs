@@ -1063,8 +1063,8 @@ async function showPluginSourceAndLayer() {
   );
 
   const layerName = strView("test.web-plugin-layer");
-  const layerDesc = alloc(44, 4);
-  view().setUint32(layerDesc + 0, 44, true);
+  const layerDesc = alloc(48, 4);
+  view().setUint32(layerDesc + 0, 48, true);
   view().setUint32(layerDesc + 4, layerName.data, true);
   view().setUint32(layerDesc + 8, layerName.size, true);
   view().setUint32(layerDesc + 12, 2, true); // MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES
@@ -1511,8 +1511,8 @@ async function showWebGlLend() {
   );
 
   const layerName = strView("test.web-gl-lend");
-  const layerDesc = alloc(44, 4);
-  view().setUint32(layerDesc + 0, 44, true);
+  const layerDesc = alloc(48, 4);
+  view().setUint32(layerDesc + 0, 48, true);
   view().setUint32(layerDesc + 4, layerName.data, true);
   view().setUint32(layerDesc + 8, layerName.size, true);
   view().setUint32(layerDesc + 12, 0, true); // MLN_PLUGIN_LAYER_INPUT_FRAME

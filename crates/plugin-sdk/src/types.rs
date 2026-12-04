@@ -111,6 +111,9 @@ pub struct ScreenPoint {
     pub y: f64,
 }
 
+/// Coordinate extent of one tile along each axis (`[0, TILE_EXTENT]`).
+pub const TILE_EXTENT: i32 = 8192;
+
 /// Tile-space integer point.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -181,7 +184,7 @@ impl TileId {
     /// Converts a logical pixel distance into tile coordinate units at `zoom`.
     #[must_use]
     pub fn pixels_to_tile_units(self, pixels: f32, zoom: f32) -> f32 {
-        pixels * (8192.0 / (512.0 * 2.0f32.powf(zoom - self.canonical_z as f32)))
+        pixels * (TILE_EXTENT as f32 / (512.0 * 2.0f32.powf(zoom - self.canonical_z as f32)))
     }
 }
 
@@ -323,6 +326,24 @@ pub enum FeatureType {
     Polygon,
 }
 
+/// Stable identifier of a vector tile or GeoJSON feature (after applying any
+/// source `promoteId`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FeatureId {
+    U64(u64),
+    I64(i64),
+    String(String),
+}
+
+/// Metadata of a CPU-side style image stored in the map's image store.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StyleImageInfo {
+    pub width: u32,
+    pub height: u32,
+    pub pixel_ratio: f32,
+    pub sdf: bool,
+}
+
 /// Render pass bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderPasses(pub u32);
@@ -424,12 +445,122 @@ pub struct TileTransform {
     pub translate_anchor: Alignment,
     pub near_clipped: bool,
     pub pixel_aligned: bool,
+    /// Applies backend `[0, 1]` clip-Z remapping on OpenGL so 3D volume layers
+    /// match built-in 3D depth values.
+    pub volume_depth: bool,
+    /// Optional clip-space depth bias (`z + depth_setback * w`), e.g. for
+    /// translucent depth pre-passes.
+    pub depth_setback: f32,
 }
 
 impl Default for TileTransform {
     fn default() -> Self {
-        Self { translate: [0.0, 0.0], translate_anchor: Alignment::Map, near_clipped: false, pixel_aligned: false }
+        Self {
+            translate: [0.0, 0.0],
+            translate_anchor: Alignment::Map,
+            near_clipped: false,
+            pixel_aligned: false,
+            volume_depth: false,
+            depth_setback: 0.0,
+        }
     }
+}
+
+/// Reference frame of the style's directional light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LightAnchor {
+    Map,
+    #[default]
+    Viewport,
+}
+
+/// Snapshot of the style's evaluated directional light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LightInfo {
+    pub anchor: LightAnchor,
+    /// Cartesian direction vector in `anchor`'s space (valid across light transitions).
+    pub position: [f32; 3],
+    pub color: Color,
+    pub intensity: f32,
+}
+
+impl Default for LightInfo {
+    fn default() -> Self {
+        Self { anchor: LightAnchor::Viewport, position: [0.0, 0.0, 1.0], color: Color::WHITE, intensity: 0.5 }
+    }
+}
+
+/// How a placing layer's collision shapes overlap shapes placed before them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlapMode {
+    /// Collides with every previously placed shape in the collision group.
+    #[default]
+    Never,
+    /// Collides with none (always places unless occluded or outside grid).
+    Always,
+    /// Collides only with shapes placed with [`OverlapMode::Never`].
+    Cooperative,
+}
+
+/// One declarative collision item emitted during `build_tile_geometry` for
+/// layers with [`LayerDesc::participates_in_placement`](crate::LayerDesc::participates_in_placement).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CollisionItem {
+    /// Tile-coordinate anchor `[x, y]` in `[0, TILE_EXTENT]`.
+    pub anchor: [f32; 2],
+    /// Optional elevation offset above sea level / terrain in meters.
+    pub elevation: f32,
+    /// Base screen-space collision box `[x1, y1, x2, y2]` in logical pixels
+    /// around the projected anchor (before `box_scale` and perspective/map scaling).
+    pub base_box_px: [f32; 4],
+    /// Per-item sort key (ascending placement priority; NaN sorts last).
+    pub sort_key: f32,
+    /// Optional cross-tile deduplication key (`0` = no cross-tile dedup).
+    pub cross_tile_key: u64,
+    /// Index of the source tile feature this item represents (for
+    /// `query_rendered_features`).
+    pub feature_index: u32,
+}
+
+/// Per-frame placement parameters returned by [`LayerInstance::evaluate`](crate::LayerInstance::evaluate)
+/// for layers with [`LayerDesc::participates_in_placement`](crate::LayerDesc::participates_in_placement).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacementParams {
+    pub overlap: OverlapMode,
+    pub ignore_placement: bool,
+    pub pitch_with_map: bool,
+    pub rotate_with_map: bool,
+    pub translate_px: Vec2,
+    pub translate_anchor: Alignment,
+    pub box_scale: f32,
+}
+
+impl PlacementParams {
+    pub const DEFAULT: Self = Self {
+        overlap: OverlapMode::Never,
+        ignore_placement: false,
+        pitch_with_map: false,
+        rotate_with_map: false,
+        translate_px: Vec2::new(0.0, 0.0),
+        translate_anchor: Alignment::Map,
+        box_scale: 1.0,
+    };
+}
+
+impl Default for PlacementParams {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Per-collision-item placement result read from [`Tile::placement_states`](crate::Tile::placement_states).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlacementItemState {
+    /// Opacity in `[0.0, 1.0]` as of the last placement commit.
+    pub opacity: f32,
+    /// Whether the item is currently placed (fading toward `1.0` if true, `0.0` if false).
+    pub placed: bool,
 }
 
 /// Snapshot of frame-level parameters (sizes in device pixels).
@@ -446,6 +577,9 @@ pub struct FrameInfo {
     pub drape_lit: bool,
     pub has_ground: bool,
     pub time_point_ns: Option<i64>,
+    /// Fade progress since the last placement commit (`[0.0, 1.0]`, `1.0` in
+    /// still modes and drapes).
+    pub placement_fade: f32,
 }
 
 /// Snapshot of camera view parameters (sizes in logical pixels, angles in radians).
@@ -460,6 +594,9 @@ pub struct ViewInfo {
     pub camera_to_center_distance: f64,
     pub is_globe: bool,
     pub world_wraps: bool,
+    pub center: LatLng,
+    pub roll_rad: f64,
+    pub fov_rad: f64,
 }
 
 /// Result of projecting a tile point through the active projection.

@@ -1,18 +1,15 @@
 //! The WGSL of the passes' program.
 
-use mln_gfx::shaders::source::WgslSource;
+use mln_plugin::WgslSource;
 
-pub(crate) const IMAGE_PROCESS: WgslSource = WgslSource {
-    vertex: Some(
-        r"
+pub(crate) const IMAGE_PROCESS: WgslSource<'static> = WgslSource {
+    vertex: r"
 @vertex
 fn main(in: VertexInput) -> @builtin(position) vec4<f32> {
     return vec4<f32>(vec2<f32>(in.pos) * 2.0 - 1.0, 0.0, 1.0);
 }
 ",
-    ),
-    fragment: Some(
-        r"
+    fragment: r"
 // The least half width of a threshold's antialiased edge, in coverage.
 const PROCESS_THRESHOLD_EDGE: f32 = 0.001;
 
@@ -77,6 +74,5 @@ fn main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     return c;
 }
 ",
-    ),
-    prelude: None,
+    prelude: "",
 };

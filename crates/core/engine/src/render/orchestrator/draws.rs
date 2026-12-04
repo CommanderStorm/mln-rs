@@ -1,6 +1,7 @@
 // GPU uploads, draw-list construction, shared targets, and render passes.
 
 use mln_gfx::gpu::Gpu;
+use mln_style::time::Instant;
 
 use super::{RenderOrchestrator, SourceContents, layer_source};
 use crate::draw::context::Context;
@@ -174,13 +175,19 @@ impl RenderOrchestrator {
     /// over it make theirs in the terrain's drapes rather than in the frame,
     /// and those that stand on it stand on the frame's ground, whose depth
     /// draws first where a layer hides behind it.
+    ///
+    /// Returns any repaint request raised by layers during draw preparation
+    /// (`needs_repaint`, earliest `repaint_at`) in continuous mode.
     pub(crate) fn update_layer_draws(
         &mut self,
         gpu: &mut dyn Gpu,
         update_parameters: &UpdateParameters,
         paint_parameters: &mut PaintParameters<'_>,
         frame: &Frame,
-    ) {
+    ) -> (bool, Option<Instant>) {
+        let continuous = update_parameters.mode == MapMode::Continuous;
+        let mut prepare_needs_repaint = false;
+        let mut prepare_repaint_at: Option<Instant> = None;
         let size = paint_parameters.renderable_size;
         self.shared.begin_frame(&mut Resources::new(gpu, paint_parameters.context), &self.routing, size);
         let routes = self.shared.is_active();
@@ -223,7 +230,14 @@ impl RenderOrchestrator {
             if routes {
                 self.shared.begin_layer(index as usize, route);
             }
-            render_layer.update_draws(gpu, paint_parameters, layer_source, &mut self.shared);
+            render_layer.update_draws(gpu, paint_parameters, layer_source, &mut self.shared, self.tile_store.images());
+            if continuous {
+                if render_layer.needs_repaint() {
+                    prepare_needs_repaint = true;
+                } else if let Some(at) = render_layer.repaint_at() {
+                    prepare_repaint_at = Some(prepare_repaint_at.map_or(at, |prev| prev.min(at)));
+                }
+            }
             if routes && !self.shared.end_layer(render_layer.id()) {
                 // The layer draws on the map as it would unrouted: over
                 // terrain, one that drapes draws in the drapes.
@@ -282,6 +296,7 @@ impl RenderOrchestrator {
                 update_parameters.time_point,
                 allow_defer,
             );
+            let mut drape_prepare_repaint = false;
             for stack in 0..self.stacks.len() {
                 for index in self.stacks.layers(stack) {
                     let layer_source = layer_source(
@@ -293,10 +308,30 @@ impl RenderOrchestrator {
                     );
                     let render_layer = &mut *self.layers[*index as usize];
                     let lit = self.stacks.light(stack).is_some();
-                    drapes.update_layer(stack, gpu, paint_parameters, render_layer, layer_source, lit);
+                    drapes.update_layer(
+                        stack,
+                        gpu,
+                        paint_parameters,
+                        render_layer,
+                        layer_source,
+                        lit,
+                        self.tile_store.images(),
+                    );
+                    if continuous {
+                        if render_layer.needs_repaint() {
+                            prepare_needs_repaint = true;
+                            drape_prepare_repaint = true;
+                        } else if let Some(at) = render_layer.repaint_at() {
+                            prepare_repaint_at = Some(prepare_repaint_at.map_or(at, |prev| prev.min(at)));
+                            drape_prepare_repaint = true;
+                        }
+                    }
                 }
             }
             drapes.finish_update(paint_parameters.context);
+            if drape_prepare_repaint {
+                drapes.redraw();
+            }
         }
         self.sky_pass.update(gpu, paint_parameters, frame.sky.as_ref());
         // Where the terrain's surface draws, its depth is the planet's: a
@@ -314,5 +349,6 @@ impl RenderOrchestrator {
         let fog = crate::render::terrain::terrain_fog(frame.sky.as_ref(), paint_parameters.view);
         let ground = paint_parameters.ground.as_ref().is_some_and(|ground| ground.depth().is_some());
         self.terrain.update_draws(gpu, paint_parameters, &self.stacks, fog, (needs_depth && surface, ground));
+        (prepare_needs_repaint, prepare_repaint_at)
     }
 }

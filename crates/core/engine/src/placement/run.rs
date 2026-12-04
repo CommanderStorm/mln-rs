@@ -160,7 +160,9 @@ pub(crate) struct Placements {
 impl Placements {
     /// The placements of a renderer of `registry`.
     pub(crate) fn new(registry: &Registry) -> Self {
-        Placements::with_participants(registry.placing_types().map(|make| make()).collect())
+        Placements::with_participants(
+            registry.placing_types().map(super::super::registry::PlacementFactory::make).collect(),
+        )
     }
 
     fn with_participants(participants: Vec<Box<dyn ErasedPlacement>>) -> Self {

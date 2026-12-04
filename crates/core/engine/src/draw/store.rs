@@ -8,8 +8,11 @@
 
 use std::marker::PhantomData;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::draw::release::{Release, ReleaseQueue};
+
+static NEXT_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Where an entry is in its store: its slot, and which of the entries the
 /// slot held in turn it is.
@@ -76,9 +79,10 @@ pub enum StoreKey {
 /// clone of the handle does.
 pub struct Shared<K: Key>(Rc<Holder<K>>);
 
-/// What the clones of a [`Shared`] share: the key, and the queue it goes to
-/// once the last of them drops.
+/// What the clones of a [`Shared`] share: the key, a unique non-zero handle ID,
+/// and the queue the key goes to once the last of them drops.
 struct Holder<K: Key> {
+    id: u64,
     key: K,
     queue: Rc<ReleaseQueue>,
 }
@@ -90,6 +94,12 @@ impl<K: Key> Drop for Holder<K> {
 }
 
 impl<K: Key> Shared<K> {
+    /// A process-unique, non-zero identifier for this handle's entry.
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+
     /// The entry's key in its store.
     #[must_use]
     pub(crate) fn key(&self) -> K {
@@ -222,7 +232,12 @@ impl<K: Key, V> Store<K, V> {
         let index = chunk.vacant.trailing_zeros() as usize;
         chunk.vacant &= !(1 << index);
         chunk.slots[index] = Slot { version, value: Some(value) };
-        Shared(Rc::new(Holder { key: K::new(EntryKey { slot: at * CHUNK + index, version }), queue: Rc::clone(queue) }))
+        let id = NEXT_HANDLE_ID.fetch_add(1, Ordering::Relaxed);
+        Shared(Rc::new(Holder {
+            id,
+            key: K::new(EntryKey { slot: at * CHUNK + index, version }),
+            queue: Rc::clone(queue),
+        }))
     }
 
     /// The slot that `key` names, if the store has its entry.

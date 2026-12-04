@@ -4,6 +4,7 @@ pub const MLN_DIAGNOSTIC_MESSAGE_CAPACITY: u32 = 4096;
 pub const MLN_C_VERSION: u32 = 0;
 pub const MLN_GESTURE_RESULT_EVENT_CAPACITY: u32 = 4;
 pub const MLN_TEXTURE_RING_MAX_DEPTH: u32 = 8;
+pub const MLN_PLUGIN_TILE_EXTENT: u32 = 8192;
 pub const MLN_STATUS_OK: mln_status = 0;
 /// An argument is invalid, such as malformed JSON or a value out of range.
 pub const MLN_STATUS_INVALID_ARGUMENT: mln_status = -1;
@@ -4791,6 +4792,8 @@ pub const MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT: mln_plugin_image_alpha = 1;
 pub type mln_plugin_image_alpha = u32;
 pub const MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN: mln_plugin_property_flag = 1;
 pub const MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT: mln_plugin_property_flag = 2;
+/// Disables smooth paint transitions on this property so changes snap.
+pub const MLN_PLUGIN_PROPERTY_FLAG_NO_TRANSITIONS: mln_plugin_property_flag = 4;
 /// Flags for a dynamic layer style property.
 pub type mln_plugin_property_flag = u32;
 /// A set of mln_plugin_property_flag bits.
@@ -4835,7 +4838,8 @@ pub struct mln_plugin_property_desc {
     pub type_: mln_plugin_property_type,
     pub flags: mln_plugin_property_flags,
     /** Optional vertex attribute name for automatic dynamic paint binders. Valid
- only on data-driven FLOAT or COLOR paint properties.*/
+ only on data-driven FLOAT, COLOR, VEC2, ROTATION, ENUM, or BOOL paint
+ properties.*/
     pub attribute_name: mln_buffer_view,
     pub default_value: mln_plugin_property_default,
 }
@@ -4849,6 +4853,34 @@ pub const MLN_PLUGIN_TERRAIN_STANDS_HIDING_BEHIND_GROUND: mln_plugin_terrain_mod
 pub const MLN_PLUGIN_TERRAIN_DRAPES: mln_plugin_terrain_mode = 3;
 /// How a plugin layer interacts with 3D terrain.
 pub type mln_plugin_terrain_mode = u32;
+/// Never overlap previously placed items.
+pub const MLN_PLUGIN_OVERLAP_NEVER: mln_plugin_overlap_mode = 0;
+/// Place regardless of existing collisions.
+pub const MLN_PLUGIN_OVERLAP_ALWAYS: mln_plugin_overlap_mode = 1;
+/// Collide with `NEVER` items, overlap with `ALWAYS` items.
+pub const MLN_PLUGIN_OVERLAP_COOPERATIVE: mln_plugin_overlap_mode = 2;
+/// How a plugin layer's collision items test against other placed items.
+pub type mln_plugin_overlap_mode = u32;
+/** Per-frame placement parameters returned from a layer's evaluate callback when
+ `mln_plugin_layer_type_desc.participates_in_placement` is true.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_placement_params {
+    pub size: u32,
+    pub overlap: mln_plugin_overlap_mode,
+    /// Whether this layer's placed items do not block lower-priority items.
+    pub ignore_placement: bool,
+    /// Whether collision boxes tilt with the map pitch.
+    pub pitch_with_map: bool,
+    /// Whether collision boxes rotate with the map bearing.
+    pub rotate_with_map: bool,
+    /// Screen-space translation in logical pixels.
+    pub translate_px: mln_plugin_vec2,
+    /// Frame of reference for `translate_px`.
+    pub translate_anchor: mln_plugin_alignment,
+    /// Uniform scale applied to each item's collision box (0 defaults to 1).
+    pub box_scale: f32,
+}
 /// Result written by a layer's evaluate callback.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -4867,6 +4899,17 @@ pub struct mln_plugin_evaluation_result {
  (mln_plugin_frame_get_collision_shape()). The placement records them only
  while a layer the frame draws reads them.*/
     pub reads_collision_shapes: bool,
+    /** Whether the layer's composite blend mode reads the backdrop behind it
+ (prevents routing into a shared target).*/
+    pub reads_backdrop: bool,
+    /** Whether the layer uses a non-normal composite blend mode (affects terrain
+ drape stacking).*/
+    pub blends: bool,
+    /** Whether `placement` is populated for this frame's placement pass.
+ Effective when `mln_plugin_layer_type_desc.participates_in_placement` is
+ true.*/
+    pub has_placement: bool,
+    pub placement: mln_plugin_placement_params,
 }
 pub type mln_plugin_layer_create_instance_fn = ::core::option::Option<
     unsafe extern "C" fn(
@@ -5306,6 +5349,25 @@ pub struct mln_plugin_layer_type_desc {
     pub property_count: usize,
     pub vtable: *const mln_plugin_layer_vtable,
     pub user_data: *mut ::core::ffi::c_void,
+    /** Whether the tile cover should read this layer's tile geometry max
+ elevation so tall geometry stays in the frustum at high pitch.*/
+    pub reports_content_elevation: bool,
+    /** Whether this layer reads style images during prepare() and declares
+ per-tile image dependencies via mln_plugin_tile_build_cx_depend_on_image().*/
+    pub reads_style_images: bool,
+    /** Whether this layer participates in the engine's style-ordered collision
+ placement pass alongside built-in symbol layers.*/
+    pub participates_in_placement: bool,
+}
+/// Metadata of a CPU-side style image stored in the map's image store.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_style_image_info {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixel_ratio: f32,
+    pub sdf: bool,
 }
 /// Raster tile image metadata, borrowed for the callback.
 #[repr(C)]
@@ -5317,6 +5379,16 @@ pub struct mln_plugin_raster_tile_info {
     pub height: u32,
     /// Premultiplied RGBA8 pixel bytes, borrowed for the callback.
     pub pixels: mln_buffer_view,
+}
+/** Placement state for one collision item in a tile, indexed in the order items
+ were emitted during tile build.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_placement_item_state {
+    /// Base fade opacity in `[0, 1]` at the last placement commit.
+    pub opacity: f32,
+    /// Whether the item won placement on the last pass.
+    pub placed: bool,
 }
 /// Host-decoded RGBA8 image borrowed from a loaded resource.
 #[repr(C)]
@@ -5339,6 +5411,50 @@ pub struct mln_plugin_layout_resource {
     pub id: u64,
     /// Layout bytes written by mln_plugin_resource_builder_set_layout().
     pub bytes: mln_buffer_view,
+}
+pub const MLN_PLUGIN_FEATURE_ID_NONE: mln_plugin_feature_id_kind = 0;
+pub const MLN_PLUGIN_FEATURE_ID_U64: mln_plugin_feature_id_kind = 1;
+pub const MLN_PLUGIN_FEATURE_ID_I64: mln_plugin_feature_id_kind = 2;
+pub const MLN_PLUGIN_FEATURE_ID_STRING: mln_plugin_feature_id_kind = 3;
+/// Kind of a vector tile or GeoJSON feature identifier.
+pub type mln_plugin_feature_id_kind = u32;
+/** Identifier of the currently loaded feature in a tile build context.
+
+ Lifetimes:
+ When `kind == MLN_PLUGIN_FEATURE_ID_STRING`, `string_value` is borrowed
+ until the next mln_plugin_tile_build_cx_load_feature() call or until
+ build_tile_geometry returns.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_feature_id {
+    pub size: u32,
+    pub kind: mln_plugin_feature_id_kind,
+    pub u64_value: u64,
+    pub i64_value: i64,
+    pub string_value: mln_buffer_view,
+}
+/** One screen-space collision box declared during tile build for a layer with
+ `mln_plugin_layer_type_desc.participates_in_placement` set.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_collision_item {
+    pub size: u32,
+    /// Anchor position in tile coordinates `[0, MLN_PLUGIN_TILE_EXTENT]`.
+    pub anchor_x: f32,
+    pub anchor_y: f32,
+    /// Anchor elevation in meters above the tile's terrain ground.
+    pub elevation: f32,
+    /// Collision box corners in logical pixels relative to the projected anchor.
+    pub box_x1: f32,
+    pub box_y1: f32,
+    pub box_x2: f32,
+    pub box_y2: f32,
+    /// Lower values place first within the same layer; NaN sorts last.
+    pub sort_key: f32,
+    /// Non-zero key deduplicating the same item across adjacent tiles.
+    pub cross_tile_key: u64,
+    /// Index into the tile's features for `query_rendered_features`.
+    pub feature_index: u32,
 }
 /** Snapshot of frame-level parameters.
 
@@ -5363,6 +5479,9 @@ pub struct mln_plugin_frame_info {
     pub has_time_point: bool,
     /// Frame clock timestamp in signed nanoseconds relative to process origin.
     pub time_point_ns: i64,
+    /** Fade step `[0, 1]` applied since the previous placement commit to
+ transition newly placed items toward 1 and hidden items toward 0.*/
+    pub placement_fade: f32,
 }
 /** Snapshot of camera view parameters.
 
@@ -5386,6 +5505,12 @@ pub struct mln_plugin_view_info {
     pub camera_to_center_distance: f64,
     pub is_globe: bool,
     pub world_wraps: bool,
+    /// Unwrapped geographic center of the view.
+    pub center: mln_lat_lng,
+    /// Camera roll angle in radians.
+    pub roll_rad: f64,
+    /// Vertical field of view in radians.
+    pub fov_rad: f64,
 }
 /// Tile transform parameters for mln_plugin_frame_tile_projection().
 #[repr(C)]
@@ -5396,6 +5521,27 @@ pub struct mln_plugin_tile_transform {
     pub translate_anchor: mln_plugin_alignment,
     pub near_clipped: bool,
     pub pixel_aligned: bool,
+    /** Remap clip-space depth to [0, 1] parity on OpenGL backends for 3D volume
+ layers (no-op on Metal, Vulkan, D3D12, WebGPU, and globe projection).*/
+    pub volume_depth: bool,
+    /// Optional clip-space depth setback (`z + depth_setback * w`).
+    pub depth_setback: f32,
+}
+pub const MLN_PLUGIN_LIGHT_ANCHOR_MAP: mln_plugin_light_anchor = 0;
+pub const MLN_PLUGIN_LIGHT_ANCHOR_VIEWPORT: mln_plugin_light_anchor = 1;
+/// Frame of reference for the style's directional light.
+pub type mln_plugin_light_anchor = u32;
+/// Snapshot of the style's evaluated directional light for the frame.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_light_info {
+    pub size: u32,
+    pub anchor: mln_plugin_light_anchor,
+    /// Cartesian `[x, y, z]` light direction/position vector.
+    pub position: [f32; 3usize],
+    /// Straight RGBA light color.
+    pub color: mln_plugin_color,
+    pub intensity: f32,
 }
 /// Result of projecting a tile point through the active projection.
 #[repr(C)]
@@ -5634,6 +5780,78 @@ pub struct mln_plugin_hit_info {
     pub screen_geometry: *const mln_screen_point,
     pub screen_geometry_count: usize,
     pub feature_ring_count: usize,
+}
+/// Opaque compiled f32 or color expression for style extension members.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_compiled_expr {
+    _unused: [u8; 0],
+}
+/// Opaque context for compiling expressions inside a member parse callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_expr_compile_cx {
+    _unused: [u8; 0],
+}
+/// Opaque read-only view of a style passed to a target router callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_style_view {
+    _unused: [u8; 0],
+}
+/// Opaque route collector passed to a target router callback.
+#[repr(C)]
+#[derive(Debug)]
+pub struct mln_plugin_routes {
+    _unused: [u8; 0],
+}
+pub const MLN_PLUGIN_MEMBER_PLACE_ROOT: mln_plugin_member_place = 0;
+pub const MLN_PLUGIN_MEMBER_PLACE_LAYER: mln_plugin_member_place = 1;
+/// Where a style extension member appears in style JSON.
+pub type mln_plugin_member_place = u32;
+pub type mln_plugin_member_parse_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        json: mln_buffer_view,
+        cx: *mut mln_plugin_expr_compile_cx,
+        out_value: *mut *mut ::core::ffi::c_void,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status,
+>;
+pub type mln_plugin_member_destroy_value_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        value: *mut ::core::ffi::c_void,
+    ),
+>;
+/// Registration descriptor for a namespaced style extension member.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_member_registration {
+    pub size: u32,
+    /// Namespaced JSON key `<namespace>:<name>`.
+    pub name: mln_buffer_view,
+    pub place: mln_plugin_member_place,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+    pub parse: mln_plugin_member_parse_fn,
+    pub destroy_value: mln_plugin_member_destroy_value_fn,
+}
+pub type mln_plugin_router_route_fn = ::core::option::Option<
+    unsafe extern "C" fn(
+        user_data: *mut ::core::ffi::c_void,
+        style: *const mln_plugin_style_view,
+        routes: *mut mln_plugin_routes,
+    ),
+>;
+/// Registration descriptor for a shared-target router.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_router_registration {
+    pub size: u32,
+    pub user_data: *mut ::core::ffi::c_void,
+    pub release_user_data: mln_user_data_release,
+    pub route: mln_plugin_router_route_fn,
 }
 /// A 2D point in a coordinate reference system's planar coordinates.
 #[repr(C)]

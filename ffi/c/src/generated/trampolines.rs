@@ -383,6 +383,52 @@ unsafe extern "C" fn mln_plugin_layer_decode_resource_fn(
         .as_f64()
         .unwrap_or(0.0) as mln_status
 }
+/// `mln_plugin_member_parse_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_member_parse_fn(
+    user_data: *mut ::core::ffi::c_void,
+    json: mln_buffer_view,
+    cx: *mut mln_plugin_expr_compile_cx,
+    out_value: *mut *mut ::core::ffi::c_void,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    dispatch(
+            "mln_plugin_member_parse_fn",
+            &[
+                JsValue::from(user_data as usize),
+                JsValue::from(&raw const json as usize),
+                JsValue::from(cx as usize),
+                JsValue::from(out_value as usize),
+                JsValue::from(out_diagnostic as usize),
+            ],
+        )
+        .as_f64()
+        .unwrap_or(0.0) as mln_status
+}
+/// `mln_plugin_member_destroy_value_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_member_destroy_value_fn(
+    user_data: *mut ::core::ffi::c_void,
+    value: *mut ::core::ffi::c_void,
+) {
+    let _ = dispatch(
+        "mln_plugin_member_destroy_value_fn",
+        &[JsValue::from(user_data as usize), JsValue::from(value as usize)],
+    );
+}
+/// `mln_plugin_router_route_fn`, forwarded to the host's dispatcher.
+unsafe extern "C" fn mln_plugin_router_route_fn(
+    user_data: *mut ::core::ffi::c_void,
+    style: *const mln_plugin_style_view,
+    routes: *mut mln_plugin_routes,
+) {
+    let _ = dispatch(
+        "mln_plugin_router_route_fn",
+        &[
+            JsValue::from(user_data as usize),
+            JsValue::from(style as usize),
+            JsValue::from(routes as usize),
+        ],
+    );
+}
 /// `mln_plugin_projection_forward_fn`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_projection_forward_fn(
     user_data: *mut ::core::ffi::c_void,
@@ -512,6 +558,15 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_plugin_layer_decode_resource_fn" => {
             Some(mln_plugin_layer_decode_resource_fn as *const () as usize)
+        }
+        "mln_plugin_member_parse_fn" => {
+            Some(mln_plugin_member_parse_fn as *const () as usize)
+        }
+        "mln_plugin_member_destroy_value_fn" => {
+            Some(mln_plugin_member_destroy_value_fn as *const () as usize)
+        }
+        "mln_plugin_router_route_fn" => {
+            Some(mln_plugin_router_route_fn as *const () as usize)
         }
         "mln_plugin_projection_forward_fn" => {
             Some(mln_plugin_projection_forward_fn as *const () as usize)

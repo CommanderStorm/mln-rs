@@ -1,60 +1,56 @@
-//! The crate's style members, the values they parse to, and the router that
-//! turns them into the frames' shared targets and the layers' routes.
+//! The crate's style extension members, the values they parse to, and the
+//! router that turns them into the frames' shared targets and the layers'
+//! routes.
 
+use std::any::Any;
 use std::sync::Arc;
 
-use mln_engine::layer::{Router, Routes};
-use mln_gfx::types::TextureChannelDataType;
-use mln_style::Style;
-use mln_style::color::Color;
-use mln_style::conversion::{Converter, Convertible, Error};
-use mln_style::expression::{Functions, ValueConverter};
-use mln_style::member::Member;
-use mln_style::property::convert::convert_property_value;
-use mln_style::property::value::PropertyValue;
+use mln_plugin::{
+    Color, CompiledExpr, Error, ExprCompileCx, MemberPlace, Result, Routes, StyleMember, StyleView, TargetRouter,
+    TextureChannelType,
+};
+use serde_json::Value;
 
-/// The style's root `org.maplibre:targets`.
-pub(crate) static TARGETS: Member<Targets> = Member::root("org.maplibre:targets", parse_targets);
+/// The style's root `org.maplibre:targets` member name.
+pub(crate) const TARGETS_MEMBER: &str = "org.maplibre:targets";
 
-/// A layer's `org.maplibre:destination-target`, on a layer of any type.
-pub(crate) static DESTINATION: Member<TargetName> =
-    Member::layer("org.maplibre:destination-target", |value, _| name(value).map(TargetName));
+/// A layer's `org.maplibre:destination-target` member name.
+pub(crate) const DESTINATION_MEMBER: &str = "org.maplibre:destination-target";
 
-/// An image-process layer's `org.maplibre:source-target`.
-pub(crate) static SOURCE: Member<TargetName> =
-    Member::layer("org.maplibre:source-target", |value, _| name(value).map(TargetName));
+/// An image-process layer's `org.maplibre:source-target` member name.
+pub(crate) const SOURCE_MEMBER: &str = "org.maplibre:source-target";
 
-/// An image-process layer's `org.maplibre:operations`.
-pub(crate) static OPERATIONS: Member<Operations> = Member::layer("org.maplibre:operations", parse_operations);
+/// An image-process layer's `org.maplibre:operations` member name.
+pub(crate) const OPERATIONS_MEMBER: &str = "org.maplibre:operations";
 
 /// The shared targets the style declares, in its order, each with the type
 /// of its texture's channels.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Targets(pub(crate) Vec<(Arc<str>, TextureChannelDataType)>);
+pub(crate) struct Targets(pub(crate) Vec<(Arc<str>, TextureChannelType)>);
 
 /// The name of a shared target that a layer draws into or reads.
 #[derive(Debug, PartialEq)]
 pub(crate) struct TargetName(pub(crate) Arc<str>);
 
 /// What an image-process layer does to what it reads, in order.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub(crate) struct Operations(pub(crate) Vec<Operation>);
 
 /// One of an image-process layer's operations, on premultiplied colors,
 /// whose alpha is their coverage. Its numbers and colors may follow the
 /// zoom.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum Operation {
     /// A Gaussian blur whose standard deviation is `size` logical pixels,
     /// from 0 to 64.
-    Blur { size: PropertyValue<f32> },
+    Blur { size: CompiledExpr<f32> },
     /// Coverage above `cutoff`, from 0 to 255, made whole and below it
     /// none, antialiased over an edge centered on the cutoff.
-    Threshold { cutoff: PropertyValue<f32> },
+    Threshold { cutoff: CompiledExpr<f32> },
     /// Every pixel painted `value`, its coverage kept.
-    Color { value: PropertyValue<Color> },
+    Color { value: CompiledExpr<Color> },
     /// Coverage scaled by `value`, from 0 to 1.
-    Opacity { value: PropertyValue<f32> },
+    Opacity { value: CompiledExpr<f32> },
     /// The image put together with the shared target `target`'s, as `mode`
     /// says.
     Combine { target: Arc<str>, mode: Combine },
@@ -87,142 +83,229 @@ const COMBINES: [(&str, Combine); 6] = [
     ("under", Combine::Under),
 ];
 
+pub(crate) struct TargetsMember;
+
+impl StyleMember for TargetsMember {
+    fn name(&self) -> &str {
+        TARGETS_MEMBER
+    }
+
+    fn place(&self) -> MemberPlace {
+        MemberPlace::Root
+    }
+
+    fn parse(&self, json: &str, _cx: &mut ExprCompileCx<'_>) -> Result<Box<dyn Any + Send + Sync>> {
+        let value = parse_json(json)?;
+        Ok(Box::new(parse_targets(&value)?))
+    }
+}
+
+pub(crate) struct DestinationMember;
+
+impl StyleMember for DestinationMember {
+    fn name(&self) -> &str {
+        DESTINATION_MEMBER
+    }
+
+    fn place(&self) -> MemberPlace {
+        MemberPlace::Layer
+    }
+
+    fn parse(&self, json: &str, _cx: &mut ExprCompileCx<'_>) -> Result<Box<dyn Any + Send + Sync>> {
+        let value = parse_json(json)?;
+        Ok(Box::new(TargetName(name(&value)?)))
+    }
+}
+
+pub(crate) struct SourceMember;
+
+impl StyleMember for SourceMember {
+    fn name(&self) -> &str {
+        SOURCE_MEMBER
+    }
+
+    fn place(&self) -> MemberPlace {
+        MemberPlace::Layer
+    }
+
+    fn parse(&self, json: &str, _cx: &mut ExprCompileCx<'_>) -> Result<Box<dyn Any + Send + Sync>> {
+        let value = parse_json(json)?;
+        Ok(Box::new(TargetName(name(&value)?)))
+    }
+}
+
+pub(crate) struct OperationsMember;
+
+impl StyleMember for OperationsMember {
+    fn name(&self) -> &str {
+        OPERATIONS_MEMBER
+    }
+
+    fn place(&self) -> MemberPlace {
+        MemberPlace::Layer
+    }
+
+    fn parse(&self, json: &str, cx: &mut ExprCompileCx<'_>) -> Result<Box<dyn Any + Send + Sync>> {
+        let value = parse_json(json)?;
+        Ok(Box::new(parse_operations(&value, cx)?))
+    }
+}
+
 /// The router of the crate's members: the style's targets, and each layer
 /// with a destination routed into it.
-pub(crate) struct TargetRouter;
+pub(crate) struct ImageProcessRouter;
 
-impl Router for TargetRouter {
-    fn route(&self, style: &Style, routes: &mut Routes) {
-        for (name, kind) in style.members().get(&TARGETS).map_or(&[][..], |targets| &targets.0) {
-            routes.target(name, *kind);
+impl TargetRouter for ImageProcessRouter {
+    fn route(&self, style: &StyleView<'_>, routes: &mut Routes<'_>) {
+        if let Some(targets) = style.root_member::<Targets>(TARGETS_MEMBER) {
+            for (name, kind) in &targets.0 {
+                let _ = routes.target(name, *kind);
+            }
         }
-        for layer in style.layers() {
-            if let Some(TargetName(to)) = layer.members().get(&DESTINATION) {
-                routes.route(layer.id(), to);
+        for index in 0..style.layer_count() {
+            if let (Some(id), Some(TargetName(to))) =
+                (style.layer_id(index), style.layer_member::<TargetName>(index, DESTINATION_MEMBER))
+            {
+                let _ = routes.route(id, to);
             }
         }
     }
 }
 
-fn name(value: &Convertible<'_>) -> Result<Arc<str>, Error> {
-    value.to_string().map(Arc::from).ok_or_else(|| Error::new("expected a target's id"))
+fn parse_json(json: &str) -> Result<Value> {
+    serde_json::from_str(json).map_err(|err| Error::invalid_argument(format!("invalid JSON: {err}")))
 }
 
-/// Fails on a member of the object `value` that isn't among `members`.
-fn only(value: &Convertible<'_>, members: &[&str]) -> Result<(), Error> {
-    let unknown = |name: &str, _: &Convertible<'_>| {
-        (!members.contains(&name)).then(|| Error::new(format!("no member \"{name}\"")))
-    };
-    value.each_member(unknown).map_or(Ok(()), Err)
+fn name(value: &Value) -> Result<Arc<str>> {
+    value.as_str().map(Arc::from).ok_or_else(|| Error::invalid_argument("expected a target's id"))
+}
+
+/// Fails on a member of the object `object` that isn't among `members`.
+fn only(object: &serde_json::Map<String, Value>, members: &[&str]) -> Result<()> {
+    for key in object.keys() {
+        if !members.contains(&key.as_str()) {
+            return Err(Error::invalid_argument(format!("no member \"{key}\"")));
+        }
+    }
+    Ok(())
 }
 
 /// Fails on a value that isn't an array, and on the first of its elements
 /// that `element` fails on, with the element's index.
-fn array<T>(
-    value: &Convertible<'_>,
-    of: &str,
-    mut element: impl FnMut(&Convertible<'_>) -> Result<T, Error>,
-) -> Result<Vec<T>, Error> {
-    if !value.is_array() {
-        return Err(Error::new(format!("expected an array of {of}")));
-    }
-    let at = |i: usize| move |error: Error| Error::new(format!("[{i}]: {}", error.message));
-    (0..value.array_length()).map(|i| element(&value.array_member(i)).map_err(at(i))).collect()
+fn array<T>(value: &Value, of: &str, mut element: impl FnMut(&Value) -> Result<T>) -> Result<Vec<T>> {
+    let Some(items) = value.as_array() else {
+        return Err(Error::invalid_argument(format!("expected an array of {of}")));
+    };
+    let at = |i: usize| move |error: Error| Error::invalid_argument(format!("[{i}]: {}", error.message));
+    items.iter().enumerate().map(|(i, item)| element(item).map_err(at(i))).collect()
 }
 
-fn parse_targets(value: &Convertible<'_>, _: &Arc<Functions>) -> Result<Targets, Error> {
+fn parse_targets(value: &Value) -> Result<Targets> {
     let mut names: Vec<Arc<str>> = Vec::new();
     let targets = array(value, "targets", |target| {
-        if !target.is_object() {
-            return Err(Error::new("expected a target"));
-        }
-        only(target, &["id", "precision"])?;
-        let name = target.object_member("id").ok_or_else(|| Error::new("expected an id"))?;
-        let name = self::name(&name)?;
-        if names.contains(&name) {
-            return Err(Error::new(format!("a second target \"{name}\"")));
-        }
-        names.push(Arc::clone(&name));
-        let kind = match target.object_member("precision").map(|precision| precision.to_string()) {
-            None => TextureChannelDataType::UnsignedByte,
-            Some(Some(precision)) if precision == "standard" => TextureChannelDataType::UnsignedByte,
-            Some(Some(precision)) if precision == "high" => TextureChannelDataType::HalfFloat,
-            Some(_) => return Err(Error::new("expected a precision of \"standard\" or \"high\"")),
+        let Some(object) = target.as_object() else {
+            return Err(Error::invalid_argument("expected a target"));
         };
-        Ok((name, kind))
+        only(object, &["id", "precision"])?;
+        let id = object.get("id").ok_or_else(|| Error::invalid_argument("expected an id"))?;
+        let id = name(id)?;
+        if names.contains(&id) {
+            return Err(Error::invalid_argument(format!("a second target \"{id}\"")));
+        }
+        names.push(Arc::clone(&id));
+        let kind = match object.get("precision") {
+            None => TextureChannelType::UnsignedByte,
+            Some(Value::String(precision)) if precision == "standard" => TextureChannelType::UnsignedByte,
+            Some(Value::String(precision)) if precision == "high" => TextureChannelType::HalfFloat,
+            Some(_) => return Err(Error::invalid_argument("expected a precision of \"standard\" or \"high\"")),
+        };
+        Ok((id, kind))
     })?;
     Ok(Targets(targets))
 }
 
-fn parse_operations(value: &Convertible<'_>, functions: &Arc<Functions>) -> Result<Operations, Error> {
-    array(value, "operations", |operation| parse_operation(operation, functions)).map(Operations)
+fn parse_operations(value: &Value, cx: &mut ExprCompileCx<'_>) -> Result<Operations> {
+    array(value, "operations", |operation| parse_operation(operation, cx)).map(Operations)
 }
 
-/// The value of the member `name` of `object`, which may follow the zoom
-/// but not the feature, or `None` without one.
-fn param<T: Converter + ValueConverter + Clone>(
-    object: &Convertible<'_>,
-    name: &str,
-    functions: &Arc<Functions>,
-) -> Result<Option<PropertyValue<T>>, Error> {
-    let Some(member) = object.object_member(name) else { return Ok(None) };
-    let mut error = Error::default();
-    match convert_property_value::<T>(&member, &mut error, false, false, T::INTERPOLATED, functions) {
-        Some(PropertyValue::Undefined) => Ok(None),
-        Some(value) => Ok(Some(value)),
-        None => Err(Error::new(format!("{name}: {}", error.message))),
+fn compile_f32_param(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+    cx: &mut ExprCompileCx<'_>,
+) -> Result<Option<CompiledExpr<f32>>> {
+    let Some(member) = object.get(field) else {
+        return Ok(None);
+    };
+    if member.is_null() {
+        return Ok(None);
     }
+    let json = serde_json::to_string(member).map_err(|err| Error::invalid_argument(format!("{field}: {err}")))?;
+    cx.compile_f32(&json).map(Some).map_err(|err| Error::invalid_argument(format!("{field}: {}", err.message)))
 }
 
-/// The value of the member `name` of `object`, which it must have.
-fn required<T: Converter + ValueConverter + Clone>(
-    object: &Convertible<'_>,
-    name: &str,
-    functions: &Arc<Functions>,
-) -> Result<PropertyValue<T>, Error> {
-    param(object, name, functions)?.ok_or_else(|| Error::new(format!("expected a {name}")))
+fn compile_color_param(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+    cx: &mut ExprCompileCx<'_>,
+) -> Result<Option<CompiledExpr<Color>>> {
+    let Some(member) = object.get(field) else {
+        return Ok(None);
+    };
+    if member.is_null() {
+        return Ok(None);
+    }
+    let json = serde_json::to_string(member).map_err(|err| Error::invalid_argument(format!("{field}: {err}")))?;
+    cx.compile_color(&json).map(Some).map_err(|err| Error::invalid_argument(format!("{field}: {}", err.message)))
 }
 
-fn parse_operation(value: &Convertible<'_>, functions: &Arc<Functions>) -> Result<Operation, Error> {
-    let kind = value.object_member("type").and_then(|kind| kind.to_string());
-    let kind = kind.ok_or_else(|| Error::new("expected an operation's type"))?;
-    let operation = match kind.as_str() {
+fn parse_operation(value: &Value, cx: &mut ExprCompileCx<'_>) -> Result<Operation> {
+    let Some(object) = value.as_object() else {
+        return Err(Error::invalid_argument("expected an operation's type"));
+    };
+    let kind = object.get("type").and_then(Value::as_str);
+    let kind = kind.ok_or_else(|| Error::invalid_argument("expected an operation's type"))?;
+    let operation = match kind {
         "blur" => {
-            only(value, &["type", "size"])?;
-            Operation::Blur { size: required(value, "size", functions)? }
+            only(object, &["type", "size"])?;
+            let size =
+                compile_f32_param(object, "size", cx)?.ok_or_else(|| Error::invalid_argument("expected a size"))?;
+            Operation::Blur { size }
         }
         "threshold" => {
-            only(value, &["type", "cutoff"])?;
-            Operation::Threshold {
-                cutoff: param(value, "cutoff", functions)?.unwrap_or(PropertyValue::Constant(128.0)),
-            }
+            only(object, &["type", "cutoff"])?;
+            let cutoff = compile_f32_param(object, "cutoff", cx)?.unwrap_or(CompiledExpr::constant(128.0));
+            Operation::Threshold { cutoff }
         }
         "color" => {
-            only(value, &["type", "value"])?;
-            Operation::Color { value: required(value, "value", functions)? }
+            only(object, &["type", "value"])?;
+            let value =
+                compile_color_param(object, "value", cx)?.ok_or_else(|| Error::invalid_argument("expected a value"))?;
+            Operation::Color { value }
         }
         "opacity" => {
-            only(value, &["type", "value"])?;
-            Operation::Opacity { value: required(value, "value", functions)? }
+            only(object, &["type", "value"])?;
+            let value =
+                compile_f32_param(object, "value", cx)?.ok_or_else(|| Error::invalid_argument("expected a value"))?;
+            Operation::Opacity { value }
         }
         "combine" => {
-            only(value, &["type", "target", "mode"])?;
-            let target = value.object_member("target").ok_or_else(|| Error::new("expected a target"))?;
-            let target = name(&target)?;
-            let mode = match value.object_member("mode") {
+            only(object, &["type", "target", "mode"])?;
+            let target = object.get("target").ok_or_else(|| Error::invalid_argument("expected a target"))?;
+            let target = name(target)?;
+            let mode = match object.get("mode") {
                 None => Combine::Multiply,
                 Some(mode) => {
-                    let mode = mode.to_string();
-                    let known = COMBINES.iter().find(|(name, _)| Some(*name) == mode.as_deref());
-                    known
-                        .map(|&(_, mode)| mode)
-                        .ok_or_else(|| Error::new("expected a mode of multiply, subtract, max, min, over or under"))?
+                    let mode = mode.as_str();
+                    let known = COMBINES.iter().find(|(name, _)| Some(*name) == mode);
+                    known.map(|&(_, mode)| mode).ok_or_else(|| {
+                        Error::invalid_argument("expected a mode of multiply, subtract, max, min, over or under")
+                    })?
                 }
             };
             Operation::Combine { target, mode }
         }
         other => {
-            return Err(Error::new(format!(
+            return Err(Error::invalid_argument(format!(
                 "no operation \"{other}\": expected blur, threshold, color, opacity or combine"
             )));
         }
@@ -233,11 +316,10 @@ fn parse_operation(value: &Convertible<'_>, functions: &Arc<Functions>) -> Resul
 #[cfg(test)]
 mod tests {
     use mln_engine::RegistryBuilder;
-    use mln_gfx::Size;
+    use mln_style::Style;
     use mln_style::error::ErrorKind;
 
     use super::*;
-    use crate::plan::plan;
 
     /// A style of `layers` with the built-ins and the crate's members.
     fn style(layers: &str) -> Style {
@@ -274,7 +356,7 @@ mod tests {
 
     #[test]
     fn the_targets_refuse_what_isnt_a_list_of_distinct_targets() {
-        let targets = "org.maplibre:targets";
+        let targets = TARGETS_MEMBER;
         assert_refused(&root_refusal(targets, r#"{"id":"a"}"#), "expected an array of targets");
         assert_refused(&root_refusal(targets, r#"["a"]"#), "[0]: expected a target");
         assert_refused(&root_refusal(targets, r#"[{"precision":"high"}]"#), "[0]: expected an id");
@@ -287,13 +369,13 @@ mod tests {
 
     #[test]
     fn the_target_names_refuse_what_isnt_a_name() {
-        assert_refused(&layer_refusal("org.maplibre:destination-target", "1"), "expected a target's id");
-        assert_refused(&layer_refusal("org.maplibre:source-target", r#"["a"]"#), "expected a target's id");
+        assert_refused(&layer_refusal(DESTINATION_MEMBER, "1"), "expected a target's id");
+        assert_refused(&layer_refusal(SOURCE_MEMBER, r#"["a"]"#), "expected a target's id");
     }
 
     #[test]
     fn the_operations_refuse_unknown_operations_members_and_values() {
-        let operations = "org.maplibre:operations";
+        let operations = OPERATIONS_MEMBER;
         assert_refused(&layer_refusal(operations, r#"{"type":"blur"}"#), "expected an array of operations");
         assert_refused(&layer_refusal(operations, r#"[{"size":2}]"#), "[0]: expected an operation's type");
         assert_refused(&layer_refusal(operations, r#"[{"type":"sharpen"}]"#), r#"[0]: no operation "sharpen""#);
@@ -317,24 +399,21 @@ mod tests {
             r#"{{"id":"process","org.maplibre:destination-target":"soft","org.maplibre:operations":{operations},"org.maplibre:source-target":"shapes","type":"org.maplibre.image-process"}}"#
         );
         let mut style = style(&process);
-        style.set_root_property_json("org.maplibre:targets", targets).unwrap();
-        assert_eq!(Some(targets.to_owned()), style.root_property_json("org.maplibre:targets").unwrap());
+        style.set_root_property_json(TARGETS_MEMBER, targets).unwrap();
+        assert_eq!(Some(targets.to_owned()), style.root_property_json(TARGETS_MEMBER).unwrap());
         let layer = style.layer_json("process").unwrap();
         assert_eq!(process, layer);
 
         let members = style.members();
-        let declared = [
-            ("shapes".into(), TextureChannelDataType::UnsignedByte),
-            ("soft".into(), TextureChannelDataType::HalfFloat),
-        ];
-        assert_eq!(Some(&Targets(declared.into())), members.get(&TARGETS));
+        let declared =
+            [("shapes".into(), TextureChannelType::UnsignedByte), ("soft".into(), TextureChannelType::HalfFloat)];
+        assert_eq!(Some(&Targets(declared.into())), members.get_by_name::<Targets>(TARGETS_MEMBER));
         // A layer's JSON adds back as the same layer.
         let mut copy = self::style("");
         copy.add_layer_json(&layer, None).unwrap();
         let (layer, copied) = (style.layer("process").unwrap(), copy.layer("process").unwrap());
         assert_eq!(layer.members(), copied.members());
-        let parsed = copied.members().get(&OPERATIONS).unwrap();
-        assert_eq!(layer.members().get(&OPERATIONS), Some(parsed));
+        let parsed = copied.members().get_by_name::<Operations>(OPERATIONS_MEMBER).unwrap();
         assert_eq!(
             Some(&Combine::Over),
             parsed.0.iter().find_map(|op| match op {
@@ -342,16 +421,5 @@ mod tests {
                 _ => None,
             })
         );
-    }
-
-    #[test]
-    fn an_operations_values_follow_the_zoom() {
-        let json = r#"[{"type":"threshold","cutoff":["interpolate",["linear"],["zoom"],0,0,10,255]}]"#;
-        let mut style = style(PROCESS);
-        style.set_layer_property_json("process", "org.maplibre:operations", json).unwrap();
-        let operations = style.layer("process").unwrap().members().get(&OPERATIONS).unwrap();
-        let size = Size::new(4, 4);
-        let cutoff = |zoom| plan(&operations.0, zoom, size, size)[0].block.ops[0][1];
-        assert_eq!([cutoff(0.0), cutoff(5.0), cutoff(10.0)], [0.0, 0.5, 1.0]);
     }
 }

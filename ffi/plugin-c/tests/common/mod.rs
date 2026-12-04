@@ -182,6 +182,46 @@ mod c_abi {
         pub info: mln_texture_image_info,
     }
 
+    pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: u32 = 1 << 0;
+    pub const MLN_STYLE_IMAGE_OPTION_SDF: u32 = 1 << 1;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct mln_premultiplied_rgba8_image {
+        pub size: u32,
+        pub width: u32,
+        pub height: u32,
+        pub stride: u32,
+        pub pixels: *const u8,
+        pub byte_length: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct mln_image_content {
+        pub left: f32,
+        pub top: f32,
+        pub right: f32,
+        pub bottom: f32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct mln_style_image_options {
+        pub size: u32,
+        pub fields: u32,
+        pub stretch_x: *const c_void,
+        pub stretch_x_count: usize,
+        pub stretch_y: *const c_void,
+        pub stretch_y_count: usize,
+        pub content: mln_image_content,
+        pub text_fit_width: u32,
+        pub text_fit_height: u32,
+        pub pixel_ratio: f32,
+        pub sdf: bool,
+        pub keep_unused: bool,
+    }
+
     unsafe extern "C" {
         pub fn mln_runtime_create(
             options: *const mln_runtime_options,
@@ -250,6 +290,14 @@ mod c_abi {
         pub fn mln_map_remove_style_layer(
             map: mln_map,
             layer_id: mln_buffer_view,
+            completion: *const mln_completion,
+            out_diagnostic: *mut mln_diagnostic,
+        ) -> mln_status;
+        pub fn mln_map_set_style_image(
+            map: mln_map,
+            image_id: mln_buffer_view,
+            image: *const mln_premultiplied_rgba8_image,
+            options: *const mln_style_image_options,
             completion: *const mln_completion,
             out_diagnostic: *mut mln_diagnostic,
         ) -> mln_status;
@@ -521,6 +569,46 @@ impl CMapHost {
         assert_eq!(st, MLN_STATUS_OK, "mln_map_set_style_json failed: {}", diag_str(&diag));
         let (cst, cmsg) = rx.recv().expect("set_style_json completion");
         assert_eq!(cst, MLN_STATUS_OK, "set_style_json completed with error: {cmsg}");
+    }
+
+    pub fn set_style_image(&self, image_id: &str, width: u32, height: u32, pixels: &[u8], pixel_ratio: f32, sdf: bool) {
+        let mut diag = new_diag();
+        let image = c_abi::mln_premultiplied_rgba8_image {
+            size: size_of::<c_abi::mln_premultiplied_rgba8_image>() as u32,
+            width,
+            height,
+            stride: width * 4,
+            pixels: pixels.as_ptr(),
+            byte_length: pixels.len(),
+        };
+        let options = c_abi::mln_style_image_options {
+            size: size_of::<c_abi::mln_style_image_options>() as u32,
+            fields: c_abi::MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO | c_abi::MLN_STYLE_IMAGE_OPTION_SDF,
+            stretch_x: core::ptr::null(),
+            stretch_x_count: 0,
+            stretch_y: core::ptr::null(),
+            stretch_y_count: 0,
+            content: c_abi::mln_image_content { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 },
+            text_fit_width: 0,
+            text_fit_height: 0,
+            pixel_ratio,
+            sdf,
+            keep_unused: false,
+        };
+        let (comp, rx) = completion_channel::<(mln_status, String)>(on_status_done);
+        let st = unsafe {
+            c_abi::mln_map_set_style_image(
+                self.map,
+                mln_buffer_view::from_str(image_id),
+                &raw const image,
+                &raw const options,
+                &raw const comp,
+                &raw mut diag,
+            )
+        };
+        assert_eq!(st, MLN_STATUS_OK, "mln_map_set_style_image failed: {}", diag_str(&diag));
+        let (cst, cmsg) = rx.recv().expect("set_style_image completion");
+        assert_eq!(cst, MLN_STATUS_OK, "set_style_image completed with error: {cmsg}");
     }
 
     pub fn remove_style_layer(&self, layer_id: &str) {

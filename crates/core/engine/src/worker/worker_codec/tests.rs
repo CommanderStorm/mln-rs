@@ -939,7 +939,9 @@ fn resource_decodes_cross() {
             attribute: None,
             paint_lays_out: false,
             resource: Some(ResourceSpec { usage: ResourceUse::DRAW, kind: 7 }),
+            transitions: false,
         }],
+        reports_content_elevation: false,
     })
     .unwrap();
     let layer_type = DynamicLayerType::leak(DynamicLayerConfig::new(style), Arc::new(WireResourceHandler));
@@ -1040,7 +1042,9 @@ fn layout_resources_cross_without_reparsing() {
             attribute: None,
             paint_lays_out: false,
             resource: Some(ResourceSpec { usage: ResourceUse::LAYOUT, kind: 5 }),
+            transitions: false,
         }],
+        reports_content_elevation: false,
     })
     .unwrap();
     let layer_type = DynamicLayerType::leak(

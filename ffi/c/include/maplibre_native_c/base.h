@@ -238,6 +238,12 @@ MLN_API uint32_t mln_c_version(void) MLN_NOEXCEPT;
 MLN_API mln_render_backend_flags
 mln_supported_render_backend_mask(void) MLN_NOEXCEPT;
 
+/**
+ * Returns the current monotonic clock timestamp in nanoseconds on the same
+ * epoch as plugin `mln_plugin_frame_info.time_point_ns`.
+ */
+MLN_API int64_t mln_clock_now_ns(void) MLN_NOEXCEPT;
+
 // Helpers for C callers. Each binding has its own, so the generator skips
 // these.
 #ifndef MLN_BINDGEN

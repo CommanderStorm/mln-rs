@@ -13,7 +13,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::conversion::{Convertible, Error};
-use crate::expression::Functions;
+use crate::expression::{Dependency, Functions};
 use crate::feature::{Value, ValueObject};
 
 /// How a [`Member`]'s value parses from style JSON, whose expressions
@@ -109,7 +109,7 @@ type Parsed = Arc<dyn Any + Send + Sync>;
 
 /// A [`Member`] of any value type.
 pub trait ErasedMember: Send + Sync {
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
 
     fn place(&self) -> Place;
 
@@ -119,10 +119,46 @@ pub trait ErasedMember: Send + Sync {
     ///
     /// When the value isn't one of the member's.
     fn parse(&self, value: &Convertible<'_>, functions: &Arc<Functions>) -> Result<Parsed, Error>;
+
+    /// Parses a value of the member and reports the dynamic expression
+    /// dependencies (`ZOOM`, `CAMERA`, `HOST`, `GLOBAL_STATE`) embedded in it.
+    ///
+    /// # Errors
+    ///
+    /// When the value isn't one of the member's.
+    fn parse_with_dependencies(
+        &self,
+        value: &Convertible<'_>,
+        functions: &Arc<Functions>,
+    ) -> Result<(Parsed, Dependency), Error> {
+        self.parse(value, functions).map(|parsed| (parsed, Dependency::NONE))
+    }
+}
+
+impl ErasedMember for &'static dyn ErasedMember {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+
+    fn place(&self) -> Place {
+        (**self).place()
+    }
+
+    fn parse(&self, value: &Convertible<'_>, functions: &Arc<Functions>) -> Result<Parsed, Error> {
+        (**self).parse(value, functions)
+    }
+
+    fn parse_with_dependencies(
+        &self,
+        value: &Convertible<'_>,
+        functions: &Arc<Functions>,
+    ) -> Result<(Parsed, Dependency), Error> {
+        (**self).parse_with_dependencies(value, functions)
+    }
 }
 
 impl<T: Send + Sync + 'static> ErasedMember for Member<T> {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         self.name
     }
 
@@ -150,14 +186,33 @@ struct Entry {
     json: Value,
     /// `None` for a member the registry lacks.
     parsed: Option<Parsed>,
+    dependencies: Dependency,
 }
 
 impl Members {
     /// The parsed value of `member`, if it is set.
     #[must_use]
     pub fn get<T: 'static>(&self, member: &Member<T>) -> Option<&T> {
-        let entry = &self.0[self.find(member.name).ok()?];
-        entry.parsed.as_deref()?.downcast_ref()
+        self.get_by_name(member.name)
+    }
+
+    /// The parsed value of the member `name`, if it is set and has type `T`.
+    #[must_use]
+    pub fn get_by_name<T: 'static>(&self, name: &str) -> Option<&T> {
+        self.parsed(name)?.downcast_ref()
+    }
+
+    /// The type-erased parsed value of the member `name`, if it is set.
+    #[must_use]
+    pub fn parsed(&self, name: &str) -> Option<&(dyn Any + Send + Sync)> {
+        let entry = &self.0[self.find(name).ok()?];
+        entry.parsed.as_deref()
+    }
+
+    /// The union of dynamic expression dependencies across all parsed members.
+    #[must_use]
+    pub fn dependencies(&self) -> Dependency {
+        self.0.iter().fold(Dependency::NONE, |acc, entry| acc | entry.dependencies)
     }
 
     /// The JSON value of the member `name`, if it is set.
@@ -173,17 +228,28 @@ impl Members {
 
     /// Sets the member `name` to `json`, parsed as `parsed`, or with `None`
     /// unsets it.
-    pub(crate) fn set(&mut self, name: &str, value: Option<(Value, Option<Parsed>)>) {
+    pub(crate) fn set(&mut self, name: &str, value: Option<(Value, Option<(Parsed, Dependency)>)>) {
         match (self.find(name), value) {
             (Ok(index), Some((json, parsed))) => {
                 let entry = &mut self.0[index];
+                let (parsed, dependencies) = match parsed {
+                    Some((p, d)) => (Some(p), d),
+                    None => (None, Dependency::NONE),
+                };
                 entry.json = json;
                 entry.parsed = parsed;
+                entry.dependencies = dependencies;
             }
             (Ok(index), None) => {
                 self.0.remove(index);
             }
-            (Err(index), Some((json, parsed))) => self.0.insert(index, Entry { name: Arc::from(name), json, parsed }),
+            (Err(index), Some((json, parsed))) => {
+                let (parsed, dependencies) = match parsed {
+                    Some((p, d)) => (Some(p), d),
+                    None => (None, Dependency::NONE),
+                };
+                self.0.insert(index, Entry { name: Arc::from(name), json, parsed, dependencies });
+            }
             (Err(_), None) => {}
         }
     }
@@ -215,7 +281,8 @@ impl std::fmt::Debug for Members {
 }
 
 /// `value` as a [`Value`], undefined as null.
-pub(crate) fn to_value(value: &Convertible<'_>) -> Value {
+#[must_use]
+pub fn to_value(value: &Convertible<'_>) -> Value {
     if value.is_undefined() {
         Value::Null
     } else if value.is_array() {

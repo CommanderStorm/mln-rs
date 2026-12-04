@@ -550,7 +550,9 @@ impl GeometryContents {
             whole_tile,
             view: query.view,
             projector: &projector,
+            tile_id: id,
             pixels_to_tile_units: (f64::from(mln_style::constants::EXTENT) / tile_size / scale) as f32,
+            global_state: query.global_state,
             padding: query_padding * query.view.max_pitch_scale_factor() as f32,
         };
         self.result.feature_index.query(result, &selection, &region)

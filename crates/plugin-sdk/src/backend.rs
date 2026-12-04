@@ -10,6 +10,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use crate::error::Result;
+use crate::extension::CompiledExpr;
 use crate::layer::{
     AfterGpu, Composite, DecodedImage, DrawGroup, EvaluatedLayer, Frame, GroundHeights, HitInfo, ImageAlpha,
     IndexBuffer, LayoutResource, LoadedFeatureInfo, LoadedResource, Mesh, MeshDesc, PaintAttributes, RasterTileInfo,
@@ -18,9 +19,9 @@ use crate::layer::{
 use crate::program::{Program, ProgramDesc};
 use crate::source::TileResponse;
 use crate::types::{
-    Alignment, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt, MapMode, PointI16,
-    ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState, ScreenPoint, TextureChannelType, TextureFormat,
-    TileChanges, TileId, TileTransform, Vec2, ViewInfo,
+    Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
+    LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState,
+    ScreenPoint, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges, TileId, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -47,6 +48,8 @@ pub trait IndexBufferHandle: Debug + Any {
 }
 
 pub trait TextureHandle: Debug + Any {
+    fn id(&self) -> u64;
+    fn clone_handle(&self) -> Box<dyn TextureHandle>;
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -99,6 +102,27 @@ pub trait ResourceBuilderBackend {
     fn add_encoded_image(&mut self, bytes: &[u8], alpha: ImageAlpha) -> Result<usize>;
 }
 
+pub trait CompiledExprHandle: Send + Sync + Debug + Any {
+    fn as_any(&self) -> &dyn Any;
+}
+
+pub trait ExprCompileCxBackend {
+    fn compile_f32(&mut self, json: &str) -> Result<CompiledExpr<f32>>;
+    fn compile_color(&mut self, json: &str) -> Result<CompiledExpr<Color>>;
+}
+
+pub trait StyleViewBackend {
+    fn root_member_any(&self, name: &str) -> Option<&(dyn Any + Send + Sync)>;
+    fn layer_count(&self) -> usize;
+    fn layer_id(&self, index: usize) -> Option<&str>;
+    fn layer_member_any(&self, index: usize, name: &str) -> Option<&(dyn Any + Send + Sync)>;
+}
+
+pub trait RoutesBackend {
+    fn target(&mut self, name: &str, channel_type: TextureChannelType) -> Result<()>;
+    fn route(&mut self, layer_id: &str, target_name: &str) -> Result<()>;
+}
+
 // ---------------------------------------------------------------------------
 // Read-only context backends
 // ---------------------------------------------------------------------------
@@ -116,6 +140,7 @@ pub trait EvaluatedLayerBackend {
     fn paint_rotation_degrees(&self, slot: u32) -> Result<f32>;
     fn paint_str(&self, slot: u32) -> Result<&str>;
     fn paint_enum(&self, slot: u32) -> Result<u32>;
+    fn member_any(&self, name: &str) -> Option<&(dyn Any + Send + Sync)>;
     fn as_any(&self) -> Option<&dyn Any> {
         None
     }
@@ -124,10 +149,13 @@ pub trait EvaluatedLayerBackend {
 pub trait EvaluateCxBackend {
     fn evaluated(&self) -> EvaluatedLayer<'_>;
     fn time_point_ns(&self) -> Option<i64>;
+    fn eval_expr_f32(&self, expr: &CompiledExpr<f32>, fallback: f32) -> f32;
+    fn eval_expr_color(&self, expr: &CompiledExpr<Color>, fallback: Color) -> Color;
 }
 
 pub trait ViewBackend {
     fn info(&self) -> ViewInfo;
+    fn eye_world(&self) -> [f64; 3];
     fn world_from_lat_lng(&self, lat_lng: LatLng) -> Result<(f64, f64)>;
     fn lat_lng_near_center(&self, lat_lng: LatLng) -> Result<LatLng>;
     fn ground_meters_per_world_unit_at(&self, lat_lng: LatLng) -> f64;
@@ -141,7 +169,9 @@ pub trait ViewBackend {
 pub trait FrameBackend {
     fn info(&self) -> FrameInfo;
     fn view(&self) -> View<'_>;
+    fn light(&self) -> LightInfo;
     fn tile_projection(&self, tile_id: TileId, transform: TileTransform) -> Result<ProjectionUbo>;
+    fn camera_relative_projection(&self, origin_world: [f64; 3], volume_depth: bool) -> [f32; 16];
     fn ground_height(&self, tile_id: TileId, x: f32, y: f32) -> f32;
     fn ground_depth_texture(&self) -> Option<Texture>;
     fn collision_shape_count(&self) -> usize;
@@ -179,6 +209,8 @@ pub trait TileBackend {
     fn raster_info(&self) -> Option<RasterTileInfo<'_>>;
     /// The tile's draw resource at `index`, once it has loaded and decoded.
     fn resource(&self, index: usize) -> Option<LoadedResource>;
+    fn placement_version(&self) -> u64;
+    fn placement_states(&self) -> Cow<'_, [PlacementItemState]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -206,6 +238,9 @@ pub trait PrepareCxReadBackend: PaintResourcesBackend {
     fn tile_count(&self) -> usize;
     fn tile(&self, index: usize) -> Option<Tile<'_>>;
     fn picked_tiles(&self) -> Vec<TileId>;
+    fn style_image_version(&self) -> u64;
+    fn style_image_info(&self, name: &str) -> Option<StyleImageInfo>;
+    fn style_image_pixels(&self, name: &str) -> Option<&[u8]>;
 }
 
 pub trait PrepareCxMutBackend {
@@ -214,6 +249,8 @@ pub trait PrepareCxMutBackend {
     fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut dyn Any>, Resources<'_>);
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges;
     fn read_shared_target(&mut self, name: &str) -> Option<Texture>;
+    fn request_repaint(&mut self);
+    fn request_repaint_after_ns(&mut self, delay_ns: u64);
 }
 
 pub trait TileBuildCxBackend {
@@ -254,6 +291,7 @@ pub trait TileBuildCxBackend {
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>>;
     fn populate_binders(&mut self, vertex_count: usize) -> Result<()>;
     fn index_current_feature(&mut self) -> Result<()>;
+    fn depend_on_image(&mut self, name: &str) -> Result<()>;
 }
 
 pub trait TileGeometryBuilderBackend {
@@ -262,6 +300,7 @@ pub trait TileGeometryBuilderBackend {
     fn add_draw_range(&mut self, range: DrawRange) -> Result<()>;
     fn set_metadata(&mut self, bytes: &[u8]) -> Result<()>;
     fn set_max_elevation(&mut self, max_elevation: f32) -> Result<()>;
+    fn add_collision_item(&mut self, item: CollisionItem) -> Result<()>;
 }
 
 pub trait ResourcesBackend {
@@ -274,6 +313,15 @@ pub trait ResourcesBackend {
     fn quad_indexes(&mut self) -> Result<IndexBuffer>;
     fn create_texture(&mut self, format: TextureFormat, sampler: SamplerState) -> Result<Texture>;
     fn write_texture(&mut self, texture: &Texture, data: &[u8], width: u32, height: u32) -> Result<()>;
+    fn write_texture_region(
+        &mut self,
+        texture: &Texture,
+        data: &[u8],
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<()>;
     fn create_target(
         &mut self,
         width: u32,
@@ -281,6 +329,8 @@ pub trait ResourcesBackend {
         channel_type: TextureChannelType,
         clear_color: Color,
     ) -> Result<Target>;
+    fn target_set_size(&mut self, target: &Target, width: u32, height: u32) -> Result<()>;
+    fn target_holds(&self, target: &Target) -> bool;
     fn create_mesh(&mut self, desc: &MeshDesc<'_>) -> Result<Mesh>;
     fn mesh_set_texture(&mut self, mesh: &Mesh, slot: u32, texture: Option<&Texture>) -> Result<()>;
     fn mesh_set_sampler(&mut self, mesh: &Mesh, slot: u32, sampler: SamplerState) -> Result<()>;
@@ -334,8 +384,16 @@ pub trait HitCxBackend {
     fn eval_paint_bool(&self, slot: u32) -> Result<bool>;
     fn eval_paint_color(&self, slot: u32) -> Result<Color>;
     fn eval_paint_vec2(&self, slot: u32) -> Result<Vec2>;
+    fn eval_paint_rotation_degrees(&self, slot: u32) -> Result<f32>;
     fn eval_paint_enum(&self, slot: u32) -> Result<u32>;
     fn eval_paint_string(&self, slot: u32) -> Result<String>;
+    fn eval_layout_f32(&self, slot: u32) -> Result<f32>;
+    fn eval_layout_bool(&self, slot: u32) -> Result<bool>;
+    fn eval_layout_color(&self, slot: u32) -> Result<Color>;
+    fn eval_layout_vec2(&self, slot: u32) -> Result<Vec2>;
+    fn eval_layout_rotation_degrees(&self, slot: u32) -> Result<f32>;
+    fn eval_layout_enum(&self, slot: u32) -> Result<u32>;
+    fn eval_layout_string(&self, slot: u32) -> Result<String>;
     fn ground_height(&self, point: PointI16) -> f64;
     fn translated_query_geometry(&self, translate: Vec2, anchor: Alignment) -> Result<Vec<PointI16>>;
     fn plane_geometry(&self, elevation_m: f64, translate: Vec2, anchor: Alignment) -> Result<Vec<PointI16>>;

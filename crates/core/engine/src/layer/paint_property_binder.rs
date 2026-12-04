@@ -18,6 +18,7 @@ use mln_style::property::evaluated::{Evaluated, Faded};
 use mln_style::property::expression::PropertyExpression;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
+use mln_style::types::Rotation;
 
 use crate::draw::vertex::{VertexAttribute, VertexBinding};
 use crate::draw::vertex_attribute::Uniforms;
@@ -92,6 +93,16 @@ pub trait BinderValue: Clone + Default + ValueConverter + StatisticValue + std::
 
     /// The attribute's floats; only the first `DIMENSIONS` entries are used.
     fn attribute_value(&self) -> [f32; 2];
+
+    /// The attribute values of a property that the shader interpolates between
+    /// `min` and `max`, its values at the zoom stops: `min`'s, then `max`'s, in
+    /// the first `2 * DIMENSIONS` floats.
+    fn zoom_stop_values(min: &Self, max: &Self) -> [f32; 4] {
+        let mut values = [0.0; 4];
+        values[..Self::DIMENSIONS].copy_from_slice(&min.attribute_value()[..Self::DIMENSIONS]);
+        values[Self::DIMENSIONS..2 * Self::DIMENSIONS].copy_from_slice(&max.attribute_value()[..Self::DIMENSIONS]);
+        values
+    }
 }
 
 impl BinderValue for f32 {
@@ -127,14 +138,53 @@ impl BinderValue for Color {
     }
 }
 
+impl BinderValue for [f32; 2] {
+    const DIMENSIONS: usize = 2;
+    const BASE_DATA_TYPE: AttributeDataType = AttributeDataType::Float2;
+    const INTERPOLATED_DATA_TYPE: AttributeDataType = AttributeDataType::Float4;
+
+    fn attribute_value(&self) -> [f32; 2] {
+        *self
+    }
+}
+
+impl BinderValue for Rotation {
+    const DIMENSIONS: usize = 1;
+    const BASE_DATA_TYPE: AttributeDataType = AttributeDataType::Float;
+    const INTERPOLATED_DATA_TYPE: AttributeDataType = AttributeDataType::Float2;
+
+    fn attribute_value(&self) -> [f32; 2] {
+        [self.angle() as f32, 0.0]
+    }
+
+    fn zoom_stop_values(min: &Self, max: &Self) -> [f32; 4] {
+        let a = min.angle() as f32;
+        let mut b = max.angle() as f32;
+        let diff = b - a;
+        if diff > 180.0 {
+            b -= 360.0;
+        } else if diff < -180.0 {
+            b += 360.0;
+        }
+        [a, b, 0.0, 0.0]
+    }
+}
+
+impl BinderValue for bool {
+    const DIMENSIONS: usize = 1;
+    const BASE_DATA_TYPE: AttributeDataType = AttributeDataType::Float;
+    const INTERPOLATED_DATA_TYPE: AttributeDataType = AttributeDataType::Float2;
+
+    fn attribute_value(&self) -> [f32; 2] {
+        [if *self { 1.0 } else { 0.0 }, 0.0]
+    }
+}
+
 /// The attribute values of a property that the shader interpolates between
 /// `min` and `max`, its values at the zoom stops: `min`'s, then `max`'s, in
 /// the first `2 * T::DIMENSIONS` floats.
 fn zoom_stop_values<T: BinderValue>(min: &T, max: &T) -> [f32; 4] {
-    let mut values = [0.0; 4];
-    values[..T::DIMENSIONS].copy_from_slice(&min.attribute_value()[..T::DIMENSIONS]);
-    values[T::DIMENSIONS..2 * T::DIMENSIONS].copy_from_slice(&max.attribute_value()[..T::DIMENSIONS]);
-    values
+    T::zoom_stop_values(min, max)
 }
 
 /// The data of a `PaintPropertyBinder` subclass.
@@ -177,7 +227,7 @@ impl InterleavedVertexData {
     }
 }
 
-impl<T: BinderValue> PaintPropertyBinderKind<T> {
+impl<T> PaintPropertyBinderKind<T> {
     fn vertex_offset(&self) -> Option<usize> {
         match self {
             Self::Constant { .. } => None,
@@ -186,7 +236,9 @@ impl<T: BinderValue> PaintPropertyBinderKind<T> {
             }
         }
     }
+}
 
+impl<T: BinderValue> PaintPropertyBinderKind<T> {
     fn update_vertex_vector(
         &self,
         statistics: &mut PaintPropertyStatistics<T>,
@@ -400,6 +452,216 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
         } else {
             // Without an interleaved buffer there are no vertices to read.
             debug_assert_eq!(self.vertex_count(buffer), 0);
+            None
+        }
+    }
+}
+
+/// Paint binder for a data-driven dynamic `Enum` property, mapping evaluated
+/// string variant labels to 0-based `f32` indices (`Float`, or `Float2` when
+/// zoom-dependent).
+#[derive(Clone, Debug, mln_wire::Wire)]
+pub struct EnumPaintPropertyBinder {
+    kind: PaintPropertyBinderKind<String>,
+    variants: Vec<String>,
+    default_index: u32,
+}
+
+impl EnumPaintPropertyBinder {
+    /// Creates an enum binder for `value` at tile `zoom`.
+    #[must_use]
+    pub fn create(value: &Evaluated<String>, zoom: f32, variants: &[&str], default_index: u32) -> Self {
+        let kind = match value {
+            Evaluated::Constant(constant) | Evaluated::CrossFaded(Faded { to: constant, .. }) => {
+                PaintPropertyBinderKind::Constant { constant: constant.clone() }
+            }
+            Evaluated::PerFeature { expression, default } => {
+                if expression.is_zoom_constant() {
+                    PaintPropertyBinderKind::SourceFunction {
+                        expression: expression.clone(),
+                        default_value: default.clone(),
+                        feature_map: FeatureVertexRangeMap::new(),
+                        vertex_data: InterleavedVertexData::Uninitialized,
+                    }
+                } else {
+                    PaintPropertyBinderKind::CompositeFunction {
+                        expression: expression.clone(),
+                        default_value: default.clone(),
+                        zoom_range: Range::new(zoom, zoom + 1.0),
+                        feature_map: FeatureVertexRangeMap::new(),
+                        vertex_data: InterleavedVertexData::Uninitialized,
+                    }
+                }
+            }
+        };
+        Self { kind, variants: variants.iter().map(|s| (*s).to_owned()).collect(), default_index }
+    }
+
+    fn resolve(&self, label: &str) -> f32 {
+        self.variants.iter().position(|v| v == label).map_or(self.default_index, |i| i as u32) as f32
+    }
+
+    /// Zoom interpolation factor; 0 unless this is a composite expression.
+    #[must_use]
+    pub fn interpolation_factor(&self, current_zoom: f32) -> f32 {
+        match &self.kind {
+            PaintPropertyBinderKind::Constant { .. } | PaintPropertyBinderKind::SourceFunction { .. } => 0.0,
+            PaintPropertyBinderKind::CompositeFunction { expression, zoom_range, .. } => {
+                let possibly_rounded_zoom =
+                    if expression.use_integer_zoom() { current_zoom.floor() } else { current_zoom };
+                let zoom_range = Range::new(f64::from(zoom_range.min), f64::from(zoom_range.max));
+                let t = expression.interpolation_factor(zoom_range, f64::from(possibly_rounded_zoom));
+                mln_style::math::fmaxf(0.0, mln_style::math::fminf(1.0, t))
+            }
+        }
+    }
+}
+
+impl PaintPropertyBinderBase for EnumPaintPropertyBinder {
+    fn set_interleaved(&mut self, buffer: &mut InterleavedVertexBuffer) {
+        let (size, vertex_data) = match &mut self.kind {
+            PaintPropertyBinderKind::Constant { .. } => return,
+            PaintPropertyBinderKind::SourceFunction { vertex_data, .. } => (size_of::<f32>(), vertex_data),
+            PaintPropertyBinderKind::CompositeFunction { vertex_data, .. } => (2 * size_of::<f32>(), vertex_data),
+        };
+        let new_vertex_offset = buffer.extend_vertex_format(size, align_of::<f32>());
+        if matches!(vertex_data, InterleavedVertexData::Uninitialized) {
+            *vertex_data = InterleavedVertexData::Interleaved { offset: new_vertex_offset };
+        }
+    }
+
+    fn populate(
+        &mut self,
+        buffer: &mut InterleavedVertexBuffer,
+        feature: &dyn GeometryTileFeature,
+        length: usize,
+        index: usize,
+        _pattern_positions: &ImagePositions,
+        _pattern_dependencies: Option<&PatternDependency>,
+        canonical: &CanonicalTileID,
+        world: &WorldMapping,
+        formatted_section: &Value,
+    ) {
+        let Some(vertex_offset) = self.kind.vertex_offset() else { return };
+        let elements = self.binder_vertex_count(buffer);
+        let inputs = EvaluationContext::default()
+            .with_formatted_section(Some(formatted_section))
+            .with_canonical_tile_id(Some(canonical))
+            .with_world(Some(world));
+        let Self { kind, variants, default_index } = self;
+        let resolve =
+            |label: &str| variants.iter().position(|v| v == label).map_or(*default_index, |i| i as u32) as f32;
+        let (expression, feature_map) = match kind {
+            PaintPropertyBinderKind::Constant { .. } => return,
+            PaintPropertyBinderKind::SourceFunction { expression, default_value, feature_map, .. } => {
+                let evaluated =
+                    expression.evaluate(&EvaluationContext { feature: Some(feature), ..inputs }, default_value.clone());
+                let val = [resolve(&evaluated)];
+                buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&val));
+                (expression, feature_map)
+            }
+            PaintPropertyBinderKind::CompositeFunction {
+                expression, default_value, zoom_range, feature_map, ..
+            } => {
+                let at =
+                    |zoom: f32| EvaluationContext { zoom: Some(f64::from(zoom)), feature: Some(feature), ..inputs };
+                let min = expression.evaluate(&at(zoom_range.min), default_value.clone());
+                let max = expression.evaluate(&at(zoom_range.max), default_value.clone());
+                let vals = [resolve(&min), resolve(&max)];
+                buffer.fill(elements..length, vertex_offset, bytemuck::cast_slice(&vals));
+                (expression, feature_map)
+            }
+        };
+        if expression.expression().has(Dependency::FEATURE_STATE)
+            && let Some(id_str) = feature_id_to_string(&feature.id())
+        {
+            feature_map.entry(id_str).or_default().push(FeatureVertexRange {
+                feature_index: index,
+                start: elements,
+                end: length,
+            });
+        }
+    }
+
+    fn update_vectors(
+        &mut self,
+        buffer: &mut InterleavedVertexBuffer,
+        states: &crate::layer::bucket::FeatureStates,
+        layer: &TileLayer<'_>,
+    ) {
+        let Some(vertex_offset) = self.kind.vertex_offset() else { return };
+        let (feature_map, is_composite) = match &self.kind {
+            PaintPropertyBinderKind::Constant { .. } => return,
+            PaintPropertyBinderKind::SourceFunction { feature_map, .. } => (feature_map, false),
+            PaintPropertyBinderKind::CompositeFunction { feature_map, .. } => (feature_map, true),
+        };
+        for (id, state) in states {
+            let Some(positions) = feature_map.get(id) else {
+                continue;
+            };
+            for pos in positions {
+                let Ok(feature) = layer.feature(pos.feature_index) else {
+                    continue;
+                };
+                if is_composite {
+                    if let PaintPropertyBinderKind::CompositeFunction {
+                        expression, default_value, zoom_range, ..
+                    } = &self.kind
+                    {
+                        let min = expression.evaluate(
+                            &EvaluationContext::with_zoom_feature_state(
+                                f64::from(zoom_range.min),
+                                Some(&feature),
+                                Some(state),
+                            ),
+                            default_value.clone(),
+                        );
+                        let max = expression.evaluate(
+                            &EvaluationContext::with_zoom_feature_state(
+                                f64::from(zoom_range.max),
+                                Some(&feature),
+                                Some(state),
+                            ),
+                            default_value.clone(),
+                        );
+                        let vals = [self.resolve(&min), self.resolve(&max)];
+                        buffer.fill(pos.start..pos.end, vertex_offset, bytemuck::cast_slice(&vals));
+                    }
+                } else if let PaintPropertyBinderKind::SourceFunction { expression, default_value, .. } = &self.kind {
+                    let evaluated = expression.evaluate(
+                        &EvaluationContext::from_feature(Some(&feature)).with_feature_state(Some(state)),
+                        default_value.clone(),
+                    );
+                    let val = [self.resolve(&evaluated)];
+                    buffer.fill(pos.start..pos.end, vertex_offset, bytemuck::cast_slice(&val));
+                }
+            }
+        }
+    }
+
+    fn depends_on_feature_state(&self) -> bool {
+        match &self.kind {
+            PaintPropertyBinderKind::Constant { .. } => false,
+            PaintPropertyBinderKind::SourceFunction { expression, .. }
+            | PaintPropertyBinderKind::CompositeFunction { expression, .. } => {
+                expression.expression().has(Dependency::FEATURE_STATE)
+            }
+        }
+    }
+
+    fn binder_vertex_count(&self, buffer: &InterleavedVertexBuffer) -> usize {
+        if self.kind.vertex_offset().is_some() { buffer.vertex_count } else { 0 }
+    }
+
+    fn attribute(&self, buffer: &InterleavedVertexBuffer, _index: usize) -> Option<(AttributeDataType, u32)> {
+        if let Some(vertex_offset) = self.kind.vertex_offset() {
+            let data_type = match &self.kind {
+                PaintPropertyBinderKind::CompositeFunction { .. } => AttributeDataType::Float2,
+                _ => AttributeDataType::Float,
+            };
+            Some((data_type, vertex_offset as u32))
+        } else {
+            debug_assert_eq!(self.binder_vertex_count(buffer), 0);
             None
         }
     }

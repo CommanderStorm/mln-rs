@@ -4,15 +4,16 @@ use core::ffi::CStr;
 use core::slice;
 
 use mln_plugin::{
-    Alignment, AttributeFormat, BlockMemberType, BufferKind, CanonicalTileId, Color, ColorMode, Composite, CrsBounds,
-    CrsPoint, CullFaceMode, CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode, DrawMode, DrawOptions,
-    DrawRange, Error, FeatureType, FrameInfo, GeometrySourceOptions, GlslPrecision, GpuEnd, LatLng, LatLngBounds,
-    LayerBlend, LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, MapMode, MetalEncoder, MetalPass,
-    OpenGlEncoder, OpenGlPass, PointI16, ProjectedPoint, ProjectionMode, ProjectionUbo, ProjectionVariant,
-    PropertyScope, RasterDemSourceOptions, RasterEncoding, RenderBackend, Result, SamplerState, ScreenPoint,
-    ShaderStages, SourceKindOptions, SourceTypeOptions, Status, TerrainMode, TextureChannelType, TextureFilter,
-    TextureFormat, TextureRead, TextureWrap, TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes,
-    TileTransform, Variants, Vec2, ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
+    Alignment, AttributeFormat, BlockMemberType, BufferKind, CanonicalTileId, CollisionItem, Color, ColorMode,
+    Composite, CrsBounds, CrsPoint, CullFaceMode, CullFaceSide, CullFaceWinding, D3d12Encoder, D3d12Pass, DepthMode,
+    DrawMode, DrawOptions, DrawRange, Error, FeatureType, FrameInfo, GeometrySourceOptions, GlslPrecision, GpuEnd,
+    LatLng, LatLngBounds, LayerBlend, LayerInput, LendAt, LendEncoder, LendFrame, LendPass, LendStage, LightAnchor,
+    LightInfo, MapMode, MetalEncoder, MetalPass, OpenGlEncoder, OpenGlPass, OverlapMode, PlacementParams, PointI16,
+    ProjectedPoint, ProjectionMode, ProjectionUbo, ProjectionVariant, PropertyScope, RasterDemSourceOptions,
+    RasterEncoding, RenderBackend, Result, SamplerState, ScreenPoint, ShaderStages, SourceKindOptions,
+    SourceTypeOptions, Status, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureRead, TextureWrap,
+    TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes, TileTransform, Variants, Vec2, ViewInfo,
+    VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
 };
 
 use crate::sys;
@@ -302,6 +303,53 @@ pub(crate) const fn tile_transform_to_raw(t: TileTransform) -> sys::mln_plugin_t
         translate_anchor: alignment_to_raw(t.translate_anchor),
         near_clipped: t.near_clipped,
         pixel_aligned: t.pixel_aligned,
+        volume_depth: t.volume_depth,
+        depth_setback: t.depth_setback,
+    }
+}
+
+pub(crate) const fn light_info_from_raw(raw: sys::mln_plugin_light_info) -> LightInfo {
+    let anchor = match raw.anchor {
+        sys::MLN_PLUGIN_LIGHT_ANCHOR_MAP => LightAnchor::Map,
+        _ => LightAnchor::Viewport,
+    };
+    LightInfo { anchor, position: raw.position, color: color_from_raw(raw.color), intensity: raw.intensity }
+}
+
+pub(crate) const fn overlap_mode_to_raw(v: OverlapMode) -> sys::mln_plugin_overlap_mode {
+    match v {
+        OverlapMode::Never => sys::MLN_PLUGIN_OVERLAP_NEVER,
+        OverlapMode::Always => sys::MLN_PLUGIN_OVERLAP_ALWAYS,
+        OverlapMode::Cooperative => sys::MLN_PLUGIN_OVERLAP_COOPERATIVE,
+    }
+}
+
+pub(crate) const fn placement_params_to_raw(p: PlacementParams) -> sys::mln_plugin_placement_params {
+    sys::mln_plugin_placement_params {
+        size: size_of::<sys::mln_plugin_placement_params>() as u32,
+        overlap: overlap_mode_to_raw(p.overlap),
+        ignore_placement: p.ignore_placement,
+        pitch_with_map: p.pitch_with_map,
+        rotate_with_map: p.rotate_with_map,
+        translate_px: vec2_to_raw(p.translate_px),
+        translate_anchor: alignment_to_raw(p.translate_anchor),
+        box_scale: p.box_scale,
+    }
+}
+
+pub(crate) const fn collision_item_to_raw(item: CollisionItem) -> sys::mln_plugin_collision_item {
+    sys::mln_plugin_collision_item {
+        size: size_of::<sys::mln_plugin_collision_item>() as u32,
+        anchor_x: item.anchor[0],
+        anchor_y: item.anchor[1],
+        elevation: item.elevation,
+        box_x1: item.base_box_px[0],
+        box_y1: item.base_box_px[1],
+        box_x2: item.base_box_px[2],
+        box_y2: item.base_box_px[3],
+        sort_key: item.sort_key,
+        cross_tile_key: item.cross_tile_key,
+        feature_index: item.feature_index,
     }
 }
 
@@ -318,6 +366,7 @@ pub(crate) const fn frame_info_from_raw(raw: sys::mln_plugin_frame_info) -> Fram
         drape_lit: raw.drape_lit,
         has_ground: raw.has_ground,
         time_point_ns: if raw.has_time_point { Some(raw.time_point_ns) } else { None },
+        placement_fade: raw.placement_fade,
     }
 }
 
@@ -332,6 +381,9 @@ pub(crate) const fn view_info_from_raw(raw: sys::mln_plugin_view_info) -> ViewIn
         camera_to_center_distance: raw.camera_to_center_distance,
         is_globe: raw.is_globe,
         world_wraps: raw.world_wraps,
+        center: lat_lng_from_raw(raw.center),
+        roll_rad: raw.roll_rad,
+        fov_rad: raw.fov_rad,
     }
 }
 

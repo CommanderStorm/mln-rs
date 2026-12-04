@@ -23,24 +23,37 @@ use crate::layer::dynamic::DynamicLayerType;
 use crate::layer::layer_type::{ErasedLayerType, entry};
 use crate::layer::render_layer::Layer;
 use crate::layer::tile_input::input::Find;
-use crate::placement::{ErasedPlacement, Placement, participant};
+use crate::placement::{DynamicPlacement, ErasedPlacement, Placement, participant};
 use crate::render::shared_targets::Router;
 use crate::source::dynamic::DynamicSourceType;
 use crate::source::erased::{self, ErasedSourceType};
 use crate::source::{SourceSummary, SourceType, kind};
 
 /// Makes a renderer's participant of a placing layer type.
-type MakePlacement = fn() -> Box<dyn ErasedPlacement>;
+#[derive(Clone, Copy)]
+pub(crate) enum PlacementFactory {
+    Static(fn() -> Box<dyn ErasedPlacement>),
+    Dynamic(&'static str),
+}
+
+impl PlacementFactory {
+    pub(crate) fn make(self) -> Box<dyn ErasedPlacement> {
+        match self {
+            Self::Static(make) => make(),
+            Self::Dynamic(name) => Box::new(DynamicPlacement::new(name)),
+        }
+    }
+}
 
 /// What a [`Registry`] is built from.
 #[derive(Default)]
 pub struct RegistryBuilder {
     functions: Functions,
     layer_types: VecMap<&'static str, &'static dyn ErasedLayerType>,
-    placing_types: VecMap<&'static str, MakePlacement>,
+    placing_types: VecMap<&'static str, PlacementFactory>,
     source_types: VecMap<&'static str, &'static dyn ErasedSourceType>,
-    members: Vec<&'static dyn ErasedMember>,
-    routers: Vec<&'static dyn Router>,
+    members: Vec<Arc<dyn ErasedMember>>,
+    routers: Vec<Arc<dyn Router>>,
     projections: VecMap<String, Arc<Crs>>,
 }
 
@@ -93,7 +106,7 @@ impl RegistryBuilder {
     pub fn add_placing_layer_type<P: Placement>(&mut self) -> Result<(), RegisterError> {
         const { assert!(<P::Layer as Layer>::PLACES, "a placing layer type says that it places") }
         self.add_layer_type::<P::Layer>()?;
-        self.placing_types.insert(<P::Layer as Layer>::Style::INFO.name, participant::<P>);
+        self.placing_types.insert(<P::Layer as Layer>::Style::INFO.name, PlacementFactory::Static(participant::<P>));
         Ok(())
     }
 
@@ -123,6 +136,9 @@ impl RegistryBuilder {
             return Err(RegisterError::Duplicate(name.to_owned()));
         }
         self.layer_types.insert(name, layer_type);
+        if layer_type.config().participates_in_placement {
+            self.placing_types.insert(name, PlacementFactory::Dynamic(name));
+        }
         Ok(())
     }
 
@@ -136,6 +152,9 @@ impl RegistryBuilder {
         let layer_type = crate::plugin::build_layer_type(plugin)?;
         let name = layer_type.style_type().info().name;
         self.layer_types.insert(name, layer_type);
+        if layer_type.config().participates_in_placement {
+            self.placing_types.insert(name, PlacementFactory::Dynamic(name));
+        }
         Ok(())
     }
 
@@ -180,11 +199,24 @@ impl RegistryBuilder {
         Ok(())
     }
 
+    /// Whether an extension member with `place` and `name` has already been registered.
+    #[must_use]
+    pub fn has_member(&self, place: Place, name: &str) -> bool {
+        self.members.iter().any(|added| added.place() == place && added.name() == name)
+    }
+
     /// Adds the extension member `member`, which gives the style's members
     /// of its place and name a type. Fails for a place and name that an
     /// earlier member took.
     pub fn add_member<T: Send + Sync + 'static>(&mut self, member: &'static Member<T>) -> Result<(), RegisterError> {
-        let taken = |added: &&dyn ErasedMember| added.place() == member.place() && added.name() == member.name();
+        let erased: &'static dyn ErasedMember = member;
+        self.add_erased_member(Arc::new(erased))
+    }
+
+    /// Adds a dynamically constructed extension member. Fails for a place and
+    /// name that an earlier member took.
+    pub fn add_erased_member(&mut self, member: Arc<dyn ErasedMember>) -> Result<(), RegisterError> {
+        let taken = |added: &Arc<dyn ErasedMember>| added.place() == member.place() && added.name() == member.name();
         if self.members.iter().any(taken) {
             let place = match member.place() {
                 Place::Root => "root",
@@ -196,12 +228,28 @@ impl RegistryBuilder {
         Ok(())
     }
 
+    /// Registers an [`mln_plugin::StyleMember`] directly in-process.
+    pub fn add_member_plugin<M: mln_plugin::StyleMember>(&mut self, member: M) -> mln_plugin::Result<()> {
+        let erased = crate::plugin::build_member_plugin(member)?;
+        self.add_erased_member(erased).map_err(|err| mln_plugin::Error::already_exists(err.to_string()))
+    }
+
     /// Adds `router`, which declares the shared targets of the frames of
     /// each version of a style and routes its layers' draws into them. The
     /// routers route in the order they were added: of two routes of a
     /// layer, the later stands.
     pub fn add_router(&mut self, router: &'static dyn Router) {
+        self.add_arc_router(Arc::new(router));
+    }
+
+    /// Adds a dynamically constructed [`Router`].
+    pub fn add_arc_router(&mut self, router: Arc<dyn Router>) {
         self.routers.push(router);
+    }
+
+    /// Registers an [`mln_plugin::TargetRouter`] directly in-process.
+    pub fn add_router_plugin<R: mln_plugin::TargetRouter>(&mut self, router: R) {
+        self.add_arc_router(crate::plugin::build_router_plugin(router));
     }
 
     /// Adds the projection `crs`, which a style's `projection.type` names.
@@ -231,6 +279,21 @@ impl RegistryBuilder {
     }
 }
 
+impl mln_plugin::PluginRegistrar for RegistryBuilder {
+    fn add_layer_plugin<P: mln_plugin::LayerPlugin>(&mut self, plugin: P) -> mln_plugin::Result<()> {
+        RegistryBuilder::add_layer_plugin(self, plugin)
+    }
+
+    fn add_member_plugin<M: mln_plugin::StyleMember>(&mut self, member: M) -> mln_plugin::Result<()> {
+        RegistryBuilder::add_member_plugin(self, member)
+    }
+
+    fn add_router_plugin<R: mln_plugin::TargetRouter>(&mut self, router: R) -> mln_plugin::Result<()> {
+        RegistryBuilder::add_router_plugin(self, router);
+        Ok(())
+    }
+}
+
 /// Adds the built-in projections, whose names have no colon: `identity`
 /// ([`Crs::identity`]). Fails when an earlier call added them.
 pub fn register_builtin_projections(builder: &mut RegistryBuilder) -> Result<(), RegisterError> {
@@ -252,9 +315,9 @@ fn style_half(layer_type: &'static dyn ErasedLayerType) -> &'static dyn ErasedSt
 pub struct Registry {
     style: Arc<StyleRegistry>,
     layer_types: VecMap<&'static str, &'static dyn ErasedLayerType>,
-    placing_types: VecMap<&'static str, MakePlacement>,
+    placing_types: VecMap<&'static str, PlacementFactory>,
     source_types: VecMap<&'static str, &'static dyn ErasedSourceType>,
-    routers: Vec<&'static dyn Router>,
+    routers: Vec<Arc<dyn Router>>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -267,10 +330,10 @@ impl Registry {
     fn new(
         functions: Arc<Functions>,
         layer_types: VecMap<&'static str, &'static dyn ErasedLayerType>,
-        placing_types: VecMap<&'static str, MakePlacement>,
+        placing_types: VecMap<&'static str, PlacementFactory>,
         source_types: VecMap<&'static str, &'static dyn ErasedSourceType>,
-        members: Vec<&'static dyn ErasedMember>,
-        routers: Vec<&'static dyn Router>,
+        members: Vec<Arc<dyn ErasedMember>>,
+        routers: Vec<Arc<dyn Router>>,
         projections: impl IntoIterator<Item = Arc<Crs>>,
     ) -> Arc<Registry> {
         let style_halves = layer_types.values().map(|&layer_type| style_half(layer_type));
@@ -296,12 +359,12 @@ impl Registry {
 
     /// The makers of the participants of the placing layer types, in the
     /// order they registered.
-    pub(crate) fn placing_types(&self) -> impl Iterator<Item = MakePlacement> + '_ {
+    pub(crate) fn placing_types(&self) -> impl Iterator<Item = PlacementFactory> + '_ {
         self.placing_types.values().copied()
     }
 
     /// The routers, in the order they were added.
-    pub(crate) fn routers(&self) -> &[&'static dyn Router] {
+    pub(crate) fn routers(&self) -> &[Arc<dyn Router>] {
         &self.routers
     }
 

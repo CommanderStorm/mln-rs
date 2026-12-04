@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::collections::VecMap;
 use crate::conversion::{Convertible, Error};
 use crate::crs::{Crs, WorldMapping};
-use crate::expression::Functions;
+use crate::expression::{Dependency, Functions};
 use crate::feature::Value;
 use crate::layer::{ErasedStyleLayerType, Layer, SourceKind};
 use crate::log_target;
@@ -23,14 +23,14 @@ pub struct StyleRegistry {
     functions: Arc<Functions>,
     layer_types: VecMap<&'static str, &'static dyn ErasedStyleLayerType>,
     source_types: VecMap<&'static str, &'static dyn ErasedStyleSourceType>,
-    root_members: VecMap<&'static str, &'static dyn ErasedMember>,
-    layer_members: VecMap<&'static str, &'static dyn ErasedMember>,
+    root_members: VecMap<Arc<str>, Arc<dyn ErasedMember>>,
+    layer_members: VecMap<Arc<str>, Arc<dyn ErasedMember>>,
     projections: VecMap<String, WorldMapping>,
 }
 
-/// A member's JSON value, and its parsed value where the registry has the
-/// member.
-pub(crate) type MemberValue = (Value, Option<Arc<dyn std::any::Any + Send + Sync>>);
+/// A member's JSON value, and its parsed value + expression dependencies where
+/// the registry has the member.
+pub(crate) type MemberValue = (Value, Option<(Arc<dyn std::any::Any + Send + Sync>, Dependency)>);
 
 impl StyleRegistry {
     /// The registry of `functions`, `layer_types`, `source_types`, `members`
@@ -43,7 +43,7 @@ impl StyleRegistry {
         functions: Arc<Functions>,
         layer_types: impl IntoIterator<Item = &'static dyn ErasedStyleLayerType>,
         source_types: impl IntoIterator<Item = &'static dyn ErasedStyleSourceType>,
-        members: impl IntoIterator<Item = &'static dyn ErasedMember>,
+        members: impl IntoIterator<Item = Arc<dyn ErasedMember>>,
         projections: impl IntoIterator<Item = Arc<Crs>>,
     ) -> Self {
         let mut layers_by_name = VecMap::new();
@@ -60,7 +60,7 @@ impl StyleRegistry {
                 Place::Root => &mut root_members,
                 Place::Layer => &mut layer_members,
             };
-            by_name.entry(member.name()).or_insert(member);
+            by_name.entry(Arc::from(member.name())).or_insert(member);
         }
         let mut projections_by_name = VecMap::new();
         for crs in projections {
@@ -154,12 +154,12 @@ impl StyleRegistry {
 
     /// The extension member `name` at `place`, if the registry has it.
     #[must_use]
-    pub fn member(&self, place: Place, name: &str) -> Option<&'static dyn ErasedMember> {
+    pub fn member(&self, place: Place, name: &str) -> Option<&dyn ErasedMember> {
         let by_name = match place {
             Place::Root => &self.root_members,
             Place::Layer => &self.layer_members,
         };
-        by_name.get(name).copied()
+        by_name.get(name).map(Arc::as_ref)
     }
 
     /// The value of the extension member `name` at `place` from `value`, or
@@ -187,7 +187,7 @@ impl StyleRegistry {
             tracing::warn!(target: log_target::PARSE_STYLE, member = name, place = at, "no extension registered the style member");
             return Ok(Some((json, None)));
         };
-        match member.parse(&Convertible::from(&json), &self.functions) {
+        match member.parse_with_dependencies(&Convertible::from(&json), &self.functions) {
             Ok(parsed) => Ok(Some((json, Some(parsed)))),
             Err(error) => Err(Error::new(format!("member \"{name}\": {}", error.message))),
         }

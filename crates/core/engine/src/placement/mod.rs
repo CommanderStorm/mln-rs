@@ -50,6 +50,7 @@
 //! wait for placement to fade them out; what showed was still fading; or a
 //! participant says so ([`Prepared::changed`]).
 
+mod dynamic;
 mod grid;
 mod index;
 mod run;
@@ -57,8 +58,9 @@ mod schedule;
 
 use std::time::Duration;
 
+pub(crate) use self::dynamic::DynamicPlacement;
 pub use self::grid::{Aabb, Shape};
-pub use self::index::{CollisionGroup, CollisionIndex, Item, Overlap, RetainedQueryData};
+pub use self::index::{CollisionGroup, CollisionIndex, Item, Overlap, RetainedQueryData, next_bucket_instance_id};
 pub(crate) use self::run::{ErasedPlacement, Placements, participant};
 #[cfg(feature = "bench")]
 pub(crate) use self::run::{place_alone, placing_layers};

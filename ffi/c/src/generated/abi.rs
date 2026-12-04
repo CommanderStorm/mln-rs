@@ -214,6 +214,10 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_buffer_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_buffer_desc {
     const NAME: &'static str = "mln_plugin_buffer_desc";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_collision_item, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_collision_item {
+    const NAME: &'static str = "mln_plugin_collision_item";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_collision_shape, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_collision_shape {
     const NAME: &'static str = "mln_plugin_collision_shape";
@@ -249,6 +253,10 @@ unsafe impl crate::abi::Versioned for mln_plugin_expr_function_desc {
 const _: () = assert!(core::mem::offset_of!(mln_plugin_expr_overload_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_expr_overload_desc {
     const NAME: &'static str = "mln_plugin_expr_overload_desc";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_feature_id, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_feature_id {
+    const NAME: &'static str = "mln_plugin_feature_id";
 }
 const _: () = assert!(core::mem::offset_of!(mln_plugin_frame_info, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_frame_info {
@@ -286,6 +294,14 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_lend_parameters, size) ==
 unsafe impl crate::abi::Versioned for mln_plugin_lend_parameters {
     const NAME: &'static str = "mln_plugin_lend_parameters";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_light_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_light_info {
+    const NAME: &'static str = "mln_plugin_light_info";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_member_registration, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_member_registration {
+    const NAME: &'static str = "mln_plugin_member_registration";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_mesh_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_mesh_desc {
     const NAME: &'static str = "mln_plugin_mesh_desc";
@@ -293,6 +309,10 @@ unsafe impl crate::abi::Versioned for mln_plugin_mesh_desc {
 const _: () = assert!(core::mem::offset_of!(mln_plugin_msl_source, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_msl_source {
     const NAME: &'static str = "mln_plugin_msl_source";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_placement_params, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_placement_params {
+    const NAME: &'static str = "mln_plugin_placement_params";
 }
 const _: () = assert!(core::mem::offset_of!(mln_plugin_program_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_program_desc {
@@ -310,6 +330,10 @@ const _: () = assert!(core::mem::offset_of!(mln_plugin_raster_tile_info, size) =
 unsafe impl crate::abi::Versioned for mln_plugin_raster_tile_info {
     const NAME: &'static str = "mln_plugin_raster_tile_info";
 }
+const _: () = assert!(core::mem::offset_of!(mln_plugin_router_registration, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_router_registration {
+    const NAME: &'static str = "mln_plugin_router_registration";
+}
 const _: () = assert!(core::mem::offset_of!(mln_plugin_source_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_source_handler {
     const NAME: &'static str = "mln_plugin_source_handler";
@@ -317,6 +341,10 @@ unsafe impl crate::abi::Versioned for mln_plugin_source_handler {
 const _: () = assert!(core::mem::offset_of!(mln_plugin_source_type_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_source_type_options {
     const NAME: &'static str = "mln_plugin_source_type_options";
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_style_image_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_style_image_info {
+    const NAME: &'static str = "mln_plugin_style_image_info";
 }
 const _: () = assert!(core::mem::offset_of!(mln_plugin_texture_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_texture_desc {
@@ -594,7 +622,7 @@ pub const KNOWN_PLUGIN_PROJECTION_OPTION_FIELDS: mln_plugin_projection_option_fi
     | MLN_PLUGIN_PROJECTION_OPTION_METERS_PER_UNIT | MLN_PLUGIN_PROJECTION_OPTION_WRAPS
     | MLN_PLUGIN_PROJECTION_OPTION_DISTANCE_METRIC;
 pub const KNOWN_PLUGIN_PROPERTY_FLAGS: mln_plugin_property_flags = MLN_PLUGIN_PROPERTY_FLAG_DATA_DRIVEN
-    | MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT;
+    | MLN_PLUGIN_PROPERTY_FLAG_PAINT_LAYS_OUT | MLN_PLUGIN_PROPERTY_FLAG_NO_TRANSITIONS;
 pub const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields = MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
 pub const KNOWN_PLUGIN_RENDER_PASS_FLAGS: mln_plugin_render_pass_flags = MLN_PLUGIN_RENDER_PASS_OPAQUE
     | MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;

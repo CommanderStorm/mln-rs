@@ -31,6 +31,9 @@ impl LayerPlugin for DotPlugin {
             tile_order: TileOrder::ById,
             terrain_mode: TerrainMode::Flat,
             is_volume: false,
+            reports_content_elevation: false,
+            reads_style_images: false,
+            participates_in_placement: false,
             properties: DOT_PROPERTIES,
         }
     }

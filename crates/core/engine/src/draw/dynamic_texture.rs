@@ -278,7 +278,14 @@ impl DynamicTexture {
                 }
             };
             let size = Size::new(u32::from(rect.w), u32::from(rect.h));
-            if let Err(error) = context.upload_texture_region(gpu, texture, data, texture_size(size), rect.x, rect.y) {
+            if let Err(error) = context.upload_texture_region(
+                gpu,
+                texture,
+                data,
+                texture_size(size),
+                u32::from(rect.x),
+                u32::from(rect.y),
+            ) {
                 context.fail(format!("Uploading to an atlas texture failed: {error}"));
             }
         }

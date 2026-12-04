@@ -653,6 +653,9 @@ fn layer_and_source_registration_validates_and_preserves_builder_on_error() {
             property_count: 0,
             vtable: &raw const valid_vtable,
             user_data: core::ptr::null_mut(),
+            reports_content_elevation: false,
+            reads_style_images: false,
+            participates_in_placement: false,
         };
 
         // Null vtable rejected.
@@ -1478,6 +1481,9 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
         property_count: props.len(),
         vtable: &raw const layer_vtable,
         user_data: core::ptr::from_ref(type_state).cast_mut().cast(),
+        reports_content_elevation: false,
+        reads_style_images: false,
+        participates_in_placement: false,
     };
 
     let mut builder = handles::NULL;
@@ -2166,6 +2172,9 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
         property_count: props.len(),
         vtable: &raw const layer_vtable,
         user_data: core::ptr::from_ref(layer_type_state).cast_mut().cast(),
+        reports_content_elevation: false,
+        reads_style_images: false,
+        participates_in_placement: false,
     };
     let source_options = mln_plugin_source_type_options {
         size: size_of::<mln_plugin_source_type_options>() as u32,
@@ -2346,6 +2355,9 @@ fn failed_create_instance_falls_back_without_panicking() {
         property_count: 0,
         vtable: &raw const layer_vtable,
         user_data: core::ptr::null_mut(),
+        reports_content_elevation: false,
+        reads_style_images: false,
+        participates_in_placement: false,
     };
     let source_options = mln_plugin_source_type_options {
         size: size_of::<mln_plugin_source_type_options>() as u32,
@@ -2580,6 +2592,9 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
         property_count: 0,
         vtable: &raw const vtable,
         user_data: core::ptr::from_ref(state).cast_mut().cast(),
+        reports_content_elevation: false,
+        reads_style_images: false,
+        participates_in_placement: false,
     };
 
     let (mut builder, mut reg) = (handles::NULL, handles::NULL);

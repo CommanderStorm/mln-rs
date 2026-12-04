@@ -83,6 +83,11 @@ impl PropertyEvaluationParameters {
     }
 
     #[must_use]
+    pub fn zoom(&self) -> f64 {
+        self.z
+    }
+
+    #[must_use]
     pub fn crossfade_parameters(&self) -> CrossfadeParameters {
         let fraction = (self.z - self.z.floor()) as f32;
         // The share of the fade since the zoom last crossed an integer.

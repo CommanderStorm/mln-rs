@@ -596,7 +596,8 @@ impl Encoder {
         // - DRAW UPDATE ---------------------------------------------------
         // The layers' draws of the frame.
         let uploaded = Instant::now();
-        orchestrator.update_layer_draws(gpu, &update_parameters, &mut parameters, &frame);
+        let (prepare_repaint, prepare_repaint_at) =
+            orchestrator.update_layer_draws(gpu, &update_parameters, &mut parameters, &frame);
         let layers_updated = Instant::now();
 
         // What the frame's update and draw update replaced goes before the
@@ -664,14 +665,11 @@ impl Encoder {
             crate::render::terrain::DrapeRepaint::Immediate => (true, None),
             crate::render::terrain::DrapeRepaint::At(at) => (false, Some(at)),
         };
-        let repaint_at = match (frame.repaint_at, drape_repaint_at) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let repaint_at = [frame.repaint_at, drape_repaint_at, prepare_repaint_at].into_iter().flatten().min();
         DrawnFrame {
             mode: if frame.loaded { RenderMode::Full } else { RenderMode::Partial },
             error,
-            needs_repaint: frame.needs_repaint || drape_repaint,
+            needs_repaint: frame.needs_repaint || drape_repaint || prepare_repaint,
             repaint_at,
             placement_changed: frame.placement_changed,
             still_image_request_id: if update_parameters.still_image_request {

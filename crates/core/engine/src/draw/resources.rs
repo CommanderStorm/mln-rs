@@ -143,6 +143,19 @@ impl<'a> Resources<'a> {
         self.context.upload_texture_data(self.gpu, texture, data, size)
     }
 
+    /// Writes `data`, the texels of a sub-rectangle of `size` in rows from the
+    /// top, at `(x, y)` of `texture`.
+    pub fn write_texture_region(
+        &mut self,
+        texture: &Texture,
+        data: &[u8],
+        x: u32,
+        y: u32,
+        size: Size,
+    ) -> Result<(), GpuError> {
+        self.context.upload_texture_region(self.gpu, texture, data, size, x, y)
+    }
+
     /// Samples `texture` as `sampler` says, where a mesh doesn't say
     /// otherwise ([`Mesh::set_sampler`]).
     pub fn set_sampler(&mut self, texture: &Texture, sampler: SamplerState) {

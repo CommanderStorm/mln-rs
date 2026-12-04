@@ -109,6 +109,45 @@ pub fn zero_to_one_clip_z(matrix: &mut DMat4) {
     matrix.set_row(2, 2.0 * matrix.row(2) - matrix.row(3));
 }
 
+/// Applies optional clip-space `depth_setback` (`z + setback * w`) and, when
+/// `volume_depth` is true on a `NegativeOneToOne` non-globe backend, remaps
+/// clip-Z to `[0, 1]` parity with Metal/Vulkan/WebGPU.
+pub fn apply_volume_depth(data: &mut ProjectionData, frame: &LayerFrame<'_>, volume_depth: bool, depth_setback: f32) {
+    if depth_setback != 0.0 {
+        let setback = f64::from(depth_setback);
+        for matrix in [&mut data.main_matrix, &mut data.fallback_matrix] {
+            matrix.set_row(2, matrix.row(2) + setback * matrix.row(3));
+        }
+    }
+    if volume_depth && frame.clip_depth == crate::camera::ClipDepthRange::NegativeOneToOne && !frame.view.is_globe() {
+        zero_to_one_clip_z(&mut data.main_matrix);
+        zero_to_one_clip_z(&mut data.fallback_matrix);
+    }
+}
+
+/// Computes a column-major world-to-clip matrix in `f64` relative to
+/// `origin_world` (`[world_x, world_y, altitude_m]`) before casting to `f32`.
+///
+/// Accounts for viewport padding, center altitude, roll, FOV, and (when
+/// `volume_depth` is true) OpenGL `[0, 1]` clip-Z remapping.
+#[must_use]
+pub fn camera_relative_projection(frame: &LayerFrame<'_>, origin_world: [f64; 3], volume_depth: bool) -> [f32; 16] {
+    let state = frame.view;
+    let world_size = crate::geo::projection::Projection::world_size(state.scale());
+    let proj_matrix = if frame.terrain {
+        frame.transform_params.proj_matrix
+    } else {
+        frame.transform_params.near_clipped_proj_matrix
+    };
+    let mut matrix = proj_matrix
+        * DMat4::from_scale(DVec3::new(world_size, world_size, 1.0))
+        * DMat4::from_translation(DVec3::from_array(origin_world));
+    if volume_depth && frame.clip_depth == crate::camera::ClipDepthRange::NegativeOneToOne && !state.is_globe() {
+        zero_to_one_clip_z(&mut matrix);
+    }
+    cast_matrix(&matrix)
+}
+
 /// The matrix that draws geometry of the tile `tile_id` in `view`, placed
 /// as `transform` says, projected with the matrices of `transform_params`.
 fn tile_matrix(

@@ -30,7 +30,9 @@ static GROUP: Member<Group> = Member::layer("test:group", |value, _| {
 /// The built-ins and the test members.
 fn registry() -> Arc<StyleRegistry> {
     let builtins = StyleRegistry::with_builtins();
-    let members: [&'static dyn ErasedMember; 2] = [&THEME, &GROUP];
+    let theme: &'static dyn ErasedMember = &THEME;
+    let group: &'static dyn ErasedMember = &GROUP;
+    let members: [Arc<dyn ErasedMember>; 2] = [Arc::new(theme), Arc::new(group)];
     Arc::new(StyleRegistry::new(
         Arc::clone(builtins.functions()),
         builtins.layer_types(),

@@ -19,17 +19,18 @@ name = "mln_image_process"
 
 [dependencies]
 bytemuck.workspace = true
-mln_engine.workspace = true
-mln_gfx.workspace = true
-mln_style.workspace = true
+mln_plugin.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
-tracing.workspace = true
 mln_builtins.workspace = true
+mln_engine.workspace = true
 mln_runtime.workspace = true
+mln_style.workspace = true
 parking_lot.workspace = true
 render_test.workspace = true
+tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

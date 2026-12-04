@@ -4,16 +4,20 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::Duration;
 
 use glam::Vec2;
 use mln_engine::MapMode;
 use mln_engine::camera::{TileProjector, View};
-use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
+use mln_engine::draw::projection::{
+    TileTransform, apply_volume_depth, camera_relative_projection, globe_extrude_scale, tile_projection,
+};
 use mln_engine::draw::{DrawRange, LayerFrame, RenderPass, RenderTile};
+use mln_engine::image::ImageStore;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::dynamic::{
-    DynamicBucket, DynamicBuildCx, DynamicEvaluatedLayer, DynamicFrameTile, DynamicPrepareCx, DynamicTileCx,
-    DynamicTileData, DynamicUpdateCx,
+    DynamicBucket, DynamicBuildCx, DynamicCollisionItem, DynamicEvaluatedLayer, DynamicFrameTile,
+    DynamicPlacementState, DynamicPrepareCx, DynamicTileCx, DynamicTileData, DynamicUpdateCx,
 };
 use mln_engine::layer::layer_resource::{DecodedResource, DrawResourceRef, PaintResources, ResourceDecodeBuilder};
 use mln_engine::layer::{GeometryVec, bucket_indexes, bucket_vertices, paint_vertices};
@@ -24,10 +28,12 @@ use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::PropertyEvaluationParameters;
+use mln_style::collections::VecSet;
 use mln_style::crs::WorldMapping;
 use mln_style::error::{Error as StyleError, ErrorKind};
-use mln_style::expression::{EvaluationContext, ValueConverter};
-use mln_style::feature::{GeometryCollection, GeometryTileFeature};
+use mln_style::expression::{EvaluationContext, UnavailableImages, ValueConverter};
+use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier};
+use mln_style::geo::WrapMode;
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layer::dynamic::{DynamicDefault, DynamicEvaluated, DynamicPropertyValue};
 use mln_style::property::evaluated::Evaluated;
@@ -35,26 +41,30 @@ use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
+use mln_style::types::LightAnchorType;
 
 use crate::abi::{read_sized, write_sized};
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_PLUGIN_COLLISION_SHAPE_BOX, MLN_PLUGIN_COLLISION_SHAPE_CIRCLE, MLN_PLUGIN_FEATURE_TYPE_LINE_STRING,
-    MLN_PLUGIN_FEATURE_TYPE_POINT, MLN_PLUGIN_FEATURE_TYPE_POLYGON, MLN_PLUGIN_FEATURE_TYPE_UNKNOWN,
-    MLN_PLUGIN_IMAGE_ALPHA_PREMULTIPLIED, MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR,
+    MLN_PLUGIN_COLLISION_SHAPE_BOX, MLN_PLUGIN_COLLISION_SHAPE_CIRCLE, MLN_PLUGIN_FEATURE_ID_I64,
+    MLN_PLUGIN_FEATURE_ID_NONE, MLN_PLUGIN_FEATURE_ID_STRING, MLN_PLUGIN_FEATURE_ID_U64,
+    MLN_PLUGIN_FEATURE_TYPE_LINE_STRING, MLN_PLUGIN_FEATURE_TYPE_POINT, MLN_PLUGIN_FEATURE_TYPE_POLYGON,
+    MLN_PLUGIN_FEATURE_TYPE_UNKNOWN, MLN_PLUGIN_IMAGE_ALPHA_PREMULTIPLIED, MLN_PLUGIN_IMAGE_ALPHA_STRAIGHT,
+    MLN_PLUGIN_LIGHT_ANCHOR_MAP, MLN_PLUGIN_LIGHT_ANCHOR_VIEWPORT, MLN_PLUGIN_PROJECTION_VARIANT_MERCATOR,
     MLN_PLUGIN_RENDER_PASS_OPAQUE, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TILE_CHANGE_DYNAMIC,
     MLN_PLUGIN_TILE_CHANGE_OPACITY, MLN_PLUGIN_TILE_CHANGE_PAINT, MLN_PLUGIN_TILE_CHANGE_SORT, mln_buffer_view,
-    mln_lat_lng, mln_map_mode, mln_plugin_alignment, mln_plugin_collision_shape, mln_plugin_color,
-    mln_plugin_decoded_image, mln_plugin_draw_range, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
-    mln_plugin_feature_type, mln_plugin_frame, mln_plugin_frame_info, mln_plugin_image_alpha, mln_plugin_index_buffer,
-    mln_plugin_layout_resource, mln_plugin_loaded_resource, mln_plugin_paint_attributes, mln_plugin_point_i16,
-    mln_plugin_prepare_cx, mln_plugin_projected_point, mln_plugin_projection_ubo, mln_plugin_projection_variant,
-    mln_plugin_raster_tile_info, mln_plugin_render_pass_flag, mln_plugin_render_pass_flags,
-    mln_plugin_resource_builder, mln_plugin_resource_decode_cx, mln_plugin_resources, mln_plugin_texture,
-    mln_plugin_tile, mln_plugin_tile_build_cx, mln_plugin_tile_change_flags, mln_plugin_tile_cx,
-    mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder, mln_plugin_tile_transform, mln_plugin_update_cx,
-    mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view, mln_plugin_view_info, mln_plugin_weak_resource,
-    mln_status, mln_tile_id,
+    mln_lat_lng, mln_map_mode, mln_plugin_alignment, mln_plugin_collision_item, mln_plugin_collision_shape,
+    mln_plugin_color, mln_plugin_decoded_image, mln_plugin_draw_range, mln_plugin_evaluate_cx,
+    mln_plugin_evaluated_layer, mln_plugin_feature_id, mln_plugin_feature_type, mln_plugin_frame,
+    mln_plugin_frame_info, mln_plugin_image_alpha, mln_plugin_index_buffer, mln_plugin_layout_resource,
+    mln_plugin_light_info, mln_plugin_loaded_resource, mln_plugin_paint_attributes, mln_plugin_placement_item_state,
+    mln_plugin_point_i16, mln_plugin_prepare_cx, mln_plugin_projected_point, mln_plugin_projection_ubo,
+    mln_plugin_projection_variant, mln_plugin_raster_tile_info, mln_plugin_render_pass_flag,
+    mln_plugin_render_pass_flags, mln_plugin_resource_builder, mln_plugin_resource_decode_cx, mln_plugin_resources,
+    mln_plugin_style_image_info, mln_plugin_texture, mln_plugin_tile, mln_plugin_tile_build_cx,
+    mln_plugin_tile_change_flags, mln_plugin_tile_cx, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
+    mln_plugin_tile_transform, mln_plugin_update_cx, mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view,
+    mln_plugin_view_info, mln_plugin_weak_resource, mln_status, mln_tile_id,
 };
 use crate::plugin_layer::layer::CTileState;
 use crate::plugin_layer::resources::{CIndexBuffer, CPaintAttributes, CResources, CTexture, CVertexBuffer};
@@ -91,6 +101,7 @@ impl CEvaluatedLayer<'_> {
 
 pub(crate) struct CEvaluateCx<'a> {
     pub(crate) evaluated: &'a CEvaluatedLayer<'a>,
+    pub(crate) parameters: &'a PropertyEvaluationParameters,
     pub(crate) time_point: Option<Instant>,
 }
 
@@ -203,6 +214,7 @@ pub(crate) struct CPrepareCx<'a, 'f, 't> {
     pub(crate) tiles: Vec<CTile<'t>>,
     pub(crate) projection_variant: ProjectionVariant,
     pub(crate) picked: &'a [OverscaledTileID],
+    pub(crate) images: &'a ImageStore,
     pub(crate) res: CResources,
     pub(crate) paint_resources: &'a PaintResources,
     /// Raw `SharedReadWrite` pointer derived once from `&mut DynamicPrepareCx`
@@ -218,6 +230,7 @@ impl<'a, 'f, 't> CPrepareCx<'a, 'f, 't> {
         let projection_variant = cx.projection_variant();
         let picked = cx.picked;
         let paint_resources = cx.paint_resources;
+        let images = cx.images;
         let tiles = tiles.iter().copied().map(CTile::new).collect();
         let raw_cx = core::ptr::from_mut(cx);
         let res = CResources::from_prepare_cx(raw_cx);
@@ -227,6 +240,7 @@ impl<'a, 'f, 't> CPrepareCx<'a, 'f, 't> {
             tiles,
             projection_variant,
             picked,
+            images,
             res,
             paint_resources,
             raw_cx,
@@ -234,9 +248,36 @@ impl<'a, 'f, 't> CPrepareCx<'a, 'f, 't> {
     }
 }
 
+enum LoadedFeatureId {
+    None,
+    U64(u64),
+    I64(i64),
+    String(String),
+}
+
+impl LoadedFeatureId {
+    fn from_identifier(id: Identifier) -> Self {
+        match id {
+            Identifier::Null => Self::None,
+            Identifier::Uint(u) => Self::U64(u),
+            Identifier::Int(i) => Self::I64(i),
+            Identifier::Double(d) => {
+                const MAX_SAFE_INT: f64 = 9_007_199_254_740_991.0;
+                if d.is_finite() && d.fract() == 0.0 && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&d) {
+                    if d >= 0.0 { Self::U64(d as u64) } else { Self::I64(d as i64) }
+                } else {
+                    Self::String(d.to_string())
+                }
+            }
+            Identifier::String(s) => Self::String(s),
+        }
+    }
+}
+
 struct LoadedFeature<'a> {
     feature_index: usize,
     feature: mln_engine::tile::Feature<'a>,
+    id: LoadedFeatureId,
     geometry: GeometryCollection,
     rings: Vec<Vec<mln_plugin_point_i16>>,
 }
@@ -251,6 +292,8 @@ pub(crate) struct CBuildCx<'a> {
     pixel_ratio: f32,
     first_load: bool,
     selected_features: &'a [usize],
+    available_images: Option<&'a VecSet<String>>,
+    unavailable_images: Option<&'a UnavailableImages>,
     source_layer: TileLayer<'a>,
     layers: Vec<CEvaluatedLayer<'a>>,
     /// Raw `SharedReadWrite` pointer derived once from `&mut DynamicBuildCx`.
@@ -275,6 +318,8 @@ impl<'a> CBuildCx<'a> {
         let pixel_ratio = cx.pixel_ratio();
         let first_load = cx.first_load();
         let selected_features = cx.selected_features();
+        let available_images = cx.available_images();
+        let unavailable_images = cx.unavailable_images();
         let source_layer = cx.source_layer()?;
         let layers = cx.layers().iter().map(|l| CEvaluatedLayer { inner: l.as_ref() }).collect();
         let raw_cx = core::ptr::from_mut(cx);
@@ -288,6 +333,8 @@ impl<'a> CBuildCx<'a> {
             pixel_ratio,
             first_load,
             selected_features,
+            available_images,
+            unavailable_images,
             source_layer,
             layers,
             raw_cx,
@@ -1209,6 +1256,117 @@ pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_read_shared_target(
     })
 }
 
+/// `mln_plugin_prepare_cx_style_image_version()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_style_image_version(cx: *const mln_plugin_prepare_cx) -> u64 {
+    value_call(0, || {
+        // SAFETY: caller's contract.
+        unsafe { cx.cast::<CPrepareCx<'_, '_, '_>>().as_ref() }.map_or(0, |cx| cx.images.images_version())
+    })
+}
+
+/// `mln_plugin_prepare_cx_style_image_info()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_style_image_info(
+    cx: *const mln_plugin_prepare_cx,
+    name: mln_buffer_view,
+    out_info: *mut mln_plugin_style_image_info,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CPrepareCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let name = unsafe { buffer::text(name, "name") }?;
+        let img = cx
+            .images
+            .image(name)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("style image '{name}' not found")))?;
+        let info = mln_plugin_style_image_info {
+            size: 0,
+            width: img.image.size.width,
+            height: img.image.size.height,
+            pixel_ratio: img.pixel_ratio,
+            sdf: img.sdf,
+        };
+        // SAFETY: caller's contract.
+        unsafe { write_sized(out_info, &info) }
+    })
+}
+
+/// `mln_plugin_prepare_cx_style_image_pixels()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_style_image_pixels(
+    cx: *const mln_plugin_prepare_cx,
+    name: mln_buffer_view,
+    out_pixels: *mut mln_buffer_view,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CPrepareCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_pixels = unsafe { out(out_pixels, "out_pixels must not be null") }?;
+        // SAFETY: caller's contract.
+        let name = unsafe { buffer::text(name, "name") }?;
+        let img = cx
+            .images
+            .image(name)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("style image '{name}' not found")))?;
+        let bytes = img.image.data.as_slice();
+        out_pixels.write(mln_buffer_view {
+            data: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr().cast() },
+            size: bytes.len(),
+        });
+        Ok(())
+    })
+}
+
+/// `mln_plugin_prepare_cx_request_repaint()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_request_repaint(cx: *mut mln_plugin_prepare_cx) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CPrepareCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `prepare` call.
+        unsafe { (*cx.raw_cx).request_repaint() };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_prepare_cx_request_repaint_after_ns()`.
+///
+/// # Safety
+///
+/// `cx` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_request_repaint_after_ns(
+    cx: *mut mln_plugin_prepare_cx,
+    delay_ns: u64,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CPrepareCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `prepare` call.
+        unsafe { (*cx.raw_cx).request_repaint_after(Duration::from_nanos(delay_ns)) };
+        Ok(())
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Tile and bucket accessors
 // ---------------------------------------------------------------------------
@@ -1399,6 +1557,73 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_paint_attributes(
         });
         let paint = binders.paint(evaluated.inner.style.dynamic_type(), &evaluated.inner.paint, vertices.as_ref());
         Box::into_raw(Box::new(CPaintAttributes { inner: paint })).cast()
+    })
+}
+
+const _: () = {
+    assert!(size_of::<DynamicPlacementState>() == size_of::<mln_plugin_placement_item_state>());
+    assert!(align_of::<DynamicPlacementState>() == align_of::<mln_plugin_placement_item_state>());
+    assert!(
+        core::mem::offset_of!(DynamicPlacementState, opacity)
+            == core::mem::offset_of!(mln_plugin_placement_item_state, opacity)
+    );
+    assert!(
+        core::mem::offset_of!(DynamicPlacementState, placed)
+            == core::mem::offset_of!(mln_plugin_placement_item_state, placed)
+    );
+};
+
+/// `mln_plugin_tile_placement_version()`.
+///
+/// # Safety
+///
+/// `tile` is null or a valid borrowed pointer.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_placement_version(tile: *const mln_plugin_tile) -> u64 {
+    value_call(0, || {
+        // SAFETY: caller's contract.
+        let Some(tile) = (unsafe { tile.cast::<CTile<'_>>().as_ref() }) else {
+            return 0;
+        };
+        let DynamicTileData::Geometry { bucket, .. } = tile.inner.data() else {
+            return 0;
+        };
+        bucket.placement_version
+    })
+}
+
+/// `mln_plugin_tile_placement_states()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_placement_states(
+    tile: *const mln_plugin_tile,
+    out_states: *mut *const mln_plugin_placement_item_state,
+    out_count: *mut usize,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let tile = unsafe { arg::<CTile<'_>>(tile, "tile must not be null") }?;
+        if out_states.is_null() || out_count.is_null() {
+            return Err(Error::invalid_argument("out_states and out_count must not be null"));
+        }
+        let states: &[DynamicPlacementState] = match tile.inner.data() {
+            DynamicTileData::Geometry { bucket, .. } => &bucket.placement_states,
+            _ => &[],
+        };
+        let ptr = if states.is_empty() {
+            core::ptr::null()
+        } else {
+            states.as_ptr().cast::<mln_plugin_placement_item_state>()
+        };
+        // SAFETY: non-null, layout verified by const assertions above, and caller's contract.
+        unsafe {
+            out_states.write(ptr);
+            out_count.write(states.len());
+        }
+        Ok(())
     })
 }
 
@@ -2034,13 +2259,17 @@ where
         let ctx = EvaluationContext::with_zoom_feature(cx.zoom, Some(&loaded.feature))
             .with_global_state(cx.params.global_state.as_deref())
             .with_canonical_tile_id(Some(&cx.canonical))
-            .with_world(Some(cx.world));
+            .with_world(Some(cx.world))
+            .with_available_images(cx.available_images)
+            .with_unavailable_images(cx.unavailable_images);
         Ok(evaluated.evaluate(&ctx))
     } else {
         let ctx = EvaluationContext::new(cx.zoom)
             .with_global_state(cx.params.global_state.as_deref())
             .with_canonical_tile_id(Some(&cx.canonical))
-            .with_world(Some(cx.world));
+            .with_world(Some(cx.world))
+            .with_available_images(cx.available_images)
+            .with_unavailable_images(cx.unavailable_images);
         Ok(evaluated.evaluate(&ctx))
     }
 }
@@ -2567,6 +2796,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_load_feature(
             FeatureType::LineString => MLN_PLUGIN_FEATURE_TYPE_LINE_STRING,
             FeatureType::Polygon => MLN_PLUGIN_FEATURE_TYPE_POLYGON,
         };
+        let id = LoadedFeatureId::from_identifier(feature.id());
         let geometry = feature
             .geometry()
             .map_err(|e| Error::failed(format!("failed to decode feature {feature_index} geometry: {e}")))?
@@ -2578,7 +2808,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_load_feature(
         let ring_count = rings.len();
         // SAFETY: `build_tile_geometry` is synchronous on one tile worker thread, and
         // ring pointers from previous loads are documented as invalidated here.
-        unsafe { *cx.current.get() = Some(LoadedFeature { feature_index, feature, geometry, rings }) };
+        unsafe { *cx.current.get() = Some(LoadedFeature { feature_index, feature, id, geometry, rings }) };
         // SAFETY: non-null and caller's contract.
         unsafe {
             out_feature_index.write(feature_index);
@@ -2663,6 +2893,74 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_index_current_feature(
         })?;
         // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_tile_geometry` call.
         unsafe { (*cx.raw_cx).index_feature(loaded.feature_index, &loaded.geometry) };
+        Ok(())
+    })
+}
+
+/// `mln_plugin_tile_build_cx_feature_id()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_feature_id(
+    cx: *const mln_plugin_tile_build_cx,
+    out_id: *mut mln_plugin_feature_id,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: no mutable borrow of `cx.current` is active during this call.
+        let loaded = unsafe { &*cx.current.get() }.as_ref().ok_or_else(|| {
+            Error::invalid_state("no feature loaded; call mln_plugin_tile_build_cx_load_feature first")
+        })?;
+        let mut id = mln_plugin_feature_id {
+            size: 0,
+            kind: MLN_PLUGIN_FEATURE_ID_NONE,
+            u64_value: 0,
+            i64_value: 0,
+            string_value: mln_buffer_view { data: core::ptr::null(), size: 0 },
+        };
+        match &loaded.id {
+            LoadedFeatureId::None => {}
+            LoadedFeatureId::U64(v) => {
+                id.kind = MLN_PLUGIN_FEATURE_ID_U64;
+                id.u64_value = *v;
+            }
+            LoadedFeatureId::I64(v) => {
+                id.kind = MLN_PLUGIN_FEATURE_ID_I64;
+                id.i64_value = *v;
+            }
+            LoadedFeatureId::String(s) => {
+                id.kind = MLN_PLUGIN_FEATURE_ID_STRING;
+                id.string_value = mln_buffer_view {
+                    data: if s.is_empty() { core::ptr::null() } else { s.as_ptr().cast() },
+                    size: s.len(),
+                };
+            }
+        }
+        // SAFETY: caller's contract.
+        unsafe { write_sized(out_id, &id) }
+    })
+}
+
+/// `mln_plugin_tile_build_cx_depend_on_image()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_build_cx_depend_on_image(
+    cx: *mut mln_plugin_tile_build_cx,
+    name: mln_buffer_view,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CBuildCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let name = unsafe { buffer::text(name, "name") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `build_tile_geometry` call.
+        unsafe { (*cx.raw_cx).depend_on_image(name) };
         Ok(())
     })
 }
@@ -2797,6 +3095,39 @@ pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_set_max_elevati
     })
 }
 
+/// `mln_plugin_tile_geometry_builder_add_collision_item()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_tile_geometry_builder_add_collision_item(
+    builder: *mut mln_plugin_tile_geometry_builder,
+    item: *const mln_plugin_collision_item,
+    out_item_index: *mut usize,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let builder = unsafe { arg_mut::<CBucketBuilder>(builder, "builder must not be null") }?;
+        // SAFETY: caller's contract.
+        let raw = unsafe { read_sized(item) }?;
+        let idx = builder.bucket.collision_items.len();
+        builder.bucket.collision_items.push(DynamicCollisionItem {
+            anchor: [raw.anchor_x, raw.anchor_y],
+            elevation: raw.elevation,
+            base_box_px: [raw.box_x1, raw.box_y1, raw.box_x2, raw.box_y2],
+            sort_key: raw.sort_key,
+            cross_tile_key: raw.cross_tile_key,
+            feature_index: raw.feature_index,
+        });
+        if !out_item_index.is_null() {
+            // SAFETY: non-null and caller's contract.
+            unsafe { out_item_index.write(idx) };
+        }
+        Ok(())
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Frame, View, Projection, and Terrain Ground helpers
 // ---------------------------------------------------------------------------
@@ -2834,6 +3165,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_frame_info_get(
             has_ground: f.ground.is_some(),
             has_time_point,
             time_point_ns,
+            placement_fade: f.placement_fade,
         };
         // SAFETY: caller's contract.
         unsafe { write_sized(out_info, &info) }
@@ -2856,6 +3188,36 @@ pub(crate) unsafe extern "C" fn mln_plugin_frame_view(frame: *const mln_plugin_f
     })
 }
 
+/// `mln_plugin_frame_light()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_frame_light(
+    frame: *const mln_plugin_frame,
+    out_light: *mut mln_plugin_light_info,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let frame = unsafe { arg::<CFrame<'_, '_>>(frame, "frame must not be null") }?;
+        let light = frame.inner.light;
+        let anchor = match *light.light_anchor.uniform() {
+            LightAnchorType::Map => MLN_PLUGIN_LIGHT_ANCHOR_MAP,
+            LightAnchorType::Viewport => MLN_PLUGIN_LIGHT_ANCHOR_VIEWPORT,
+        };
+        let info = mln_plugin_light_info {
+            size: size_of::<mln_plugin_light_info>() as u32,
+            anchor,
+            position: light.light_position.uniform().cartesian(),
+            color: from_color(*light.light_color.uniform()),
+            intensity: *light.light_intensity.uniform(),
+        };
+        // SAFETY: caller's contract.
+        unsafe { write_sized(out_light, &info) }
+    })
+}
+
 /// `mln_plugin_frame_tile_projection()`.
 ///
 /// # Safety
@@ -2874,20 +3236,52 @@ pub(crate) unsafe extern "C" fn mln_plugin_frame_tile_projection(
         // SAFETY: caller's contract.
         let out_ubo = unsafe { out(out_ubo, "out_ubo must not be null") }?;
         let tile = unwrapped_tile_id(tile_id)?;
-        let tile_transform = if transform.is_null() {
-            TileTransform::NONE
+        let (tile_transform, volume_depth, depth_setback) = if transform.is_null() {
+            (TileTransform::NONE, false, 0.0)
         } else {
             // SAFETY: caller's contract.
             let t = unsafe { read_sized(transform) }?;
-            TileTransform {
-                translate: t.translate,
-                anchor: to_translate_anchor(t.translate_anchor)?,
-                near_clipped: t.near_clipped,
-                pixel_aligned: t.pixel_aligned,
-            }
+            (
+                TileTransform {
+                    translate: t.translate,
+                    anchor: to_translate_anchor(t.translate_anchor)?,
+                    near_clipped: t.near_clipped,
+                    pixel_aligned: t.pixel_aligned,
+                },
+                t.volume_depth,
+                t.depth_setback,
+            )
         };
-        let ubo = tile_projection(&tile, frame.inner, tile_transform).ubo();
-        out_ubo.write(projection_ubo_to_c(ubo));
+        let mut proj = tile_projection(&tile, frame.inner, tile_transform);
+        apply_volume_depth(&mut proj, frame.inner, volume_depth, depth_setback);
+        out_ubo.write(projection_ubo_to_c(proj.ubo()));
+        Ok(())
+    })
+}
+
+/// `mln_plugin_frame_camera_relative_projection()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_frame_camera_relative_projection(
+    frame: *const mln_plugin_frame,
+    origin_world: *const f64,
+    volume_depth: bool,
+    out_matrix: *mut f32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let frame = unsafe { arg::<CFrame<'_, '_>>(frame, "frame must not be null") }?;
+        if origin_world.is_null() || out_matrix.is_null() {
+            return Err(Error::invalid_argument("origin_world and out_matrix must not be null"));
+        }
+        // SAFETY: non-null and caller guarantees 3 doubles.
+        let origin = unsafe { [origin_world.read(), origin_world.add(1).read(), origin_world.add(2).read()] };
+        let matrix = camera_relative_projection(frame.inner, origin, volume_depth);
+        // SAFETY: non-null and caller guarantees 16 floats.
+        unsafe { core::ptr::copy_nonoverlapping(matrix.as_ptr(), out_matrix, 16) };
         Ok(())
     })
 }
@@ -3018,9 +3412,35 @@ pub(crate) unsafe extern "C" fn mln_plugin_view_info_get(
             camera_to_center_distance: v.camera_to_center_distance(),
             is_globe: v.is_globe(),
             world_wraps: v.world().wraps(),
+            center: geo::from_lat_lng(v.center(WrapMode::Unwrapped)),
+            roll_rad: v.roll(),
+            fov_rad: v.fov(),
         };
         // SAFETY: caller's contract.
         unsafe { write_sized(out_info, &info) }
+    })
+}
+
+/// `mln_plugin_view_eye_world()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_view_eye_world(
+    view: *const mln_plugin_view,
+    out_xyz: *mut f64,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let view = unsafe { arg::<CView<'_>>(view, "view must not be null") }?;
+        if out_xyz.is_null() {
+            return Err(Error::invalid_argument("out_xyz must not be null"));
+        }
+        let eye = view.inner.eye_position().to_array();
+        // SAFETY: non-null and caller guarantees 3 doubles.
+        unsafe { core::ptr::copy_nonoverlapping(eye.as_ptr(), out_xyz, 3) };
+        Ok(())
     })
 }
 

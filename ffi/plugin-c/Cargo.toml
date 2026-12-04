@@ -26,6 +26,7 @@ approx.workspace = true
 bytemuck.workspace = true
 maplibre_native_c = { package = "mln-rs-c", path = "../c" }
 mln_debug_overlays.workspace = true
+mln_image_process.workspace = true
 mln_location_puck.workspace = true
 mln_ngon.workspace = true
 mln_projections.workspace = true

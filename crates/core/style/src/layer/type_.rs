@@ -418,6 +418,12 @@ pub trait ErasedLayerStyle: Any + Send + Sync {
 
     fn content_elevation(&self) -> Option<&PropertyValue<f32>>;
 
+    /// Whether tile buckets built for this layer report content elevation
+    /// (`Bucket::max_elevation`) even without a built-in elevation property.
+    fn reports_bucket_elevation(&self) -> bool {
+        false
+    }
+
     fn layer_type(&self) -> &'static dyn ErasedStyleLayerType;
 
     /// The property `name` (or a paint property's `<name>-transition`),

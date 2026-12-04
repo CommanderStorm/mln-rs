@@ -1,6 +1,7 @@
 use std::marker::PhantomData;
 
 use mln_style::color::Color;
+use mln_style::types::Rotation;
 
 /// The value types a binder keeps statistics for: only `f32` tracks a
 /// maximum.
@@ -17,6 +18,24 @@ impl StatisticValue for f32 {
 }
 
 impl StatisticValue for Color {
+    fn statistic(&self) -> Option<f32> {
+        None
+    }
+}
+
+impl StatisticValue for [f32; 2] {
+    fn statistic(&self) -> Option<f32> {
+        None
+    }
+}
+
+impl StatisticValue for Rotation {
+    fn statistic(&self) -> Option<f32> {
+        None
+    }
+}
+
+impl StatisticValue for bool {
     fn statistic(&self) -> Option<f32> {
         None
     }

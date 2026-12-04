@@ -133,6 +133,9 @@ impl LayerPlugin for LocationPuckPlugin {
             terrain_mode: TerrainMode::StandsHidingBehindGround,
             is_volume: false,
             properties: PUCK_PROPERTIES,
+            reports_content_elevation: false,
+            reads_style_images: false,
+            participates_in_placement: false,
         }
     }
 

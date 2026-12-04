@@ -1227,6 +1227,16 @@ impl Map {
         self.transform.frame_clock()
     }
 
+    /// Current monotonic timestamp in nanoseconds on the same epoch as
+    /// plugin `FrameInfo::time_point_ns` and `mln_clock_now_ns()`.
+    ///
+    /// Reads the active or held frame clock when set, falling back to
+    /// `Instant::now()`.
+    #[must_use]
+    pub fn time_point_ns(&self) -> i64 {
+        mln_style::time::instant_to_ns(self.transform.frame_time().unwrap_or_else(|| self.transform.clock_now()))
+    }
+
     /// Updates the map for a frame at the frame clock's time, if an
     /// animation runs.
     pub fn sample_frame(&mut self) {

@@ -86,7 +86,12 @@ pub struct QueryRegion<'a> {
     pub(crate) whole_tile: bool,
     pub view: &'a View,
     pub projector: &'a TileProjector<'a>,
+    /// The tile's overscaled ID (whose `overscaled_z` is the zoom at which its
+    /// layout properties were evaluated).
+    pub tile_id: &'a OverscaledTileID,
     pub pixels_to_tile_units: f32,
+    /// Style global state for evaluating `global-state` expressions during hit tests.
+    pub global_state: Option<&'a GlobalStateMap>,
     /// How far around the geometry the layers' features may reach, in
     /// pixels.
     pub(crate) padding: f32,
@@ -663,9 +668,9 @@ impl FeatureIndex {
             // because for the query we take into account the actual rendered
             // size of the geometry
             let hit = match region {
-                _ if needs_cross_tile_index => Hit::InPlace,
-                Some(region) => render_layer.hit(region, &feature, &geometry, &state),
-                None => Hit::Miss,
+                None if needs_cross_tile_index => Hit::InPlace,
+                Some(region) if !needs_cross_tile_index => render_layer.hit(region, &feature, &geometry, &state),
+                _ => Hit::Miss,
             };
             let distance = match hit {
                 Hit::Miss => continue,

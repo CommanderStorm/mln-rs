@@ -82,6 +82,9 @@ impl LayerPlugin for TileBoundariesPlugin {
             terrain_mode: TerrainMode::Flat,
             is_volume: false,
             properties: PROPERTIES,
+            reports_content_elevation: false,
+            reads_style_images: false,
+            participates_in_placement: false,
         }
     }
 

@@ -9,10 +9,11 @@ use mln_engine::layer::dynamic::{DynamicFrameQuery, DynamicLayerValues};
 use mln_engine::query::translate_query_geometry;
 use mln_engine::tile::feature::Feature;
 use mln_style::error::ErrorKind;
-use mln_style::expression::EvaluationContext;
+use mln_style::expression::{EvaluationContext, ValueConverter};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryCoordinate, GeometryTileFeature};
 use mln_style::geometry::Point;
-use mln_style::layer::dynamic::DynamicDefault;
+use mln_style::layer::dynamic::{DynamicDefault, DynamicPropertyValue};
+use mln_style::property::value::PropertyValue;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
 use crate::abi::write_sized;
@@ -71,11 +72,43 @@ impl<'a> CHitCx<'a> {
     }
 
     fn eval_context(&self) -> EvaluationContext<'_> {
-        EvaluationContext::with_zoom_feature_state(
-            self.region.view.zoom(),
-            Some(self.feature),
-            Some(self.feature_state),
-        )
+        self.eval_context_at(self.region.view.zoom())
+    }
+
+    fn eval_context_at(&self, zoom: f64) -> EvaluationContext<'_> {
+        EvaluationContext::with_zoom_feature_state(zoom, Some(self.feature), Some(self.feature_state))
+            .with_global_state(self.region.global_state)
+            .with_canonical_tile_id(Some(&self.region.projector.tile_id().canonical))
+            .with_world(Some(self.region.view.world()))
+    }
+
+    fn eval_layout_value<T>(
+        &self,
+        slot: u32,
+        extract: impl for<'p> FnOnce(&'p DynamicPropertyValue, &'p DynamicDefault) -> Option<(&'p PropertyValue<T>, T)>,
+    ) -> Result<T, Error>
+    where
+        T: Clone + Default + std::fmt::Debug + ValueConverter + 'static,
+    {
+        let idx = slot as usize;
+        let style = &self.evaluated.inner.style;
+        let prop =
+            style.layout.get(idx).ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} out of range")))?;
+        let desc = style
+            .dynamic_type()
+            .layout_property(idx)
+            .ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} out of range")))?;
+        let (pv, default) = extract(prop, &desc.default)
+            .ok_or_else(|| Error::invalid_argument(format!("layout slot {slot} has mismatched property type")))?;
+        match pv {
+            PropertyValue::Undefined => Ok(default),
+            PropertyValue::Constant(val) => Ok(val.clone()),
+            PropertyValue::Expression(expr) => {
+                // Layout properties were evaluated at the tile's overscaled_z during build.
+                let eval_cx = self.eval_context_at(f64::from(self.region.tile_id.overscaled_z));
+                Ok(expr.evaluate(&eval_cx, default))
+            }
+        }
     }
 }
 
@@ -347,6 +380,29 @@ pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_paint_enum(
     })
 }
 
+/// `mln_plugin_hit_cx_eval_paint_rotation()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_paint_rotation(
+    cx: *const mln_plugin_hit_cx,
+    paint_slot: u32,
+    out_degrees: *mut f32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_degrees = unsafe { out(out_degrees, "out_degrees must not be null") }?;
+        let eval_cx = cx.eval_context();
+        let rot = cx.evaluated.paint(paint_slot, "rotation", |v| v.evaluate_rotation(&eval_cx))?;
+        out_degrees.write(rot.angle() as f32);
+        Ok(())
+    })
+}
+
 /// `mln_plugin_hit_cx_eval_paint_string()`.
 ///
 /// # Safety
@@ -365,6 +421,196 @@ pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_paint_string(
         let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
         let eval_cx = cx.eval_context();
         let text = cx.evaluated.paint(paint_slot, "string/enum", |v| v.evaluate_string(&eval_cx))?;
+        // SAFETY: caller's contract.
+        unsafe { buffer::write_text(&text, out_text, capacity, out_length, ("out_text", "out_length")) }
+    })
+}
+
+/// `mln_plugin_hit_cx_eval_layout_f32()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_layout_f32(
+    cx: *const mln_plugin_hit_cx,
+    layout_slot: u32,
+    out_value: *mut f32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        let val = cx.eval_layout_value(layout_slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Float(pv), DynamicDefault::Float(d)) => Some((pv, *d)),
+            _ => None,
+        })?;
+        out_value.write(val);
+        Ok(())
+    })
+}
+
+/// `mln_plugin_hit_cx_eval_layout_bool()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_layout_bool(
+    cx: *const mln_plugin_hit_cx,
+    layout_slot: u32,
+    out_value: *mut bool,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        let val = cx.eval_layout_value(layout_slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Bool(pv), DynamicDefault::Bool(d)) => Some((pv, *d)),
+            _ => None,
+        })?;
+        out_value.write(val);
+        Ok(())
+    })
+}
+
+/// `mln_plugin_hit_cx_eval_layout_color()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_layout_color(
+    cx: *const mln_plugin_hit_cx,
+    layout_slot: u32,
+    out_value: *mut mln_plugin_color,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        let val = cx.eval_layout_value(layout_slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Color(pv), DynamicDefault::Color(d)) => Some((pv, *d)),
+            _ => None,
+        })?;
+        out_value.write(from_color(val));
+        Ok(())
+    })
+}
+
+/// `mln_plugin_hit_cx_eval_layout_vec2()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_layout_vec2(
+    cx: *const mln_plugin_hit_cx,
+    layout_slot: u32,
+    out_value: *mut mln_plugin_vec2,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_value = unsafe { out(out_value, "out_value must not be null") }?;
+        let [x, y] = cx.eval_layout_value(layout_slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Vec2(pv), DynamicDefault::Vec2(d)) => Some((pv, *d)),
+            _ => None,
+        })?;
+        out_value.write(mln_plugin_vec2 { x, y });
+        Ok(())
+    })
+}
+
+/// `mln_plugin_hit_cx_eval_layout_rotation()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_layout_rotation(
+    cx: *const mln_plugin_hit_cx,
+    layout_slot: u32,
+    out_degrees: *mut f32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_degrees = unsafe { out(out_degrees, "out_degrees must not be null") }?;
+        let rot = cx.eval_layout_value(layout_slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Rotation(pv), DynamicDefault::Rotation(d)) => Some((pv, *d)),
+            _ => None,
+        })?;
+        out_degrees.write(rot.angle() as f32);
+        Ok(())
+    })
+}
+
+/// `mln_plugin_hit_cx_eval_layout_enum()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_layout_enum(
+    cx: *const mln_plugin_hit_cx,
+    layout_slot: u32,
+    out_index: *mut u32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_index = unsafe { out(out_index, "out_index must not be null") }?;
+        let idx = layout_slot as usize;
+        let desc = cx
+            .evaluated
+            .inner
+            .style
+            .dynamic_type()
+            .layout_property(idx)
+            .ok_or_else(|| Error::invalid_argument(format!("layout slot {layout_slot} out of range")))?;
+        let DynamicDefault::Enum { variants, default } = desc.default else {
+            return Err(Error::invalid_argument(format!("layout slot {layout_slot} is not an enum property")));
+        };
+        let val = cx.eval_layout_value(layout_slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::Enum(pv), DynamicDefault::Enum { variants, default }) => {
+                let s = variants.get(*default as usize).copied().unwrap_or_default();
+                Some((pv, s.to_owned()))
+            }
+            _ => None,
+        })?;
+        let resolved = variants.iter().position(|v| *v == val.as_str()).map_or(default, |i| i as u32);
+        out_index.write(resolved);
+        Ok(())
+    })
+}
+
+/// `mln_plugin_hit_cx_eval_layout_string()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_hit_cx_eval_layout_string(
+    cx: *const mln_plugin_hit_cx,
+    layout_slot: u32,
+    out_text: *mut c_char,
+    capacity: usize,
+    out_length: *mut usize,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CHitCx<'_>>(cx, "cx must not be null") }?;
+        let text = cx.eval_layout_value(layout_slot, |prop, def| match (prop, def) {
+            (DynamicPropertyValue::String(pv), DynamicDefault::String(d)) => Some((pv, (*d).to_owned())),
+            _ => None,
+        })?;
         // SAFETY: caller's contract.
         unsafe { buffer::write_text(&text, out_text, capacity, out_length, ("out_text", "out_length")) }
     })

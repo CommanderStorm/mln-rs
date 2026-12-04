@@ -54,9 +54,6 @@ pub(crate) struct CrossTileSymbolIndex {
     layers: VecMap<String, LayerIndex>,
     /// Ids are unique across layers, and outlive [`reset`](Self::reset).
     ids: IdAllocator,
-    /// The last instance id given to a symbol bucket. It outlives `reset`,
-    /// so that a bucket indexed again keeps an id no other bucket has.
-    last_bucket_instance_id: u32,
     /// The instance ids of the buckets a layer places, as `index_layer`
     /// collects them.
     current_bucket_ids: HashSet<u32>,
@@ -86,8 +83,7 @@ impl CrossTileSymbolIndex {
                 continue;
             };
             if bucket.bucket_instance_id == 0 {
-                self.last_bucket_instance_id += 1;
-                bucket.bucket_instance_id = self.last_bucket_instance_id;
+                bucket.bucket_instance_id = mln_engine::placement::next_bucket_instance_id();
             }
             let tile = &item.tile;
             let projector = TileProjector::with_data(view, &tile.id, tile.projection);
