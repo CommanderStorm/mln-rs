@@ -283,6 +283,10 @@ fn a_session_with_a_redraw_wake_takes_no_pacer() {
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "android"))]
 #[test]
 fn the_platforms_display_paces_a_session() {
+    if mln_runtime::testing::display_asleep() {
+        eprintln!("skipped: the display is asleep, so it paces no frames");
+        return;
+    }
     let runtime = runtime();
     let map = map(&runtime);
     let session = settled_session(&map);

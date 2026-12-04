@@ -290,6 +290,10 @@ fn a_platform_without_a_display_source_makes_no_pacer() {
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 #[test]
 fn a_display_link_calls_back_at_refreshes() {
+    if crate::testing::display_asleep() {
+        eprintln!("skipped: the display is asleep, so it paces no frames");
+        return;
+    }
     for limit in [None, Limit::new(30)] {
         let pacer = FramePacer::new(limit).unwrap();
         let (sender, refreshes) = std::sync::mpsc::channel();

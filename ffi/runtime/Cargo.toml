@@ -51,8 +51,8 @@ bench = [
   "mln_d3d12?/bench",
   "mln_mtl?/bench",
 ]
-# `testing`, the settings of the test tools (tools/render-test) that no host
-# has a use for. Not API: hidden from the documentation.
+# `testing`, the settings of the test tools (tools/render-test) and tests
+# that no host has a use for. Not API: hidden from the documentation.
 testing = []
 
 [dependencies]
@@ -125,6 +125,9 @@ glam.workspace = true
 image_diff.workspace = true
 # Serves the styles of the resource tests.
 httpmock.workspace = true
+# Its own `testing` items, such as whether the display sleeps. Without a
+# version, so `cargo package` leaves it out of the published manifest.
+mln_runtime = { package = "mln-rs-runtime", path = ".", features = ["testing"] }
 pollster.workspace = true
 tracing-subscriber.workspace = true
 

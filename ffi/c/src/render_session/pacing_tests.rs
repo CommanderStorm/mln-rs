@@ -266,28 +266,10 @@ fn null_options_stop_pacing() {
 mod display {
     use super::*;
 
-    /// Whether the main display sleeps, which stops its display link: a
-    /// display-paced session draws no frames then.
-    #[cfg(target_os = "macos")]
-    fn display_asleep() -> bool {
-        #[link(name = "CoreGraphics", kind = "framework")]
-        unsafe extern "C" {
-            fn CGMainDisplayID() -> u32;
-            fn CGDisplayIsAsleep(display: u32) -> u32;
-        }
-        // SAFETY: CoreGraphics' queries, which any thread may call.
-        unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn display_asleep() -> bool {
-        false
-    }
-
     /// The display paces a session, and a call that fails leaves its pacing.
     #[test]
     fn the_display_paces_a_session() {
-        if display_asleep() {
+        if ::mln_runtime::testing::display_asleep() {
             eprintln!("skipped: the display is asleep, so it paces no frames");
             return;
         }

@@ -104,6 +104,8 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
+# Whether the display sleeps, which the pacing tests skip for.
+mln_runtime = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

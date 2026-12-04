@@ -1,5 +1,5 @@
-//! Settings for the test tools (`tools/render-test`) that no host has a use
-//! for. Built only with the `testing` feature, and hidden from the
+//! Settings for the test tools (`tools/render-test`) and tests that no host
+//! has a use for. Built only with the `testing` feature, and hidden from the
 //! documentation: they aren't API.
 
 use std::sync::atomic::Ordering;
@@ -34,4 +34,27 @@ pub fn runtime(
     file_source: std::sync::Arc<dyn mln_engine::storage::FileSource>,
 ) -> Result<Runtime, mln_style::error::Error> {
     Runtime::with_parts(&crate::RuntimeOptions::default(), registry, pool, Some(file_source))
+}
+
+/// Whether the main display sleeps, which stops its display link, so a
+/// pacer that follows it calls back at no refreshes until it wakes. The
+/// tests of display pacing skip then.
+#[cfg(target_os = "macos")]
+#[must_use]
+#[expect(unsafe_code, reason = "CoreGraphics' display queries")]
+pub fn display_asleep() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayIsAsleep(display: u32) -> u32;
+    }
+    // SAFETY: CoreGraphics' queries, which any thread may call.
+    unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+}
+
+/// Whether the main display sleeps: never, where the platform doesn't say.
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub fn display_asleep() -> bool {
+    false
 }
