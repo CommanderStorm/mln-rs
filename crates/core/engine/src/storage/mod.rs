@@ -31,6 +31,8 @@ mod local_file_request;
 mod local_file_source;
 #[cfg(feature = "sqlite")]
 mod mbtiles_file_source;
+#[cfg(not(target_family = "wasm"))]
+mod memory_cache;
 #[cfg(feature = "sqlite")]
 mod merge_sideloaded;
 pub mod network_status;
@@ -60,9 +62,13 @@ pub(crate) mod token;
 mod ureq_transport;
 
 #[cfg(feature = "sqlite")]
-pub use database_file_source::{Cache, DatabaseFileSource};
+pub use database_file_source::DatabaseFileSource;
+#[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
+pub use file_source::Cache;
 pub use file_source::{FileSource, FileSourceExt};
 pub use loader::{Loader, LoaderBuilder};
+#[cfg(not(target_family = "wasm"))]
+pub use memory_cache::MemoryCache;
 pub use online_file_source::OnlineFileSource;
 pub use request::{Callback, Request, Responder};
 pub use resource::{Kind, LoadingMethod, RequestOrder, Resource, StoragePolicy, TileAddressing, TileFormat};

@@ -36,8 +36,9 @@ metal = ["dep:mln_mtl"]
 vulkan = ["dep:mln_vulkan"]
 d3d12 = ["dep:mln_d3d12"]
 gl = ["dep:mln_gl"]
-# The ambient cache, offline regions and mbtiles:// sources, in SQLite. The
-# browser build has none of them, whatever this feature says.
+# The ambient cache, offline regions and mbtiles:// sources, in SQLite.
+# Without it, a native runtime keeps the ambient cache in memory. The browser
+# build has none of them, whatever this feature says.
 sqlite = ["mln_engine/sqlite"]
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure. Not API: hidden from the documentation.

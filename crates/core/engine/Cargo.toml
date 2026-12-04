@@ -33,8 +33,9 @@ font-face-shaper = []
 # offline regions, under ResourceOptions::cache_path), the MBTiles file
 # source and offline downloads (`offline`). examples/web leaves it out and
 # relies on the browser's HTTP cache. Without it, the
-# ResourceLoader has neither file source, so it serves no cache-only
-# requests and no mbtiles:// URLs.
+# ResourceLoader has neither file source: natively, it keeps the ambient
+# cache in a MemoryCache, and in the browser it serves no cache-only
+# requests; it serves no mbtiles:// URLs.
 sqlite = ["dep:rusqlite"]
 # `bench`, the entry points to internal stages that the benchmarks
 # (tools/bench) measure, and `storage::simulated_network`, the online file

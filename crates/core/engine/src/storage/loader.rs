@@ -4,23 +4,25 @@ use parking_lot::Mutex;
 
 use crate::exec::pool::Pool;
 use crate::storage::asset_file_source::AssetFileSource;
-#[cfg(feature = "sqlite")]
+#[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
 use crate::storage::chrono::now;
-#[cfg(feature = "sqlite")]
-use crate::storage::database_file_source::Cache;
 #[cfg(all(feature = "sqlite", not(target_family = "wasm")))]
 use crate::storage::database_file_source::DatabaseFileSource;
+#[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
+use crate::storage::file_source::Cache;
 use crate::storage::file_source::FileSource;
 use crate::storage::local_file_source::LocalFileSource;
 #[cfg(feature = "sqlite")]
 use crate::storage::mbtiles_file_source::MBTilesFileSource;
+#[cfg(all(not(feature = "sqlite"), not(target_family = "wasm")))]
+use crate::storage::memory_cache::MemoryCache;
 #[cfg(not(target_family = "wasm"))]
 use crate::storage::network_status::NetworkStatus;
 #[cfg(not(target_family = "wasm"))]
 use crate::storage::online_file_source::OnlineFileSource;
 use crate::storage::pmtiles_file_source::PMTilesFileSource;
 use crate::storage::request::{Request, Responder};
-#[cfg(feature = "sqlite")]
+#[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
 use crate::storage::resource::Priority;
 use crate::storage::resource::{LoadingMethod, Resource};
 #[cfg(not(target_family = "wasm"))]
@@ -35,7 +37,7 @@ struct Sources {
     #[cfg(feature = "sqlite")]
     mbtiles: Arc<dyn FileSource>,
     pmtiles: Option<Arc<dyn FileSource>>,
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
     database: Option<Arc<dyn Cache>>,
     network: Option<Arc<dyn FileSource>>,
 }
@@ -57,13 +59,13 @@ impl Sources {
             .find(|source| source.can_request(resource))
     }
 
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
     fn database_for(&self, resource: &Resource) -> Option<&Arc<dyn Cache>> {
         self.database.as_ref().filter(|database| database.can_request(resource))
     }
 
-    #[cfg(not(feature = "sqlite"))]
-    #[expect(clippy::unused_self, reason = "the build without SQLite has no database")]
+    #[cfg(not(any(feature = "sqlite", not(target_family = "wasm"))))]
+    #[expect(clippy::unused_self, reason = "the browser build without SQLite has no cache")]
     fn database_for(&self, _resource: &Resource) -> Option<&Arc<dyn FileSource>> {
         None
     }
@@ -72,27 +74,27 @@ impl Sources {
         self.network.as_ref().filter(|network| network.can_request(resource))
     }
 
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
     fn has_database(&self) -> bool {
         self.database.is_some()
     }
 
-    #[cfg(not(feature = "sqlite"))]
-    #[expect(clippy::unused_self, reason = "the build without SQLite has no database")]
+    #[cfg(not(any(feature = "sqlite", not(target_family = "wasm"))))]
+    #[expect(clippy::unused_self, reason = "the browser build without SQLite has no cache")]
     fn has_database(&self) -> bool {
         false
     }
 
     /// Stores a response from the network in the database.
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
     fn store(&self, resource: &Resource, response: &Response) {
         if let Some(database) = &self.database {
             database.put(resource, response);
         }
     }
 
-    #[cfg(not(feature = "sqlite"))]
-    #[expect(clippy::unused_self, reason = "the build without SQLite has no database")]
+    #[cfg(not(any(feature = "sqlite", not(target_family = "wasm"))))]
+    #[expect(clippy::unused_self, reason = "the browser build without SQLite has no cache")]
     fn store(&self, _resource: &Resource, _response: &Response) {}
 
     /// Requests `res` from the network for `resource`'s requester, in place
@@ -131,7 +133,7 @@ impl Sources {
     /// it at low priority once it is stale. A copy that must revalidate first
     /// waits for the network, and the requester gets it on a 304
     /// (`Resource::deliver`).
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
     fn request_cached(self: &Arc<Self>, database: &dyn Cache, resource: &Resource, responder: Responder) {
         let task: Task = Arc::default();
         let cancelled = Arc::clone(&task);
@@ -175,9 +177,10 @@ pub struct Loader {
 
 impl Loader {
     /// A loader for `options`: assets from its asset path, a cache database
-    /// at its cache path (when the `sqlite` feature is on), and an
-    /// [`OnlineFileSource`] for the network, with a [`NetworkStatus`] of its
-    /// own, which stays online. It reads files and archives on `pool`.
+    /// at its cache path (when the `sqlite` feature is on, and otherwise a
+    /// [`MemoryCache`](crate::storage::MemoryCache), which has no path), and
+    /// an [`OnlineFileSource`] for the network, with a [`NetworkStatus`] of
+    /// its own, which stays online. It reads files and archives on `pool`.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub fn new(options: &ResourceOptions, pool: &Pool) -> Loader {
@@ -185,6 +188,8 @@ impl Loader {
         let builder = Loader::builder(pool).asset_path(&options.asset_path).network(Arc::clone(&network));
         #[cfg(feature = "sqlite")]
         let builder = builder.database(Arc::new(DatabaseFileSource::new(&options.cache_path, Some(network))));
+        #[cfg(not(feature = "sqlite"))]
+        let builder = builder.database(Arc::new(MemoryCache::new(pool)));
         builder.build()
     }
 
@@ -193,7 +198,7 @@ impl Loader {
     pub fn builder(pool: &Pool) -> LoaderBuilder {
         LoaderBuilder {
             asset_path: ".".to_owned(),
-            #[cfg(feature = "sqlite")]
+            #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
             database: None,
             network: None,
             pool: pool.clone(),
@@ -205,7 +210,7 @@ impl Loader {
 #[must_use]
 pub struct LoaderBuilder {
     asset_path: String,
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
     database: Option<Arc<dyn Cache>>,
     network: Option<Arc<dyn FileSource>>,
     pool: Pool,
@@ -221,7 +226,7 @@ impl LoaderBuilder {
 
     /// Caches responses in `database`, and answers cache-only requests from
     /// it.
-    #[cfg(feature = "sqlite")]
+    #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
     pub fn database(mut self, database: Arc<dyn Cache>) -> Self {
         self.database = Some(database);
         self
@@ -242,7 +247,7 @@ impl LoaderBuilder {
             #[cfg(feature = "sqlite")]
             mbtiles: Arc::new(MBTilesFileSource::new(pool.clone())),
             pmtiles: None,
-            #[cfg(feature = "sqlite")]
+            #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
             database: self.database,
             network: self.network,
         };
@@ -267,7 +272,7 @@ impl FileSource for Loader {
             if resource.loading_method == LoadingMethod::CACHE {
                 database.load(resource, responder);
             } else {
-                #[cfg(feature = "sqlite")]
+                #[cfg(any(feature = "sqlite", not(target_family = "wasm")))]
                 sources.request_cached(&**database, resource, responder);
             }
         } else if sources.network_for(resource).is_some() {

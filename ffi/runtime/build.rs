@@ -15,6 +15,8 @@
 //! - `has_gl_exported`: OpenGL exported rings (non-Apple Unix).
 //! - `has_cache_database`: the SQLite cache database, with the ambient cache
 //!   and offline regions (the `sqlite` feature, outside wasm).
+//! - `has_memory_cache`: the ambient cache in memory, without the cache
+//!   database (outside wasm, without the `sqlite` feature).
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
@@ -44,7 +46,8 @@ fn main() {
             has_gl_device, \
             has_gl_window, \
             has_gl_exported, \
-            has_cache_database\
+            has_cache_database, \
+            has_memory_cache\
         )"
     );
 
@@ -80,5 +83,8 @@ fn main() {
     }
     if feature("sqlite") && !wasm {
         println!("cargo::rustc-cfg=has_cache_database");
+    }
+    if !feature("sqlite") && !wasm {
+        println!("cargo::rustc-cfg=has_memory_cache");
     }
 }

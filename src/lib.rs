@@ -49,10 +49,12 @@
 //! cargo add mln-rs --no-default-features --features metal,vulkan,d3d12,gl
 //! ```
 //!
-//! Without it, [`RuntimeOptions::cache_path`],
-//! [`Runtime::run_cache_database_operation`],
-//! [`Runtime::set_maximum_ambient_cache_size`] and [`Runtime::offline`]'s
-//! calls fail with `ErrorKind::Unsupported`, as they do in the browser build.
+//! Without it, a native runtime keeps its ambient cache in memory, which
+//! [`Runtime::run_cache_database_operation`] and
+//! [`Runtime::set_maximum_ambient_cache_size`] change as they change the
+//! database's. [`RuntimeOptions::cache_path`] and [`Runtime::offline`]'s
+//! calls fail with `ErrorKind::Unsupported`, as they do in the browser build,
+//! which has no ambient cache: the browser caches the requests.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]

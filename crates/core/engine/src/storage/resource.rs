@@ -290,7 +290,7 @@ impl Resource {
         response
     }
 
-    #[cfg(any(test, feature = "sqlite"))]
+    #[cfg(any(test, feature = "sqlite", not(target_family = "wasm")))]
     pub(crate) fn set_priority(&mut self, p: Priority) {
         self.priority = p;
     }

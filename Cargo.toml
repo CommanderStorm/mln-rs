@@ -567,8 +567,9 @@ d3d12 = ["mln_runtime/d3d12", "dep:mln_d3d12"]
 gl = ["mln_runtime/gl", "dep:mln_gl"]
 # The ambient cache, offline regions and mbtiles:// sources, in SQLite. An app
 # links one sqlite3, so its own rusqlite must agree with mln-rs's on a version.
-# Without this feature mln-rs links no SQLite, and `RuntimeOptions::cache_path`,
-# the ambient cache and offline regions fail with `ErrorKind::Unsupported`.
+# Without this feature mln-rs links no SQLite and keeps the ambient cache in
+# memory, and `RuntimeOptions::cache_path` and offline regions fail with
+# `ErrorKind::Unsupported`.
 sqlite = ["mln_runtime/sqlite", "mln_engine/sqlite"]
 
 [dependencies]

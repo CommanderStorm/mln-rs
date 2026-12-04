@@ -405,6 +405,9 @@ pub(crate) struct RuntimeCore {
     loader: OnceCell<Arc<dyn FileSource>>,
     #[cfg(has_cache_database)]
     database: OnceCell<Arc<RegionDatabase>>,
+    /// The ambient cache of a native runtime without the cache database.
+    #[cfg(has_memory_cache)]
+    memory_cache: OnceCell<Arc<mln_engine::storage::MemoryCache>>,
     /// The library's own network loading, behind the host's provider.
     online: OnceCell<Arc<OnlineFileSource>>,
     /// What the library's own network loading follows and, in the browser,
@@ -474,6 +477,8 @@ impl RuntimeCore {
             loader: loader.map_or_else(OnceCell::new, OnceCell::from),
             #[cfg(has_cache_database)]
             database: OnceCell::new(),
+            #[cfg(has_memory_cache)]
+            memory_cache: OnceCell::new(),
             online: OnceCell::new(),
             network_options,
             network: OnceCell::new(),
@@ -537,6 +542,8 @@ impl RuntimeCore {
                 .network(Arc::clone(self.network()));
             #[cfg(has_cache_database)]
             let builder = builder.database(Arc::<RegionDatabase>::clone(self.database()));
+            #[cfg(has_memory_cache)]
+            let builder = builder.database(Arc::<mln_engine::storage::MemoryCache>::clone(self.memory_cache()));
             Arc::new(builder.build())
         })
     }
@@ -575,6 +582,13 @@ impl RuntimeCore {
         if let Some(handler) = self.event_handler.clone() {
             outbox.push(move || handler(&events));
         }
+    }
+
+    /// The ambient cache in memory, which a native runtime has without the
+    /// `sqlite` feature.
+    #[cfg(has_memory_cache)]
+    pub(crate) fn memory_cache(&self) -> &Arc<mln_engine::storage::MemoryCache> {
+        self.memory_cache.get_or_init(|| Arc::new(mln_engine::storage::MemoryCache::new(&self.pool)))
     }
 
     /// The cache database, which a runtime has with the `sqlite` feature,
@@ -952,13 +966,29 @@ impl Runtime {
     /// Runs a maintenance action on the cache database.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
-    /// without a cache database: in the browser, or without the `sqlite`
-    /// feature.
-    #[cfg(not(has_cache_database))]
-    #[expect(clippy::unused_self, reason = "the call of a runtime with a cache database")]
+    /// in the browser, which has no cache.
+    #[cfg(not(any(has_cache_database, has_memory_cache)))]
+    #[expect(clippy::unused_self, reason = "the call of a runtime with a cache")]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
         let _ = operation;
         Err(no_database())
+    }
+
+    /// Runs a maintenance action on the ambient cache, which a native
+    /// runtime without the `sqlite` feature keeps in memory: `Clear` and
+    /// `Reset` empty it, `Invalidate` makes its copies stale, and `Pack` has
+    /// nothing to do.
+    #[cfg(has_memory_cache)]
+    pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
+        self.apply(move |core| {
+            let cache = core.memory_cache();
+            match operation {
+                CacheDatabaseOperation::Clear | CacheDatabaseOperation::Reset => cache.clear_ambient_cache(),
+                CacheDatabaseOperation::Invalidate => cache.invalidate_ambient_cache(),
+                CacheDatabaseOperation::Pack => {}
+            }
+            Ok(())
+        })
     }
 
     /// Runs a maintenance action on the cache database.
@@ -976,17 +1006,26 @@ impl Runtime {
         })
     }
 
-    /// Limits the ambient cache to `size` bytes. Offline regions don't count
-    /// toward it.
+    /// Limits the ambient cache to `size` bytes.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
-    /// without a cache database: in the browser, or without the `sqlite`
-    /// feature.
-    #[cfg(not(has_cache_database))]
-    #[expect(clippy::unused_self, reason = "the call of a runtime with a cache database")]
+    /// in the browser, which has no cache.
+    #[cfg(not(any(has_cache_database, has_memory_cache)))]
+    #[expect(clippy::unused_self, reason = "the call of a runtime with a cache")]
     pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
         let _ = size;
         Err(no_database())
+    }
+
+    /// Limits the ambient cache, which a native runtime without the `sqlite`
+    /// feature keeps in memory, to `size` bytes of the data it holds; 0
+    /// disables it.
+    #[cfg(has_memory_cache)]
+    pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
+        self.apply(move |core| {
+            core.memory_cache().set_maximum_ambient_cache_size(size);
+            Ok(())
+        })
     }
 
     /// Limits the ambient cache to `size` bytes. Offline regions don't count
