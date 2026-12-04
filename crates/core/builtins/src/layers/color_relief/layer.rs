@@ -108,7 +108,8 @@ impl RenderColorReliefLayer {
                 // Create evaluation context with elevation as color ramp
                 // parameter
                 let context = EvaluationContext::with_color_ramp(None, None, Some(f64::from(elevation)))
-                    .with_global_state(self.color_ramp_state.global_state());
+                    .with_global_state(self.color_ramp_state.global_state())
+                    .with_camera(self.color_ramp_state.camera());
 
                 // Default to transparent black
                 let color = match expr.evaluate(&context) {
@@ -132,7 +133,11 @@ impl RenderColorReliefLayer {
                 let elevation = MIN_ELEVATION + t * (MAX_ELEVATION - MIN_ELEVATION);
                 elevation_stops_vector.push(elevation);
 
-                let color = color_value.evaluate_ramp(f64::from(elevation), self.color_ramp_state.global_state());
+                let color = color_value.evaluate_ramp_with_camera(
+                    f64::from(elevation),
+                    self.color_ramp_state.global_state(),
+                    self.color_ramp_state.camera(),
+                );
                 color_stops_vector.push(color);
             }
         }

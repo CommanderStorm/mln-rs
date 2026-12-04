@@ -31,7 +31,7 @@ use crate::render::globe::depth_pass::GlobeDepthPass;
 use crate::render::shared_targets::{Routing, SharedTargets};
 use crate::render::terrain::{DrapeStacks, RenderTerrain};
 use crate::render::tile::{FoundTile, TileContent};
-use crate::render::update_parameters::UpdateParameters;
+use crate::render::update_parameters::{HostExpressionEpochs, UpdateParameters};
 use crate::source::render_source::RenderSource;
 use crate::text::GlyphCache;
 use crate::text::glyph_store::GlyphStore;
@@ -101,6 +101,8 @@ pub(crate) struct RenderOrchestrator {
     thread_pool: TaskGroup,
 
     global_state: Option<Arc<GlobalStateMap>>,
+    last_camera: Option<mln_style::expression::CameraContext>,
+    host_expression_epochs: Arc<HostExpressionEpochs>,
 
     globe_depth_pass: GlobeDepthPass,
     sky_pass: crate::render::sky_pass::SkyPass,
@@ -168,6 +170,8 @@ impl RenderOrchestrator {
             _wait_for_thread_pool: WaitOnDrop(thread_pool.clone()),
             thread_pool,
             global_state: None,
+            last_camera: None,
+            host_expression_epochs: Arc::default(),
             globe_depth_pass: GlobeDepthPass::default(),
             sky_pass: crate::render::sky_pass::SkyPass::default(),
             terrain: RenderTerrain::default(),
@@ -214,7 +218,7 @@ impl RenderOrchestrator {
         // tile laid out since the last update renders in this one.
         self.receive_tiles();
 
-        self.update_light_and_sky(style, &clock);
+        self.update_light_and_sky(style, &mut clock);
         frame.light = self.render_light.evaluated().clone();
         frame.sky = self.render_sky.as_ref().map(|render_sky| render_sky.evaluated().clone());
 

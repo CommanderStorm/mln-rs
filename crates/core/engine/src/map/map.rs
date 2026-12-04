@@ -33,6 +33,7 @@ use crate::map::options::{MapOptions, UnusedStyleImagePolicy};
 use crate::map::snapshot::{CameraBounds, FreeCamera, MapSnapshot, TileSettings};
 use crate::map::style_loader::{LoadEvent, StyleLoader};
 use crate::map::{MapMode, TerrainOptions};
+use crate::render::update_parameters::HostExpressionEpochs;
 use crate::storage::FileSource;
 #[cfg(not(target_family = "wasm"))]
 use crate::storage::{Loader, ResourceOptions};
@@ -123,6 +124,9 @@ pub struct Map {
     loader: StyleLoader,
     /// The state of the sources' features, which each update carries.
     feature_state: FeatureStateStore,
+    /// Monotonic invalidation counters for `Dependency::HOST` expression
+    /// functions, preserved across style reloads.
+    host_expression_epochs: Arc<HostExpressionEpochs>,
 
     camera_mutated: bool,
     /// How the map picks the tiles to load, as its snapshot reports it.
@@ -218,6 +222,7 @@ impl Map {
             font_faces: None,
             loader,
             feature_state: FeatureStateStore::default(),
+            host_expression_epochs: Arc::default(),
             camera_mutated: false,
             tile: TileSettings {
                 prefetch_zoom_delta: mln_style::constants::DEFAULT_PREFETCH_ZOOM_DELTA,
@@ -257,6 +262,27 @@ impl Map {
     #[must_use]
     pub fn registry(&self) -> &Arc<Registry> {
         &self.registry
+    }
+
+    /// Invalidates host-dependent (`Dependency::HOST`) expression functions so
+    /// the renderer re-evaluates affected layers and re-lays out affected
+    /// sources. Pass `None` (or an empty slice) to invalidate all
+    /// host-dependent functions, or specific function names to invalidate only
+    /// layers and sources that reference them.
+    pub fn invalidate_expression_functions(&mut self, names: Option<&[&str]>) {
+        let epochs = Arc::make_mut(&mut self.host_expression_epochs);
+        match names {
+            None | Some(&[]) => {
+                epochs.all = epochs.all.wrapping_add(1);
+            }
+            Some(names) => {
+                for &name in names {
+                    let entry = epochs.by_name.entry(name.to_owned()).or_insert(0);
+                    *entry = entry.wrapping_add(1);
+                }
+            }
+        }
+        self.on_update();
     }
 
     // MARK: - Renderer
@@ -724,6 +750,7 @@ impl Map {
             } else {
                 self.style.projection().subdivision_granularity()
             },
+            host_expression_epochs: Arc::clone(&self.host_expression_epochs),
         };
 
         self.updates.publish(Arc::new(params));

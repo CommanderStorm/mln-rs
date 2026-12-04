@@ -6,13 +6,14 @@ use mln_engine::text::glyph::{GlyphFont, GlyphPositions, Shaping};
 use mln_engine::text::shaping::{PositionedIcon, ShapingOptions, anchor_justification, shape_text};
 use mln_engine::text::tagged_string::SectionIndex;
 use mln_engine::text::{ShapeResults, ShapedText, TaggedString, starts_right_to_left};
+use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::{
     AnchorOffsetPair, SymbolAnchorType, SymbolPlacementType, TextJustifyType, TextRotationAlignmentType,
     TextVariableAnchorType, TextWritingModeType, VariableAnchorOffsetCollection,
 };
 use mln_style::{StyleValue as _, i18n};
 
-use super::{SymbolLayout, feature_context};
+use super::{SymbolLayout, evaluate_size, feature_context};
 use crate::layers::symbol::feature::SymbolFeature;
 use crate::layers::symbol::instance::{Justification, ShapedTextOrientations};
 
@@ -235,13 +236,31 @@ impl SymbolLayout {
             let mut shaped_text_orientations = ShapedTextOrientations::default();
             let mut shaped_icon: Option<PositionedIcon> = None;
             let mut text_offset = [0.0_f32, 0.0_f32];
-            let layout_text_size = layout.text_size.evaluate(&feature_context(zoom + 1.0, feature, &canonical, &world));
-            let layout_text_size_at_bucket_zoom_level =
-                layout.text_size.evaluate(&feature_context(zoom, feature, &canonical, &world));
-            let layout_icon_size = layout.icon_size.evaluate(&feature_context(zoom + 1.0, feature, &canonical, &world));
+            let layout_text_size = evaluate_size(
+                &self.text_size,
+                &feature_context(zoom + 1.0, feature, &canonical, &world),
+                SymbolLayoutProperties::Defaults::text_size(),
+            );
+            let layout_text_size_at_bucket_zoom_level = evaluate_size(
+                &self.text_size,
+                &feature_context(zoom, feature, &canonical, &world),
+                SymbolLayoutProperties::Defaults::text_size(),
+            );
+            let layout_icon_size = evaluate_size(
+                &self.icon_size,
+                &feature_context(zoom + 1.0, feature, &canonical, &world),
+                SymbolLayoutProperties::Defaults::icon_size(),
+            );
+            let shaping_text_size =
+                if layout_text_size > 0.0 { layout_text_size } else { layout_text_size_at_bucket_zoom_level };
+            let shaping_bucket_text_size = if layout_text_size_at_bucket_zoom_level > 0.0 {
+                layout_text_size_at_bucket_zoom_level
+            } else {
+                shaping_text_size
+            };
 
             if let Some(text) = feature.formatted_text.as_ref()
-                && layout_text_size > 0.0
+                && shaping_text_size > 0.0
             {
                 let line_height = *layout.text_line_height.uniform() * ONE_EM;
                 let spacing = if i18n::allows_letter_spacing(text.logical_text()) {
@@ -298,8 +317,8 @@ impl SymbolLayout {
                         offset: *offset,
                         writing_mode,
                         allow_vertical_placement,
-                        text_size: layout_text_size,
-                        text_size_at_bucket_zoom: layout_text_size_at_bucket_zoom_level,
+                        text_size: shaping_text_size,
+                        text_size_at_bucket_zoom: shaping_bucket_text_size,
                     };
                     shape_text(formatted_text, &options, glyphs, icons)
                 };
@@ -409,7 +428,7 @@ impl SymbolLayout {
                     text: shaped_text_orientations,
                     icon: shaped_icon,
                     text_offset,
-                    text_size: layout_text_size,
+                    text_size: shaping_text_size,
                     icon_size: layout_icon_size,
                 };
                 self.add_feature(feature_index, feature, shaped, icons);

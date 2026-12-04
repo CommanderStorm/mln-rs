@@ -17,7 +17,7 @@ use mln_style::types::{
 };
 
 use super::shaping::ShapedFeature;
-use super::{CutTransform, SymbolLayout, feature_context};
+use super::{CutTransform, SymbolLayout, evaluate_size, feature_context};
 use crate::layers::symbol::anchor::{Anchor, line_around, line_length, point_along};
 use crate::layers::symbol::anchors::{LineAnchor, LineLabel, center_anchor, line_anchors, line_anchors_where};
 use crate::layers::symbol::bucket::{SortKeyRange, icon_rotates_with_map};
@@ -169,7 +169,11 @@ impl SymbolLayout {
 
         // A text size from a high zoom level, the same for every zoom, so
         // that labels keep their anchors as the map zooms.
-        let text_max_size = layout.text_size.evaluate(&feature_context(18.0, feature, &self.canonical_id, &self.world));
+        let text_max_size = evaluate_size(
+            &self.text_size,
+            &feature_context(18.0, feature, &self.canonical_id, &self.world),
+            SymbolLayoutProperties::Defaults::text_size(),
+        );
         let text_max_box_scale = self.tile_pixel_ratio * text_max_size / GLYPH_SIZE;
         let symbol_spacing = self.tile_pixel_ratio * *layout.symbol_spacing.uniform();
         let text_max_angle = layout.text_max_angle.uniform().to_radians();

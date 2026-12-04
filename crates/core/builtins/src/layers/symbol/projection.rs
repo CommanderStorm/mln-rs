@@ -845,6 +845,7 @@ mod tests {
             covering_ranges: None,
             expression: None,
             default_value: 16.0,
+            canonical: None,
         };
         let mut vertices = Vec::new();
         reproject_line_labels(
@@ -905,6 +906,7 @@ mod tests {
             covering_ranges: None,
             expression: None,
             default_value: 16.0,
+            canonical: None,
         };
         let mut vertices = Vec::new();
         reproject_line_labels(

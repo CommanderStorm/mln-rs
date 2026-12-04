@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use mln_style::Style;
+use mln_style::collections::VecMap;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::time::Instant;
 
@@ -8,6 +9,14 @@ use crate::camera::{Elevation, View};
 use crate::map::{MapMode, TerrainOptions};
 use crate::text::glyph::FontFaces;
 use crate::tile_store::TileLodMode;
+
+/// Monotonic invalidation counters for host-dependent expression functions
+/// (`Dependency::HOST`), tracked globally (`all`) and per function name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostExpressionEpochs {
+    pub all: u64,
+    pub by_name: VecMap<String, u64>,
+}
 
 #[derive(Clone)]
 pub struct UpdateParameters {
@@ -76,6 +85,8 @@ pub struct UpdateParameters {
     pub tile_lod_mode: TileLodMode,
 
     pub subdivision_granularity: SubdivisionGranularitySetting,
+    /// Invalidation epochs for `Dependency::HOST` expression functions.
+    pub host_expression_epochs: Arc<HostExpressionEpochs>,
 }
 
 // The map and a renderer on another thread share an update.

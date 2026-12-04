@@ -109,6 +109,12 @@ impl RegistryBuilder {
         self.source_types.contains_key(name)
     }
 
+    /// Whether an expression function named `name` has already been registered.
+    #[must_use]
+    pub fn has_function(&self, name: &str) -> bool {
+        self.functions.contains(name)
+    }
+
     /// Adds a runtime-defined layer type under its style half's name. Fails
     /// for a name that an earlier type took.
     pub fn add_dynamic_layer_type(&mut self, layer_type: &'static DynamicLayerType) -> Result<(), RegisterError> {

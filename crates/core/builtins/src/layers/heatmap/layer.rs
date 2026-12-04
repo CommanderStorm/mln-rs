@@ -68,7 +68,12 @@ impl RenderHeatmapLayer {
         }
 
         // The texture shares the ramp image, so a new one replaces it.
-        if let Some(image) = color_ramp_image(&color_value, BLENDED_RAMP_WIDTH, self.color_ramp_state.global_state()) {
+        if let Some(image) = color_ramp_image(
+            &color_value,
+            BLENDED_RAMP_WIDTH,
+            self.color_ramp_state.global_state(),
+            self.color_ramp_state.camera(),
+        ) {
             self.color_ramp = Rc::new(image);
         }
     }

@@ -398,6 +398,10 @@ impl ErasedEvaluatedLayer for DynamicEvaluatedLayer {
         self.paint.collect_global_state_refs(refs);
     }
 
+    fn collect_evaluated_host_function_refs(&self, refs: &mut VecSet<String>) {
+        self.paint.collect_host_function_refs(refs);
+    }
+
     fn write(&self, w: &mut Writer<'_>) {
         shared::write::<SharedLayer>(&self.shared_style(), w);
         self.paint.write(w);
@@ -718,6 +722,7 @@ impl<'a> DynamicBuildCx<'a> {
     pub fn parameters(&self) -> PropertyEvaluationParameters {
         let mut parameters = PropertyEvaluationParameters::new(self.zoom());
         parameters.global_state = self.global_state().cloned();
+        parameters.canonical = Some(*self.canonical());
         parameters
     }
 

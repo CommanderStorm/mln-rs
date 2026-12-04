@@ -110,10 +110,12 @@ fn has_icon_image(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
 fn create_layout(
     unevaluated: &SymbolLayoutProperties::Unevaluated,
     zoom: f64,
+    canonical: CanonicalTileID,
     global_state: Option<Arc<GlobalStateMap>>,
 ) -> SymbolLayoutProperties::PossiblyEvaluated {
     let mut evaluation_parameters = PropertyEvaluationParameters::new(zoom);
     evaluation_parameters.global_state = global_state;
+    evaluation_parameters.canonical = Some(canonical);
     let mut layout = unevaluated.evaluate(&evaluation_parameters);
 
     // Each icon resolves its own `icon-rotation-alignment`, and the
@@ -152,6 +154,14 @@ fn feature_context<'a>(
     EvaluationContext::with_zoom_feature(zoom, Some(feature))
         .with_canonical_tile_id(Some(canonical))
         .with_world(Some(world))
+}
+
+fn evaluate_size(value: &PropertyValue<f32>, context: &EvaluationContext<'_>, default: f32) -> f32 {
+    match value {
+        PropertyValue::Undefined => default,
+        PropertyValue::Constant(v) => *v,
+        PropertyValue::Expression(expr) => expr.evaluate(context, default),
+    }
 }
 
 pub(crate) struct SymbolLayout {
@@ -220,7 +230,7 @@ impl SymbolLayout {
         let zoom = f64::from(tile_id.overscaled_z);
         let tile_size = (TILE_SIZE_D * f64::from(overscaling)) as u32;
         let tile_pixel_ratio = EXTENT as f32 / tile_size as f32;
-        let layout = Arc::new(create_layout(&leader.layout, zoom, global_state.cloned()));
+        let layout = Arc::new(create_layout(&leader.layout, zoom, tile_id.canonical, global_state.cloned()));
 
         let mut this = SymbolLayout {
             layer_paint_properties: VecMap::new(),

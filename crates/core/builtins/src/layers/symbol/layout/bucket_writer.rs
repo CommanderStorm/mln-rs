@@ -109,7 +109,7 @@ impl BucketWriter<'_> {
 
         // Icons go first, so that a text's runs follow its icon's.
         if let Some(icon) = &mut symbol.icon {
-            let size = self.icon_size.vertex_size_data(feature);
+            let size = self.icon_size.vertex_size_data(feature, self.canonical);
             let buffer = if icon.sdf { &mut self.state.sdf_icon } else { &mut self.state.icon };
             let map_aligned = icon.rotate_with_map;
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
@@ -137,7 +137,7 @@ impl BucketWriter<'_> {
         if let Some(text) = &mut symbol.text
             && let Some(formatted_text) = &feature.formatted_text
         {
-            let size = self.text_size.vertex_size_data(feature);
+            let size = self.text_size.vertex_size_data(feature, self.canonical);
             let BucketWriter { state, paint_properties, canonical, world, section_overrides, .. } = self;
             let buffer = &mut state.text;
             // The text's runs share its line and the distances along it.
@@ -274,6 +274,7 @@ impl SymbolLayout {
             text_size: &self.text_size,
             icon_size: &self.icon_size,
             zoom: self.zoom as f32,
+            canonical: *canonical,
             tile_pixel_ratio: self.tile_pixel_ratio,
             leader_id: Arc::clone(&self.bucket_leader_id),
         };

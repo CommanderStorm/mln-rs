@@ -139,6 +139,7 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
     pub fn parameters(&self) -> PropertyEvaluationParameters {
         let mut parameters = PropertyEvaluationParameters::new(self.zoom());
         parameters.global_state = self.global_state().cloned();
+        parameters.canonical = Some(self.tile().canonical);
         parameters
     }
 

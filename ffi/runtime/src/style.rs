@@ -402,6 +402,21 @@ impl Map {
         self.query(|map| Ok(map.style().global_state_json()))
     }
 
+    /// Invalidates host-dependent (`Dependency::HOST`) expression functions so
+    /// affected layers re-evaluate and affected sources re-lay out. An empty
+    /// list invalidates all host-dependent functions.
+    pub fn invalidate_expression_functions(&self, names: Vec<String>) -> Result<Completion<Applied>, Error> {
+        self.command(move |map| {
+            if names.is_empty() {
+                map.invalidate_expression_functions(None);
+            } else {
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                map.invalidate_expression_functions(Some(&refs));
+            }
+            Ok(())
+        })
+    }
+
     // MARK: - Sources
 
     /// A source of the style, or `None` when the style has no such source.

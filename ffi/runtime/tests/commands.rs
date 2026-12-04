@@ -309,6 +309,19 @@ fn maps_parse_against_the_runtime_registry() {
 }
 
 #[test]
+fn invalidate_expression_functions_schedules_a_render_update() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let before = wait(map.invalidate_expression_functions(vec!["font-scale".into()])).render_update_generation;
+    let all = wait(map.invalidate_expression_functions(Vec::new())).render_update_generation;
+    assert!(all > before, "expected a new render update generation ({all} > {before})");
+
+    wait(map.set_style_json(EMPTY_STYLE));
+    let after_style = wait(map.invalidate_expression_functions(vec!["font-scale".into()])).render_update_generation;
+    assert!(after_style > all, "expected a new render update generation ({after_style} > {all})");
+}
+
+#[test]
 fn a_command_group_holds_updates_back_until_it_ends() {
     let runtime = runtime();
     let map = map(&runtime);

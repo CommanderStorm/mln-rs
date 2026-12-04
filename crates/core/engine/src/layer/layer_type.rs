@@ -110,6 +110,10 @@ pub trait ErasedEvaluatedLayer: Any + Send + Sync {
     /// read to `refs`.
     fn collect_evaluated_global_state_refs(&self, refs: &mut VecSet<String>);
 
+    /// Adds the host-dependent expression function names that the evaluated
+    /// paint properties still call to `refs`.
+    fn collect_evaluated_host_function_refs(&self, _refs: &mut VecSet<String>) {}
+
     /// Writes the values for their type's [`ErasedLayerType::read_evaluated`].
     fn write(&self, w: &mut Writer<'_>);
 }
@@ -137,6 +141,10 @@ impl<T: StyleLayerType> ErasedEvaluatedLayer for EvaluatedLayer<T> {
 
     fn collect_evaluated_global_state_refs(&self, refs: &mut VecSet<String>) {
         T::PaintProperties::collect_evaluated_global_state_refs(&self.paint, refs);
+    }
+
+    fn collect_evaluated_host_function_refs(&self, refs: &mut VecSet<String>) {
+        T::PaintProperties::collect_evaluated_host_function_refs(&self.paint, refs);
     }
 
     fn write(&self, w: &mut Writer<'_>) {

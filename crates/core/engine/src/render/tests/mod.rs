@@ -6,6 +6,7 @@ mod crossfade;
 mod drape_redraws;
 mod drapes;
 mod dynamic_plugins;
+mod expression_invalidation;
 mod layer_repaint;
 mod orchestrator;
 mod terrain;
@@ -60,6 +61,7 @@ pub(super) fn update_parameters(style: Arc<Style>, view: View, mode: MapMode) ->
         tile_lod_zoom_shift: 0.0,
         tile_lod_mode: TileLodMode::Default,
         subdivision_granularity: SubdivisionGranularitySetting::none(),
+        host_expression_epochs: Arc::default(),
     }
 }
 

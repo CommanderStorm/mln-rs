@@ -533,7 +533,12 @@ impl RenderLineLayer {
             let color_value = values.unevaluated.line_gradient.value();
             let steps = color_ramp_steps(color_value);
             let width = if steps { STEP_RAMP_WIDTH.min(res.caps().max_texture_size) } else { BLENDED_RAMP_WIDTH };
-            let image = color_ramp_image(color_value, width, self.color_ramp_state.global_state())?;
+            let image = color_ramp_image(
+                color_value,
+                width,
+                self.color_ramp_state.global_state(),
+                self.color_ramp_state.camera(),
+            )?;
             let sampler = SamplerState {
                 filter: if steps { TextureFilterType::Nearest } else { TextureFilterType::Linear },
                 wrap_u: TextureWrapType::Clamp,

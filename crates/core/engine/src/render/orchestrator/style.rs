@@ -6,7 +6,7 @@ use std::time::Duration;
 use mln_style::collections::VecSet;
 use mln_style::constants::DEFAULT_TRANSITION_DURATION;
 use mln_style::diff::{ItemChanges, LayerChange, LayerChanges};
-use mln_style::expression::{Dependency, GlobalStateMap};
+use mln_style::expression::{CameraContext, Dependency, GlobalStateMap, host_function_refs_intersect};
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::image::StyleImage;
 use mln_style::layer::{ErasedLayerStyle, SourceKind};
@@ -22,7 +22,7 @@ use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::render_layer::{FrameSourceTiles, LayerUpdateParameters, RenderLayer};
 use crate::map::MapMode;
 use crate::render::frame::Frame;
-use crate::render::update_parameters::UpdateParameters;
+use crate::render::update_parameters::{HostExpressionEpochs, UpdateParameters};
 use crate::source::render_source::{self, RenderSource, RenderTileParameters, TileOrder};
 use crate::tile_store::tile_parameters::TileParameters;
 use crate::{Registry, log_target};
@@ -80,6 +80,10 @@ pub(super) struct FrameClock {
     /// Whether the map is continuous; a still image doesn't transition.
     pub(super) continuous: bool,
     zoom_changed: bool,
+    camera_changed: bool,
+    host_changed: bool,
+    /// Host-dependent function names invalidated in this update, or `None` for all.
+    invalidated_host_functions: Option<Arc<VecSet<String>>>,
     global_state_changed: bool,
     /// The global state keys whose values changed, if the update knows them.
     changed_global_state_keys: Option<Arc<VecSet<String>>>,
@@ -91,6 +95,42 @@ pub(super) struct FrameClock {
     /// where nothing else changed.
     global_state_transition: Option<TransitionParameters>,
     evaluation: PropertyEvaluationParameters,
+}
+
+fn camera_context(view: &crate::camera::View) -> CameraContext {
+    let camera = view.camera();
+    let size = view.size();
+    CameraContext {
+        zoom: camera.zoom,
+        bearing: camera.bearing,
+        pitch: camera.pitch,
+        roll: camera.roll,
+        field_of_view: camera.fov,
+        center: camera.center,
+        center_altitude: camera.center_altitude,
+        viewport_width: f64::from(size.width),
+        viewport_height: f64::from(size.height),
+        meters_per_pixel: view.meters_per_pixel_at(&camera.center),
+        is_globe: view.is_globe(),
+    }
+}
+
+/// Diffs two `HostExpressionEpochs` snapshots.
+/// Returns `(changed, invalidated_names)` where `None` means all host functions.
+fn diff_host_expression_epochs(
+    previous: &HostExpressionEpochs,
+    current: &HostExpressionEpochs,
+) -> (bool, Option<Arc<VecSet<String>>>) {
+    if previous.all != current.all {
+        return (true, None);
+    }
+    let mut names = VecSet::new();
+    for (name, epoch) in &current.by_name {
+        if previous.by_name.get(name) != Some(epoch) {
+            names.insert(name.clone());
+        }
+    }
+    if names.is_empty() { (false, None) } else { (true, Some(Arc::new(names))) }
 }
 
 impl RenderOrchestrator {
@@ -209,12 +249,32 @@ impl RenderOrchestrator {
             None => transition_duration,
         };
         self.cross_fade_duration = fade_duration;
+        let camera = camera_context(&update_parameters.view);
+        let camera_changed = self.last_camera != Some(camera);
+        self.last_camera = Some(camera);
+
+        let (host_changed, invalidated_host_functions) =
+            if Arc::ptr_eq(&self.host_expression_epochs, &update_parameters.host_expression_epochs) {
+                (false, None)
+            } else {
+                let diff = diff_host_expression_epochs(
+                    &self.host_expression_epochs,
+                    &update_parameters.host_expression_epochs,
+                );
+                self.host_expression_epochs = Arc::clone(&update_parameters.host_expression_epochs);
+                diff
+            };
+
         let mut evaluation = PropertyEvaluationParameters::with_zoom_history(
             self.zoom_history,
             update_parameters.time_point,
             fade_duration,
         );
         evaluation.zoom_changed = zoom_changed;
+        evaluation.camera = Some(camera);
+        evaluation.camera_changed = camera_changed;
+        evaluation.host_changed = host_changed;
+        evaluation.invalidated_host_functions = invalidated_host_functions.clone();
         evaluation.global_state = self.global_state.clone();
         evaluation.global_state_changed = global_state_changed;
         evaluation.changed_global_state_keys = changed_global_state_keys.clone();
@@ -222,6 +282,9 @@ impl RenderOrchestrator {
         FrameClock {
             continuous,
             zoom_changed,
+            camera_changed,
+            host_changed,
+            invalidated_host_functions,
             global_state_changed,
             changed_global_state_keys,
             added_layer_transition,
@@ -233,7 +296,7 @@ impl RenderOrchestrator {
 
     /// Transitions and evaluates the light and the sky, keeping the running
     /// transitions of a sky that changes.
-    pub(super) fn update_light_and_sky(&mut self, style: &Style, clock: &FrameClock) {
+    pub(super) fn update_light_and_sky(&mut self, style: &Style, clock: &mut FrameClock) {
         let light_changed = !Arc::ptr_eq(&self.render_light.light, style.light());
 
         if light_changed {
@@ -243,7 +306,16 @@ impl RenderOrchestrator {
             self.render_light.transition(parameters);
         }
 
-        if light_changed || clock.zoom_changed || clock.global_state_changed || self.render_light.has_transition() {
+        let light_deps = self.render_light.dependencies();
+        if light_changed
+            || (clock.zoom_changed && light_deps.intersects(Dependency::ZOOM))
+            || (clock.camera_changed && light_deps.intersects(Dependency::CAMERA))
+            || (clock.host_changed && light_deps.intersects(Dependency::HOST))
+            || (clock.global_state_changed && light_deps.intersects(Dependency::GLOBAL_STATE))
+            || self.render_light.has_transition()
+        {
+            clock.evaluation.layer_changed = light_changed;
+            clock.evaluation.has_crossfade = false;
             self.render_light.evaluate(&clock.evaluation);
         }
 
@@ -270,10 +342,19 @@ impl RenderOrchestrator {
             sky_changed = true;
         }
 
-        if let Some(render_sky) = &mut self.render_sky
-            && (sky_changed || clock.zoom_changed || clock.global_state_changed || render_sky.has_transition())
-        {
-            render_sky.evaluate(&clock.evaluation);
+        if let Some(render_sky) = &mut self.render_sky {
+            let sky_deps = render_sky.dependencies();
+            if sky_changed
+                || (clock.zoom_changed && sky_deps.intersects(Dependency::ZOOM))
+                || (clock.camera_changed && sky_deps.intersects(Dependency::CAMERA))
+                || (clock.host_changed && sky_deps.intersects(Dependency::HOST))
+                || (clock.global_state_changed && sky_deps.intersects(Dependency::GLOBAL_STATE))
+                || render_sky.has_transition()
+            {
+                clock.evaluation.layer_changed = sky_changed;
+                clock.evaluation.has_crossfade = false;
+                render_sky.evaluate(&clock.evaluation);
+            }
         }
     }
 
@@ -391,17 +472,18 @@ impl RenderOrchestrator {
             clock.evaluation.layer_changed = layer_added_or_changed;
             clock.evaluation.has_crossfade = layer.has_crossfade();
 
-            // Only re-evaluate on change of zoom if the style has some
-            // reference to it
-            let zoom_changed_and_matters = clock.zoom_changed
-                && !layer_added_or_changed
-                && layer.style_dependencies().intersects(Dependency::ZOOM);
-
-            // Similarly, only re-evaluate on a global state change if the
-            // layer references the global state.
+            // Only re-evaluate on change of zoom, camera, host, or global state
+            // if the layer actually references it.
+            let style_deps = layer.style_dependencies();
+            let zoom_changed_and_matters =
+                clock.zoom_changed && !layer_added_or_changed && style_deps.intersects(Dependency::ZOOM);
+            let camera_changed_and_matters =
+                clock.camera_changed && !layer_added_or_changed && style_deps.intersects(Dependency::CAMERA);
+            let host_changed_and_matters =
+                clock.host_changed && !layer_added_or_changed && style_deps.intersects(Dependency::HOST);
             let global_state_changed_and_matters = clock.global_state_changed
                 && !layer_added_or_changed
-                && layer.style_dependencies().intersects(Dependency::GLOBAL_STATE);
+                && style_deps.intersects(Dependency::GLOBAL_STATE);
 
             // A running transition may read the changed state too, from a
             // value the layer no longer has.
@@ -418,6 +500,8 @@ impl RenderOrchestrator {
 
             if layer_added_or_changed
                 || zoom_changed_and_matters
+                || camera_changed_and_matters
+                || host_changed_and_matters
                 || global_state_changed_and_matters
                 || clock.evaluation.has_crossfade
                 || layer.has_transition()
@@ -556,10 +640,27 @@ impl RenderOrchestrator {
                                 )
                             }
                         };
+                        let host_requires_relayout = {
+                            if !clock.host_changed
+                                || !(style.layout_dependencies()
+                                    | layer.base().evaluated_properties.evaluated_dependencies())
+                                .intersects(Dependency::HOST)
+                            {
+                                false
+                            } else if clock.invalidated_host_functions.is_none() {
+                                true
+                            } else {
+                                let mut refs = VecSet::new();
+                                style.collect_layout_host_function_refs(&mut refs);
+                                layer.base().evaluated_properties.collect_evaluated_host_function_refs(&mut refs);
+                                host_function_refs_intersect(Some(&refs), clock.invalidated_host_functions.as_deref())
+                            }
+                        };
                         source_needs_relayout = source_needs_relayout
                             || constants_mask_changed.contains(layer.id())
                             || layer_changes.get(layer.id()).is_some_and(LayerChange::relayouts)
-                            || global_state_requires_relayout;
+                            || global_state_requires_relayout
+                            || host_requires_relayout;
                         if layer_is_visible {
                             self.filtered_layers_for_source.push(Arc::clone(&layer.base().evaluated_properties));
                             if zoom_fits_layer {

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use mln_style::expression::Dependency;
 use mln_style::light::{Light, LightProperties};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 
@@ -26,7 +27,11 @@ impl RenderLight {
     }
 
     pub(crate) fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) {
-        self.evaluated = self.transitioning.evaluate(parameters);
+        self.evaluated = self.transitioning.evaluate_with_previous(parameters, &self.evaluated);
+    }
+
+    pub(crate) fn dependencies(&self) -> Dependency {
+        self.transitioning.dependencies()
     }
 
     pub(crate) fn has_transition(&self) -> bool {

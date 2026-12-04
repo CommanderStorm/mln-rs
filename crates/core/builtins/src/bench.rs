@@ -219,6 +219,7 @@ mod tests {
             tile_lod_zoom_shift: 0.0,
             tile_lod_mode: TileLodMode::Default,
             subdivision_granularity: style.projection().subdivision_granularity(),
+            host_expression_epochs: Arc::default(),
         }
     }
 

@@ -19,6 +19,7 @@ use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolP
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
+use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{AlignmentType, SymbolPlacementType, TextWritingModeType};
 use mln_wire::payload::pod;
 
@@ -141,6 +142,7 @@ pub(crate) enum SymbolSizeBinder {
         covering_ranges: Option<(Range<f64>, Range<f32>)>,
         expression: Option<PropertyExpression<f32>>,
         default_value: f32,
+        canonical: Option<CanonicalTileID>,
     },
     SourceFunction {
         expression: PropertyExpression<f32>,
@@ -156,7 +158,12 @@ pub(crate) enum SymbolSizeBinder {
 
 impl SymbolSizeBinder {
     #[must_use]
-    pub(crate) fn create(tile_zoom: f64, size_property: &PropertyValue<f32>, default_value: f32) -> Self {
+    pub(crate) fn create(
+        tile_zoom: f64,
+        canonical: CanonicalTileID,
+        size_property: &PropertyValue<f32>,
+        default_value: f32,
+    ) -> Self {
         let expression = match size_property {
             PropertyValue::Undefined => {
                 return SymbolSizeBinder::Constant {
@@ -164,6 +171,7 @@ impl SymbolSizeBinder {
                     covering_ranges: None,
                     expression: None,
                     default_value,
+                    canonical: None,
                 };
             }
             PropertyValue::Constant(layout_size) => {
@@ -172,12 +180,16 @@ impl SymbolSizeBinder {
                     covering_ranges: None,
                     expression: None,
                     default_value,
+                    canonical: None,
                 };
             }
             PropertyValue::Expression(expression) => expression.clone(),
         };
         if expression.is_feature_constant() {
-            let layout_size = expression.evaluate(&EvaluationContext::new(tile_zoom + 1.0), default_value);
+            let layout_size = expression.evaluate(
+                &EvaluationContext::new(tile_zoom + 1.0).with_canonical_tile_id(Some(&canonical)),
+                default_value,
+            );
             // A feature-constant expression without a zoom dependency (e.g.
             // one that only depends on the global state) has no zoom curve.
             let covering_ranges = if expression.is_zoom_constant() {
@@ -187,12 +199,24 @@ impl SymbolSizeBinder {
                 Some((
                     zoom_levels,
                     Range {
-                        min: expression.evaluate(&EvaluationContext::new(zoom_levels.min), default_value),
-                        max: expression.evaluate(&EvaluationContext::new(zoom_levels.max), default_value),
+                        min: expression.evaluate(
+                            &EvaluationContext::new(zoom_levels.min).with_canonical_tile_id(Some(&canonical)),
+                            default_value,
+                        ),
+                        max: expression.evaluate(
+                            &EvaluationContext::new(zoom_levels.max).with_canonical_tile_id(Some(&canonical)),
+                            default_value,
+                        ),
                     },
                 ))
             };
-            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression: Some(expression), default_value }
+            SymbolSizeBinder::Constant {
+                layout_size,
+                covering_ranges,
+                expression: Some(expression),
+                default_value,
+                canonical: Some(canonical),
+            }
         } else if expression.is_zoom_constant() {
             SymbolSizeBinder::SourceFunction { expression, default_value }
         } else {
@@ -206,20 +230,29 @@ impl SymbolSizeBinder {
         }
     }
 
-    pub(crate) fn vertex_size_data(&self, feature: &dyn GeometryTileFeature) -> Range<f32> {
+    pub(crate) fn vertex_size_data(
+        &self,
+        feature: &dyn GeometryTileFeature,
+        canonical: &CanonicalTileID,
+    ) -> Range<f32> {
         match self {
             SymbolSizeBinder::Constant { .. } => Range { min: 0.0, max: 0.0 },
             SymbolSizeBinder::SourceFunction { expression, default_value } => {
-                let size = expression.evaluate(&EvaluationContext::from_feature(Some(feature)), *default_value);
+                let size = expression.evaluate(
+                    &EvaluationContext::from_feature(Some(feature)).with_canonical_tile_id(Some(canonical)),
+                    *default_value,
+                );
                 Range { min: size, max: size }
             }
             SymbolSizeBinder::CompositeFunction { expression, default_value, covering_zoom_stops, .. } => Range {
                 min: expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(covering_zoom_stops.min, Some(feature)),
+                    &EvaluationContext::with_zoom_feature(covering_zoom_stops.min, Some(feature))
+                        .with_canonical_tile_id(Some(canonical)),
                     *default_value,
                 ),
                 max: expression.evaluate(
-                    &EvaluationContext::with_zoom_feature(covering_zoom_stops.max, Some(feature)),
+                    &EvaluationContext::with_zoom_feature(covering_zoom_stops.max, Some(feature))
+                        .with_canonical_tile_id(Some(canonical)),
                     *default_value,
                 ),
             },
@@ -230,7 +263,7 @@ impl SymbolSizeBinder {
     pub(crate) fn evaluate_for_zoom(&self, current_zoom: f64) -> ZoomEvaluatedSize {
         let unused = 0.0_f32;
         match self {
-            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression, default_value } => {
+            SymbolSizeBinder::Constant { layout_size, covering_ranges, expression, default_value, canonical } => {
                 let mut size = *layout_size;
                 let kind = if covering_ranges.is_some() || expression.is_some() {
                     SizeKind::Camera
@@ -251,7 +284,10 @@ impl SymbolSizeBinder {
                     );
                     size = size_levels.min + t * (size_levels.max - size_levels.min);
                 } else if let Some(expression) = expression {
-                    size = expression.evaluate(&EvaluationContext::new(current_zoom), *default_value);
+                    size = expression.evaluate(
+                        &EvaluationContext::new(current_zoom).with_canonical_tile_id(canonical.as_ref()),
+                        *default_value,
+                    );
                 }
                 ZoomEvaluatedSize { kind, size_t: unused, size, layout_size: *layout_size }
             }
@@ -476,6 +512,7 @@ pub(crate) struct SymbolBucketStyle<'a> {
     pub(crate) text_size: &'a PropertyValue<f32>,
     pub(crate) icon_size: &'a PropertyValue<f32>,
     pub(crate) zoom: f32,
+    pub(crate) canonical: CanonicalTileID,
     pub(crate) tile_pixel_ratio: f32,
     pub(crate) leader_id: Arc<str>,
 }
@@ -537,8 +574,16 @@ impl SymbolBucket {
         symbol_instance_pools: SymbolInstancePools,
         sort_key_ranges: Vec<SortKeyRange>,
     ) -> Self {
-        let SymbolBucketStyle { layout, paint_properties, text_size, icon_size, zoom, tile_pixel_ratio, leader_id } =
-            style;
+        let SymbolBucketStyle {
+            layout,
+            paint_properties,
+            text_size,
+            icon_size,
+            zoom,
+            canonical,
+            tile_pixel_ratio,
+            leader_id,
+        } = style;
         let icon_size_data_driven_or_zoom =
             icon_size.as_expression().is_some_and(|e| !e.is_feature_constant() || !e.is_zoom_constant());
         let mut binders = VecMap::new();
@@ -560,11 +605,13 @@ impl SymbolBucket {
             paint_properties: binders,
             text_size_binder: SymbolSizeBinder::create(
                 f64::from(zoom),
+                canonical,
                 text_size,
                 SymbolLayoutProperties::Defaults::text_size(),
             ),
             icon_size_binder: SymbolSizeBinder::create(
                 f64::from(zoom),
+                canonical,
                 icon_size,
                 SymbolLayoutProperties::Defaults::icon_size(),
             ),
@@ -890,5 +937,107 @@ mod tests {
             TileLayout::new(&registry, &style, "source", |_| true, (0, 0, 0), &data, |_| None).expect("a layout");
         let laid_out = layout.run(data).expect("the layout's buckets");
         assert_eq!(laid_out.bucket::<SymbolBucket>("symbol").unwrap().max_elevation(), 2.0);
+    }
+
+    #[test]
+    fn tile_dependent_symbol_placement_and_size_binder_receive_canonical_tile_id() {
+        use mln_style::expression::functions::Params;
+        use mln_style::expression::{
+            Dependency, DynamicEvaluator, DynamicOverload, EvaluationError, EvaluationResult, Expr, Type,
+            Value as ExprValue,
+        };
+
+        #[derive(Debug)]
+        struct TileX;
+        impl DynamicEvaluator for TileX {
+            fn evaluate(&self, _args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
+                let id = cx.canonical.ok_or_else(|| EvaluationError::new("missing canonical tile"))?;
+                Ok(ExprValue::Number(f64::from(id.x)))
+            }
+        }
+
+        let mut builder = mln_engine::RegistryBuilder::new();
+        crate::register_builtins(&mut builder).unwrap();
+        builder
+            .functions_mut()
+            .add_dynamic(
+                "test:tile-x",
+                vec![DynamicOverload {
+                    result: Type::Number,
+                    params: Params::Fixed(vec![]),
+                    dependencies: Dependency::TILE,
+                    eval: Arc::new(TileX),
+                }],
+            )
+            .unwrap();
+        let registry = builder.build();
+        let style = serde_json::json!({
+            "version": 8,
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+            "layers": [
+                {
+                    "id": "rising",
+                    "type": "symbol",
+                    "source": "source",
+                    "layout": {
+                        "text-field": ["format", ["image", "marker"]],
+                        "text-allow-overlap": true,
+                        "symbol-placement": ["case", ["==", ["test:tile-x"], 3], "line", "point"],
+                        "text-size": ["interpolate", ["linear"], ["zoom"], 4, 0, 5, ["+", 1, ["test:tile-x"]]]
+                    }
+                },
+                {
+                    "id": "falling",
+                    "type": "symbol",
+                    "source": "source",
+                    "layout": {
+                        "text-field": ["format", ["image", "marker"]],
+                        "text-allow-overlap": true,
+                        "text-size": ["interpolate", ["linear"], ["zoom"], 4, ["+", 1, ["test:tile-x"]], 5, 0]
+                    }
+                }
+            ],
+        });
+        let mut style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
+        let marker = PremultipliedImage::new(Size::new(16, 16));
+        let marker = StyleImage::new("marker".to_owned(), marker, 1.0, false, Vec::new(), Vec::new(), None, None, None);
+        style.apply(Edit::AddImage(Arc::new(marker.expect("the marker")))).expect("the marker in the style");
+        let line = geo_types::LineString::from(vec![Point::new(100, 100), Point::new(500, 100)]);
+        let features = vec![Feature {
+            geometry: Some(Geometry::LineString(line)),
+            properties: Arc::new(PropertyMap::new()),
+            id: Identifier::Null,
+        }];
+        let data = TileData::Features(Arc::new(features));
+        let layout =
+            TileLayout::new(&registry, &style, "source", |_| true, (4, 3, 2), &data, |_| None).expect("a layout");
+        let laid_out = layout.run(data).expect("the layout's buckets");
+
+        let rising = laid_out.bucket::<SymbolBucket>("rising").expect("a rising symbol bucket");
+        assert_eq!(*rising.layout.symbol_placement.uniform(), SymbolPlacementType::Line);
+        // At bucket zoom 4, text-size ramps from 0 (z=4) to 4 (z=5). Shaping
+        // must evaluate at z=5 (not freeze at z=4) and avoid div-by-zero on
+        // inline images.
+        assert!(rising.has_text_data(), "shaping must keep TILE|ZOOM text rising from 0 at bucket zoom");
+        assert!(
+            rising.state.text.pools.glyph_offsets.iter().all(|o| o.is_finite())
+                && rising
+                    .state
+                    .text
+                    .attribute_data
+                    .data()
+                    .iter()
+                    .all(|v| v.a1[2].abs() < i16::MAX && v.a1[3].abs() < i16::MAX),
+            "inline image shaping must not produce non-finite coordinates when bucket zoom size is 0"
+        );
+        assert_eq!(rising.text_size_binder.evaluate_for_zoom(4.0).size, 0.0);
+        assert_eq!(rising.text_size_binder.evaluate_for_zoom(5.0).size, 4.0);
+
+        let falling = laid_out.bucket::<SymbolBucket>("falling").expect("a falling symbol bucket");
+        // At bucket zoom 4, text-size ramps from 4 (z=4) to 0 (z=5). Shaping
+        // must keep the label drawable for z4 rather than dropping it on z5==0.
+        assert!(falling.has_text_data(), "shaping must keep TILE|ZOOM text falling to 0 at bucket zoom + 1");
+        assert_eq!(falling.text_size_binder.evaluate_for_zoom(4.0).size, 4.0);
+        assert_eq!(falling.text_size_binder.evaluate_for_zoom(5.0).size, 0.0);
     }
 }

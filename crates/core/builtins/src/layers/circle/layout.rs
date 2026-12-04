@@ -32,6 +32,8 @@ impl Layout<Circle> for CircleLayout {
 
     fn new(cx: &mut LayoutCx<'_, Circle>) -> Result<Self, Error> {
         let zoom = cx.zoom();
+        let canonical = cx.tile().canonical;
+        let world = cx.world();
         let unevaluated_layout = &cx.layers()[0].style.layout;
         let sort_features_by_key = !unevaluated_layout.circle_sort_key.is_undefined();
         let layout = unevaluated_layout.evaluate(&cx.parameters());
@@ -50,7 +52,11 @@ impl Layout<Circle> for CircleLayout {
                 continue;
             }
             let sort_key = if sort_features_by_key {
-                sort_key_property.evaluate(&EvaluationContext::with_zoom_feature(zoom, Some(&feature)))
+                sort_key_property.evaluate(
+                    &EvaluationContext::with_zoom_feature(zoom, Some(&feature))
+                        .with_canonical_tile_id(Some(&canonical))
+                        .with_world(Some(world)),
+                )
             } else {
                 0.0
             };
@@ -151,5 +157,73 @@ mod tests {
         for (name, sort_key, expected) in cases {
             assert_eq!(order(sort_key), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn tile_dependent_circle_sort_key_receives_canonical_tile_id() {
+        use mln_style::expression::functions::Params;
+        use mln_style::expression::{
+            Dependency, DynamicEvaluator, DynamicOverload, EvaluationError, EvaluationResult, Expr, Type,
+            Value as ExprValue,
+        };
+
+        #[derive(Debug)]
+        struct TileSign;
+        impl DynamicEvaluator for TileSign {
+            fn evaluate(&self, _args: &[Expr], cx: &EvaluationContext<'_>) -> EvaluationResult {
+                let id = cx.canonical.ok_or_else(|| EvaluationError::new("missing canonical tile"))?;
+                Ok(ExprValue::Number(if id.x == 0 { 1.0 } else { -1.0 }))
+            }
+        }
+
+        let mut builder = mln_engine::RegistryBuilder::new();
+        crate::register_builtins(&mut builder).unwrap();
+        builder
+            .functions_mut()
+            .add_dynamic(
+                "test:tile-sign",
+                vec![DynamicOverload {
+                    result: Type::Number,
+                    params: Params::Fixed(vec![]),
+                    dependencies: Dependency::TILE,
+                    eval: Arc::new(TileSign),
+                }],
+            )
+            .unwrap();
+        let registry = builder.build();
+        let style = json!({
+            "version": 8,
+            "sources": {"source": {"type": "vector", "tiles": ["tiles"]}},
+            "layers": [{
+                "id": "circle",
+                "type": "circle",
+                "source": "source",
+                "layout": {"circle-sort-key": ["*", ["get", "rank"], ["test:tile-sign"]]}
+            }],
+        });
+        let style = Style::from_json(registry.style(), &style.to_string()).expect("the style");
+        let features: Vec<_> = [2.0, 0.0, 1.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, rank)| Feature {
+                geometry: Some(Geometry::Point(geo_types::Point::new((i as i16 + 1) * 100, 100))),
+                properties: Arc::new(PropertyMap::from_iter([("rank".to_owned(), Value::Double(rank))])),
+                id: Identifier::Null,
+            })
+            .collect();
+
+        let order_for_tile = |tile: (u8, u32, u32)| {
+            let data = TileData::Features(Arc::new(features.clone()));
+            let layout =
+                TileLayout::new(&registry, &style, "source", |_| true, tile, &data, |_| None).expect("a layout");
+            let laid_out = layout.run(data).expect("the layout's buckets");
+            let bucket = laid_out.bucket::<CircleBucket>("circle").expect("a circle bucket");
+            let mut order: Vec<usize> =
+                bucket.vertices.data().iter().map(|v| (v.a1[0] / 2 / 100 - 1) as usize).collect();
+            order.dedup();
+            order
+        };
+        assert_eq!(order_for_tile((2, 0, 0)), [1, 2, 0]);
+        assert_eq!(order_for_tile((2, 1, 0)), [0, 2, 1]);
     }
 }
