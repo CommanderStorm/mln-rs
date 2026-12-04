@@ -9,6 +9,8 @@ use mln_style::tile_id::CanonicalTileID;
 
 pub(crate) struct Input {
     pub(crate) zoom: Option<f64>,
+    pub(crate) pitch: Option<f64>,
+    pub(crate) bearing: Option<f64>,
     pub(crate) heatmap_density: Option<f64>,
     pub(crate) elevation: Option<f32>,
     pub(crate) feature_state: Option<ValueObject>,
@@ -228,9 +230,11 @@ fn parse_inputs(inputs_value: &serde_json::Value, data: &mut TestData) -> Result
     for input in inputs_value.as_array().expect("inputs array") {
         let input = input.as_array().expect("input pair");
 
-        // Parse evaluation context, zoom.
+        // Parse evaluation context, zoom, pitch, bearing.
         let evaluation_context = &input[0];
         let zoom = evaluation_context.get("zoom").map(|z| z.as_f64().expect("number"));
+        let pitch = evaluation_context.get("pitch").map(|p| p.as_f64().expect("number"));
+        let bearing = evaluation_context.get("bearing").map(|b| b.as_f64().expect("number"));
 
         let heatmap_density = evaluation_context.get("heatmapDensity").map(|h| h.as_f64().expect("number"));
         let elevation = evaluation_context.get("elevation").map(|e| e.as_f64().expect("number") as f32);
@@ -281,6 +285,8 @@ fn parse_inputs(inputs_value: &serde_json::Value, data: &mut TestData) -> Result
 
         data.inputs.push(Input {
             zoom,
+            pitch,
+            bearing,
             heatmap_density,
             elevation,
             feature_state,

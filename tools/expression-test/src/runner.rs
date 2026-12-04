@@ -2,7 +2,8 @@ use std::fmt::Write;
 
 use mln_style::expression::value::type_of;
 use mln_style::expression::{
-    EvaluationContext, EvaluationResult, Expr, GlobalStateMap, Value as ExpressionValue, with_geojson_feature,
+    CameraContext, EvaluationContext, EvaluationResult, Expr, GlobalStateMap, Value as ExpressionValue,
+    with_geojson_feature,
 };
 use mln_style::feature::{Value, ValueObject};
 
@@ -120,11 +121,18 @@ fn evaluate_expression(
 ) {
     let mut outputs = Vec::new();
     for (i, input) in data_inputs.iter().enumerate() {
+        let camera = (input.pitch.is_some() || input.bearing.is_some()).then(|| CameraContext {
+            zoom: input.zoom.unwrap_or(0.0),
+            pitch: input.pitch.unwrap_or(0.0),
+            bearing: input.bearing.unwrap_or(0.0),
+            ..CameraContext::default()
+        });
         let mut context = EvaluationContext::with_color_ramp(input.zoom, None, input.heatmap_density)
             .with_available_images(Some(&input.available_images))
             .with_canonical_tile_id(input.canonical.as_ref())
             .with_feature_state(input.feature_state.as_ref())
-            .with_global_state(Some(global_state));
+            .with_global_state(Some(global_state))
+            .with_camera(camera);
         context.elevation = input.elevation;
         let (evaluation_result, typed) = with_geojson_feature(&input.feature, context, |cx| {
             (expression.evaluate(cx), expression.evaluate_typed(cx))

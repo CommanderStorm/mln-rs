@@ -467,4 +467,76 @@ mod tests {
         let (expected, _functions) = unsafe { read_options(raw.as_ptr()) }.unwrap();
         assert!(expected.is_none());
     }
+
+    #[test]
+    fn builtin_pitch_and_bearing_read_camera_inputs() {
+        let json = r#"["+", ["pitch"], ["bearing"]]"#;
+        let text = mln_buffer_view { data: json.as_ptr().cast(), size: json.len() };
+        let mut expression = handles::NULL;
+        assert_eq!(
+            unsafe { mln_style_expression_create(text, core::ptr::null(), &raw mut expression, core::ptr::null_mut()) },
+            MLN_STATUS_OK
+        );
+
+        let inputs = mln_style_expression_inputs {
+            size: size_of::<mln_style_expression_inputs>() as u32,
+            fields: MLN_STYLE_EXPRESSION_INPUT_CAMERA,
+            zoom: 0.0,
+            color_ramp_parameter: 0.0,
+            feature: mln_buffer_view { data: core::ptr::null(), size: 0 },
+            feature_state: mln_buffer_view { data: core::ptr::null(), size: 0 },
+            global_state: mln_buffer_view { data: core::ptr::null(), size: 0 },
+            canonical_tile_id: crate::generated::types::mln_canonical_tile_id { z: 0, x: 0, y: 0 },
+            available_images: core::ptr::null(),
+            available_image_count: 0,
+            camera: mln_style_expression_camera {
+                zoom: 12.0,
+                bearing: -15.0,
+                pitch: 45.0,
+                roll: 0.0,
+                field_of_view: 36.87,
+                center: crate::generated::types::mln_lat_lng { latitude: 0.0, longitude: 0.0 },
+                center_altitude: 0.0,
+                viewport_width: 512.0,
+                viewport_height: 512.0,
+                meters_per_pixel: 1.0,
+                is_globe: false,
+            },
+        };
+        let mut out = [0 as c_char; 64];
+        let mut length = 0;
+        assert_eq!(
+            unsafe {
+                mln_style_expression_evaluate(
+                    expression,
+                    &raw const inputs,
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &raw mut length,
+                    core::ptr::null_mut(),
+                )
+            },
+            MLN_STATUS_OK
+        );
+        let result = String::from_utf8(out[..length].iter().map(|b| b.to_ne_bytes()[0]).collect()).unwrap();
+        assert_eq!(result, "30.0");
+
+        // Without camera inputs, both default to 0.
+        assert_eq!(
+            unsafe {
+                mln_style_expression_evaluate(
+                    expression,
+                    core::ptr::null(),
+                    out.as_mut_ptr(),
+                    out.len(),
+                    &raw mut length,
+                    core::ptr::null_mut(),
+                )
+            },
+            MLN_STATUS_OK
+        );
+        let default_result = String::from_utf8(out[..length].iter().map(|b| b.to_ne_bytes()[0]).collect()).unwrap();
+        assert_eq!(default_result, "0.0");
+        mln_style_expression_release(expression);
+    }
 }

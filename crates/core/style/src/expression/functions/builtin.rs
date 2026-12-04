@@ -48,6 +48,8 @@ pub fn register_builtin_functions(functions: &mut Functions) -> Result<(), Regis
     )?;
     add("rgb", vec![spec(T::Color, fixed(&[T::Number, T::Number, T::Number]), D::NONE, Eval::Color(rgb))])?;
     add("zoom", vec![with_role(Role::Zoom, spec(T::Number, none(), D::ZOOM, Eval::Number(zoom)))])?;
+    add("pitch", vec![spec(T::Number, none(), D::CAMERA, Eval::Number(pitch))])?;
+    add("bearing", vec![spec(T::Number, none(), D::CAMERA, Eval::Number(bearing))])?;
     add("heatmap-density", vec![spec(T::Number, none(), D::PROPERTY_INPUT, Eval::Number(heatmap_density))])?;
     add("elevation", vec![spec(T::Number, none(), D::ELEVATION, Eval::Number(elevation))])?;
     add("line-progress", vec![spec(T::Number, none(), D::PROPERTY_INPUT, Eval::Number(line_progress))])?;
@@ -189,6 +191,16 @@ fn zoom(_: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<f64> {
         Some(zoom) => Ok(zoom),
         None => Err(EvaluationError::new("The 'zoom' expression is unavailable in the current evaluation context.")),
     }
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "every number evaluator has this signature")]
+fn pitch(_: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<f64> {
+    Ok(cx.camera.map_or(0.0, |camera| camera.pitch))
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "every number evaluator has this signature")]
+fn bearing(_: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<f64> {
+    Ok(cx.camera.map_or(0.0, |camera| camera.bearing))
 }
 
 fn heatmap_density(_: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<f64> {

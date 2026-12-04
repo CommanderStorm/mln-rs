@@ -71,7 +71,6 @@ interpolate/unstringifiable-type
 length/missing-arg
 length/unexpected-second-arg
 number-format/null-options
-pitch/property-unsupported
 within/expression-geojson
 within/feature-without-geometry
 within/invalid-geojson
@@ -86,10 +85,8 @@ within/object-coordinates
 within/prototype-geometry-type
 within/undefined-geometry
 
-# mln-rs's layer filters don't take pitch or bearing.
-filter/bearing
-filter/pitch
-filter/pitch-with-global-state
+# mln-rs supports `pitch` and `bearing` in feature-constant paint, sky, light, color-ramp, and standalone expressions rather than restricting them to symbol filters.
+pitch/property-unsupported
 
 # step doesn't take projection definitions.
 step/projection/step-array

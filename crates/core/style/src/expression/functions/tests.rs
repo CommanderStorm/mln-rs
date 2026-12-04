@@ -317,3 +317,35 @@ fn camera_and_tile_dependencies_enforce_property_and_filter_placement_rules() {
     let cam_elev_json: serde_json::Value = serde_json::from_str(r#"["+", ["test:pitch"], ["elevation"]]"#).unwrap();
     assert!(PropertyValue::<f32>::convert(&Convertible::from(&cam_elev_json), &paint_elev, &functions).is_err());
 }
+
+#[test]
+fn builtin_pitch_and_bearing_read_camera_context_and_respect_camera_placement() {
+    let functions = Functions::with_builtins();
+    let pitch = parse(&functions, r#"["pitch"]"#).unwrap();
+    let bearing = parse(&functions, r#"["bearing"]"#).unwrap();
+
+    assert_eq!(pitch.dependencies(), Dependency::CAMERA);
+    assert_eq!(bearing.dependencies(), Dependency::CAMERA);
+    assert!(pitch.literal_value().is_none());
+    assert!(bearing.literal_value().is_none());
+
+    // Without camera context, both default to 0.0 per the style spec.
+    assert_eq!(pitch.eval_num(&EvaluationContext::default()), Ok(0.0));
+    assert_eq!(bearing.eval_num(&EvaluationContext::default()), Ok(0.0));
+
+    let cam = CameraContext { pitch: 45.0, bearing: -135.0, ..CameraContext::default() };
+    let cx = EvaluationContext::default().with_camera(Some(cam));
+    assert_eq!(pitch.eval_num(&cx), Ok(45.0));
+    assert_eq!(bearing.eval_num(&cx), Ok(-135.0));
+
+    // Allowed in feature-constant paint (including interpolate curves over pitch/bearing),
+    // rejected in layout and layer filters.
+    let paint = PropertyInfo::paint("fill-opacity");
+    let layout = PropertyInfo::layout("text-size");
+    let interp = serde_json::json!(["interpolate", ["linear"], ["pitch"], 0, 1, 60, 0]);
+    assert!(PropertyValue::<f32>::convert(&Convertible::from(&interp), &paint, &functions).is_ok());
+    assert!(PropertyValue::<f32>::convert(&Convertible::from(&interp), &layout, &functions).is_err());
+    let mut err = Error::default();
+    let filter_bearing = serde_json::json!(["<", ["abs", ["bearing"]], 90]);
+    assert!(convert_filter(&Convertible::from(&filter_bearing), &functions, &mut err).is_none());
+}
