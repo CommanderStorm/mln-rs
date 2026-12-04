@@ -44,7 +44,10 @@ uniform_block! {
     /// Evaluated properties that do not depend on the tile. `color`
     /// is the premultiplied color as r, g, b, a floats. `opacity` is what
     /// the draws multiply their color by, besides each extrusion's own
-    /// opacity where it has one.
+    /// opacity where it has one. `light_position` is the light in the map's
+    /// frame, x east, y south and z up, and `globe_light_position` the same
+    /// light in the unit sphere's frame, turned from the frame of the
+    /// sphere's surface at the map's center.
     pub struct FillExtrusionPropsUBO {
         pub color: [f32; 4],
         pub light_color: [f32; 3],
@@ -59,5 +62,7 @@ uniform_block! {
         pub from_scale: f32,
         pub to_scale: f32,
         pub pad2: f32,
+        pub globe_light_position: [f32; 3],
+        pub pad3: f32,
     }
 }

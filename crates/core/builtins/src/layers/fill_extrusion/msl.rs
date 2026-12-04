@@ -24,20 +24,46 @@ float2 wall_normal(const uint bits, const float2 own) {
     };
 }
 
+/// `light_at`, the light on a surface at a point of the tile.
+macro_rules! light_at {
+    () => {
+        r"
+// The light on a surface at `pos` of the tile, in the frame of the map
+// there, x east, y south and z up: on the flat map, the map's light; on the
+// globe, the light in the unit sphere's frame turned into the frame of the
+// sphere's surface at `pos`, blended in by the projection's transition.
+float3 light_at(const float2 pos, device const ProjectionUBO& projection, device const FillExtrusionPropsUBO& props) {
+#if defined(PROJECTION_GLOBE)
+    const float3 up = projection.anchor.xyz + projectToSphere(pos + projection.translate, pos, projection);
+    const float3 east = normalize(float3(up.z, 0.0, -up.x));
+    const float3 south = cross(east, up);
+    const float3 light = float3(props.globe_light_position);
+    const float3 turned = float3(dot(light, east), dot(light, south), dot(light, up));
+    return mix(float3(props.light_position), turned, projection.projection_transition);
+#else
+    return float3(props.light_position);
+#endif
+}
+"
+    };
+}
+
 /// The plain roofs' and walls' lighting, their fragment stage and
 /// `plain_stage`, which sets a vertex's stage. The variants that color by
 /// elevation read the color at the fragment's height above the ground from
 /// its extrusion's run of colors ([`super::elevation`]) and light it.
 macro_rules! plain_stage {
     () => {
-        r"
-// The directional light of a surface facing `normal`, at `t` (0 at the base,
-// 1 at the top) of a wall: how much it faces the light, and the vertical
-// gradient's factor.
-float2 light_of(const float3 normal, const float t, const float base, const float height,
+        concat!(
+            light_at!(),
+            r"
+// The directional light `light` (`light_at`) of a surface facing `normal`,
+// at `t` (0 at the base, 1 at the top) of a wall: how much it faces the
+// light, and the vertical gradient's factor.
+float2 light_of(const float3 normal, const float3 light, const float t, const float base, const float height,
                 device const FillExtrusionPropsUBO& props) {
     // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
-    const float directionalFraction = clamp(dot(normal, float3(props.light_position)), 0.0, 1.0);
+    const float directionalFraction = clamp(dot(normal, light), 0.0, 1.0);
 
     // Add gradient along z axis of side surfaces
     float gradient = 1.0;
@@ -152,6 +178,7 @@ fragment FragmentOutput fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_
 #endif
 }
 "
+        )
     };
 }
 
@@ -214,7 +241,8 @@ FragmentStage wall(thread const Vertex& vertx,
 #endif
 
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
-    const float4 position = opacity > 0.0 ? projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, z, projection) : float4(0.0);
+    const float2 at = vertx.pos.x == 0.0 ? p1 : p2;
+    const float4 position = opacity > 0.0 ? projectTileFor3D(at, z, projection) : float4(0.0);
 
 #if defined(ELEVATION_COLOR)
     const float4 color = vertx.color;
@@ -224,7 +252,8 @@ FragmentStage wall(thread const Vertex& vertx,
     const float4 color = unpack_mix_color(vertx.color, drawable.color_t);
 #endif
 
-    return plain_stage(position, color, light_of(normal, t, base, height, props), opacity, z - ele, drawable.color_t, props);
+    const float3 light = light_at(at, projection, props);
+    return plain_stage(position, color, light_of(normal, light, t, base, height, props), opacity, z - ele, drawable.color_t, props);
 }
 "
         )
@@ -347,6 +376,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN_INSTANCED: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         pattern_pos!(),
+        light_at!(),
         wall_normal!(),
         r"
 
@@ -426,7 +456,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
 #endif
 
     // An extrusion at 0 draws nothing, so it hides nothing behind it.
-    const float4 position = opacity > 0.0 ? projectTileFor3D(vertx.pos.x == 0.0 ? p1 : p2, z, projectionVector[uboIndex]) : float4(0.0);
+    const float2 at = vertx.pos.x == 0.0 ? p1 : p2;
+    const float4 position = opacity > 0.0 ? projectTileFor3D(at, z, projectionVector[uboIndex]) : float4(0.0);
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     const auto pattern_from = tileProps.pattern_from;
@@ -461,7 +492,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float2 pos = float2(edgedistance, z * drawable.height_factor); // extrusion side
 
     float4 lighting = float4(0.0, 0.0, 0.0, 1.0);
-    float directional = clamp(dot(normal, float3(props.light_position)), 0.0, 1.0);
+    float directional = clamp(dot(normal, light_at(at, projectionVector[uboIndex], props)), 0.0, 1.0);
     directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), directional);
 
     if (normal.z == 0.0) {
@@ -537,6 +568,7 @@ pub(crate) const FILL_EXTRUSION_PATTERN: MslSource = MslSource {
     fragment_main_function: r"fragmentMain",
     source: concat!(
         pattern_pos!(),
+        light_at!(),
         r"
 
 struct FragmentStage {
@@ -626,7 +658,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float2 pos = float2(vertx.pos); // extrusion top
 
     float4 lighting = float4(0.0, 0.0, 0.0, 1.0);
-    float directional = clamp(dot(normal, float3(props.light_position)), 0.0, 1.0);
+    float directional = clamp(dot(normal, light_at(pos, projectionVector[uboIndex], props)), 0.0, 1.0);
     directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), directional);
 
     if (normal.z == 0.0) {
@@ -745,7 +777,8 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const float4 color = unpack_mix_color(vertx.color, drawable.color_t);
 #endif
 
-    return plain_stage(position, color, light_of(normal, t, base, height, props), opacity, z - ele, drawable.color_t, props);
+    const float3 light = light_at(float2(vertx.pos), projectionVector[uboIndex], props);
+    return plain_stage(position, color, light_of(normal, light, t, base, height, props), opacity, z - ele, drawable.color_t, props);
 }
 ",
     ),

@@ -25,6 +25,30 @@ vec2 wall_normal(highp uint bits, vec2 own) {
     };
 }
 
+/// `light_at`, the light on a surface at a point of the tile.
+macro_rules! light_at {
+    () => {
+        r"
+// The light on a surface at `pos` of the tile, in the frame of the map
+// there, x east, y south and z up: on the flat map, the map's light; on the
+// globe, the light in the unit sphere's frame turned into the frame of the
+// sphere's surface at `pos`, blended in by the projection's transition.
+vec3 light_at(vec2 pos) {
+#ifdef PROJECTION_GLOBE
+    vec3 up = MLN_PROJECTION.anchor.xyz + projectToSphere(pos + MLN_PROJECTION.translate, pos);
+    vec3 east = normalize(vec3(up.z, 0.0, -up.x));
+    vec3 south = cross(east, up);
+    vec3 light = props.globe_light_position;
+    vec3 turned = vec3(dot(light, east), dot(light, south), dot(light, up));
+    return mix(props.light_position, turned, MLN_PROJECTION.projection_transition);
+#else
+    return props.light_position;
+#endif
+}
+"
+    };
+}
+
 /// The plain roofs' and walls' lighting, which both their stages read.
 macro_rules! plain_shading {
     () => {
@@ -76,13 +100,14 @@ MLN_LOC(3) out highp vec3 v_light;
 #endif
 ",
             plain_shading!(),
+            light_at!(),
             r"
-// The directional light of a surface facing `normal`, at `t` (0 at the base,
-// 1 at the top) of a wall: how much it faces the light, and the vertical
-// gradient's factor.
-vec2 light_of(vec3 normal, float t, float base, float height) {
+// The directional light `light` (`light_at`) of a surface facing `normal`,
+// at `t` (0 at the base, 1 at the top) of a wall: how much it faces the
+// light, and the vertical gradient's factor.
+vec2 light_of(vec3 normal, vec3 light, float t, float base, float height) {
     // Calculate cos(theta), where theta is the angle between surface normal and diffuse light ray
-    float directionalFraction = clamp(dot(normal, props.light_position), 0.0, 1.0);
+    float directionalFraction = clamp(dot(normal, light), 0.0, 1.0);
 
     // Add gradient along z axis of side surfaces
     float gradient = 1.0;
@@ -217,7 +242,7 @@ void main() {
 #endif
     gl_Position = projectTileFor3D(vec2(a_pos), z);
 
-    set_plain_color(color, light_of(normal, t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
+    set_plain_color(color, light_of(normal, light_at(vec2(a_pos)), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
 }
 "
     ),
@@ -294,9 +319,10 @@ macro_rules! fill_extrusion_wall_main {
     float z = t > 0.0 ? height : base;
 #endif
 
-    gl_Position = projectTileFor3D(pos_xy.x == 0.0 ? p1 : p2, z);
+    vec2 at = pos_xy.x == 0.0 ? p1 : p2;
+    gl_Position = projectTileFor3D(at, z);
 
-    set_plain_color(color, light_of(normal, t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
+    set_plain_color(color, light_of(normal, light_at(at), t, base, height), opacity, z - ele, MLN_ELEM(drawableVector).color_t);
 "
     };
 }
@@ -447,7 +473,9 @@ MLN_LOC(3) flat out highp vec4 v_pattern_from;
 #if !defined(HAS_UNIFORM_u_pattern_to)
 MLN_LOC(4) flat out highp vec4 v_pattern_to;
 #endif
-
+",
+        light_at!(),
+        r"
 void main() {
 #if defined(HAS_UNIFORM_u_base)
     highp float base = max(props.base, 0.0);
@@ -521,7 +549,7 @@ void main() {
     vec2 pos = vec2(a_pos); // extrusion top
 
     vec4 lighting = vec4(0.0, 0.0, 0.0, 1.0);
-    float directional = clamp(dot(normal, props.light_position), 0.0, 1.0);
+    float directional = clamp(dot(normal, light_at(pos)), 0.0, 1.0);
     directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), directional);
 
     if (normal.z == 0.0) {
@@ -562,7 +590,9 @@ MLN_LOC(3) flat out highp vec4 v_pattern_from;
 #if !defined(HAS_UNIFORM_u_pattern_to)
 MLN_LOC(4) flat out highp vec4 v_pattern_to;
 #endif
-
+",
+        light_at!(),
+        r"
 void main() {
     vec2 instancePos = vec2(a_outline_pos);
     vec2 instanceDecimalsEd = vec2(a_decimals_ed);
@@ -617,7 +647,8 @@ void main() {
     float z = t > 0.0 ? height : base;
 #endif
 
-    gl_Position = projectTileFor3D(pos_xy.x == 0.0 ? p1 : p2, z);
+    vec2 at = pos_xy.x == 0.0 ? p1 : p2;
+    gl_Position = projectTileFor3D(at, z);
 
 #if defined(HAS_UNIFORM_u_pattern_from)
     highp vec4 pattern_from = MLN_ELEM(tilePropsVector).pattern_from;
@@ -655,7 +686,7 @@ void main() {
     vec2 pos = vec2(edgedistance, z * MLN_ELEM(drawableVector).height_factor); // extrusion side
 
     vec4 lighting = vec4(0.0, 0.0, 0.0, 1.0);
-    float directional = clamp(dot(normal, props.light_position), 0.0, 1.0);
+    float directional = clamp(dot(normal, light_at(at)), 0.0, 1.0);
     directional = mix((1.0 - props.light_intensity), max((0.5 + props.light_intensity), 1.0), directional);
 
     if (normal.z == 0.0) {

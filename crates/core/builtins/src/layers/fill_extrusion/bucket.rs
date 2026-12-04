@@ -329,6 +329,21 @@ impl FillExtrusionBucket {
         }
     }
 
+    /// The light of [`Self::light_position`] in the unit sphere's frame. On
+    /// the globe, the light falls on the map's center as it does on the flat
+    /// map: from the same direction in the frame of the sphere's surface
+    /// there, whose x points east, y south and z up.
+    pub(crate) fn globe_light_position(light: &EvaluatedLight, state: &View) -> [f32; 3] {
+        let [x, y, z] = Self::light_position(light, state).map(f64::from);
+        let center = state.center(mln_style::geo::WrapMode::Unwrapped);
+        let (sin_lng, cos_lng) = center.longitude().to_radians().sin_cos();
+        let (sin_lat, cos_lat) = center.latitude().to_radians().sin_cos();
+        let east = glam::DVec3::new(cos_lng, 0.0, -sin_lng);
+        let south = glam::DVec3::new(sin_lng * sin_lat, -cos_lat, cos_lng * sin_lat);
+        let up = glam::DVec3::new(sin_lng * cos_lat, sin_lat, cos_lng * cos_lat);
+        (east * x + south * y + up * z).as_vec3().to_array()
+    }
+
     #[must_use]
     pub(crate) fn light_intensity(light: &EvaluatedLight) -> f32 {
         *light.light_intensity.uniform()

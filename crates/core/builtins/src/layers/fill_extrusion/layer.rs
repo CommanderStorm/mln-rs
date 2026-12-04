@@ -878,6 +878,8 @@ impl RenderFillExtrusionLayer {
             from_scale: crossfade.from_scale,
             to_scale: crossfade.to_scale,
             pad2: 0.0,
+            globe_light_position: FillExtrusionBucket::globe_light_position(light, state),
+            pad3: 0.0,
         }
     }
 }

@@ -156,10 +156,35 @@ fn shade(in_color: vec4<f32>, light: vec2<f32>, opacity: f32) -> vec4<f32> {
 }
 ";
 
+/// `light_at`, the light on a surface at a point of the tile.
+macro_rules! light_at {
+    () => {
+        r"
+// The light on a surface at `pos` of the tile, in the frame of the map
+// there, x east, y south and z up: on the flat map, the map's light; on the
+// globe, the light in the unit sphere's frame turned into the frame of the
+// sphere's surface at `pos`, blended in by the projection's transition.
+fn light_at(pos: vec2<f32>, projection: ProjectionUBO) -> vec3<f32> {
+#ifdef PROJECTION_GLOBE
+    let up = projection.anchor.xyz + projectToSphere(pos + projection.translate, pos, projection);
+    let east = normalize(vec3<f32>(up.z, 0.0, -up.x));
+    let south = cross(east, up);
+    let light = props.globe_light_position;
+    let turned = vec3<f32>(dot(light, east), dot(light, south), dot(light, up));
+    return mix(props.light_position, turned, projection.projection_transition);
+#else
+    return props.light_position;
+#endif
+}
+"
+    };
+}
+
 /// The vertex output and the lighting of the plain shaders.
 macro_rules! plain_declarations {
     () => {
-        r#"
+        concat!(
+            r#"
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
     @location(0) color: vec4<f32>,
@@ -169,12 +194,14 @@ struct VertexOutput {
     @location(3) light: vec3<f32>,
 #endif
 };
-
-// The directional light of a surface facing `normal`, at `t` (0 at the
-// base, 1 at the top) of a wall: how much it faces the light, and the
-// vertical gradient's factor.
-fn light_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec2<f32> {
-    let directionalFraction = clamp(dot(normal, props.light_position), 0.0, 1.0);
+"#,
+            light_at!(),
+            r#"
+// The directional light `light` ([`light_at`]) of a surface facing
+// `normal`, at `t` (0 at the base, 1 at the top) of a wall: how much it
+// faces the light, and the vertical gradient's factor.
+fn light_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec2<f32> {
+    let directionalFraction = clamp(dot(normal, light), 0.0, 1.0);
     var gradient = 1.0;
     if (normal.z == 0.0) {
         let gradientMin = mix(0.7, 0.98, 1.0 - props.light_intensity);
@@ -184,13 +211,13 @@ fn light_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32) -> vec2
     return vec2<f32>(directionalFraction, gradient);
 }
 
-// Sets the output's color of a surface facing `normal`, at `t` of a wall,
-// `elevation` meters above the ground, at `opacity`: lit from `color`, or
-// in the variants that color by elevation, what the fragment stage lights
-// the color of its run at its elevation with.
-fn set_color(out: ptr<function, VertexOutput>, color: vec4<f32>, normal: vec3<f32>, t: f32, baseValue: f32,
-             heightValue: f32, opacity: f32, elevation: f32, colorT: f32) {
-    let light = light_of(normal, t, baseValue, heightValue);
+// Sets the output's color of a surface facing `normal` in the light
+// `lightPosition`, at `t` of a wall, `elevation` meters above the ground, at
+// `opacity`: lit from `color`, or in the variants that color by elevation,
+// what the fragment stage lights the color of its run at its elevation with.
+fn set_color(out: ptr<function, VertexOutput>, color: vec4<f32>, normal: vec3<f32>, lightPosition: vec3<f32>,
+             t: f32, baseValue: f32, heightValue: f32, opacity: f32, elevation: f32, colorT: f32) {
+    let light = light_of(normal, lightPosition, t, baseValue, heightValue);
 #ifdef ELEVATION_COLOR
     (*out).color = vec4<f32>(0.0);
     (*out).elevation = elevation;
@@ -201,13 +228,15 @@ fn set_color(out: ptr<function, VertexOutput>, color: vec4<f32>, normal: vec3<f3
 #endif
 }
 "#
+        )
     };
 }
 
 /// The vertex output, the lighting and the pattern of the pattern shaders.
 macro_rules! pattern_declarations {
     () => {
-        r#"
+        concat!(
+            r#"
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
     @location(0) lighting: vec4<f32>,
@@ -220,12 +249,15 @@ struct VertexOutput {
     @location(4) @interpolate(flat) pattern_to: vec4<f32>,
 #endif
 };
-
-// The lighting of a surface facing `normal`, at `t` (0 at the base, 1 at the
-// top) of a wall, at `opacity`.
-fn lighting_of(normal: vec3<f32>, t: f32, baseValue: f32, heightValue: f32, opacity: f32) -> vec4<f32> {
+"#,
+            light_at!(),
+            r#"
+// The lighting of a surface facing `normal` in the light `light`
+// ([`light_at`]), at `t` (0 at the base, 1 at the top) of a wall, at
+// `opacity`.
+fn lighting_of(normal: vec3<f32>, light: vec3<f32>, t: f32, baseValue: f32, heightValue: f32, opacity: f32) -> vec4<f32> {
     var lighting = vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    var directional = clamp(dot(normal, props.light_position), 0.0, 1.0);
+    var directional = clamp(dot(normal, light), 0.0, 1.0);
     directional = mix(1.0 - props.light_intensity, max(0.5 + props.light_intensity, 1.0), directional);
 
     if (normal.z == 0.0) {
@@ -270,6 +302,7 @@ fn set_pattern(out: ptr<function, VertexOutput>, drawable: FillExtrusionDrawable
                                    patternPos);
 }
 "#
+        )
     };
 }
 
@@ -377,7 +410,8 @@ fn wall_normal(bits: u32, own: vec2<f32>) -> vec2<f32> {
 }
 
 /// A wall instance's two outline vertices, `p1` and `p2`, the corner's
-/// `normal`, `t` and `z`. Returns `out` for an instance that ends a ring.
+/// outline vertex `at`, `normal`, `t` and `z`. Returns `out` for an instance
+/// that ends a ring.
 macro_rules! wall {
     () => {
         r#"
@@ -394,10 +428,11 @@ macro_rules! wall {
         0.0,
     );
 
+    let at = select(p2, p1, in.pos.x == 0);
     let t = f32(in.pos.y);
     let z = select(baseZ, heightZ, t > 0.0);
 
-    out.position = projectTileFor3D(select(p2, p1, in.pos.x == 0), z, projectionVector[globalIndex.value]);
+    out.position = projectTileFor3D(at, z, projectionVector[globalIndex.value]);
 "#
     };
 }
@@ -429,7 +464,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let color = props.color;
 #endif
 #endif
-    set_color(&out, color, vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue, opacity, heightValue, drawable.color_t);
+    let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
+    set_color(&out, color, vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity, heightValue, drawable.color_t);
     return out;
 }
 "#
@@ -466,7 +502,8 @@ fn main(in: VertexInput) -> VertexOutput {
     let color = props.color;
 #endif
 #endif
-    set_color(&out, color, normal, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
+    let light = light_at(at, projectionVector[globalIndex.value]);
+    set_color(&out, color, normal, light, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
     return out;
 }
 "#
@@ -571,7 +608,8 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     let color = props.color;
 #endif
 #endif
-    set_color(&out, color, normal, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
+    let light = light_at(at, projectionVector[globalIndex.value]);
+    set_color(&out, color, normal, light, t, baseValue, heightValue, opacity, z - ele, drawable.color_t);
     return out;
 }
 "#
@@ -600,7 +638,8 @@ fn main(in: VertexInput) -> VertexOutput {
         r#"
     out.position = projectTileFor3D(vec2<f32>(in.pos), heightZ, projectionVector[globalIndex.value]);
 
-    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), 1.0, baseValue, heightValue, opacity);
+    let light = light_at(vec2<f32>(in.pos), projectionVector[globalIndex.value]);
+    out.lighting = lighting_of(vec3<f32>(0.0, 0.0, 1.0), light, 1.0, baseValue, heightValue, opacity);
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(in.pos));
     return out;
 }
@@ -634,7 +673,7 @@ fn main(in: VertexInput) -> VertexOutput {
     // edge distance.
     let edgedistance = f32(select(in.decimals_ed.y, in.next_decimals_ed.y, in.pos.x == 0));
 
-    out.lighting = lighting_of(normal, t, baseValue, heightValue, opacity);
+    out.lighting = lighting_of(normal, light_at(at, projectionVector[globalIndex.value]), t, baseValue, heightValue, opacity);
     set_pattern(&out, drawable, patternFrom, patternTo, patternPixelRatios, vec2<f32>(edgedistance, z * drawable.height_factor));
     return out;
 }
