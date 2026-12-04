@@ -2636,9 +2636,6 @@ unsafe extern "C" {
     pub fn mln_c_version() -> u32;
     /// Returns the render backends that this build of the library draws with.
     pub fn mln_supported_render_backend_mask() -> mln_render_backend_flags;
-    /** Returns the current monotonic clock timestamp in nanoseconds on the same
- epoch as plugin `mln_plugin_frame_info.time_point_ns`.*/
-    pub fn mln_clock_now_ns() -> i64;
     /** Creates an empty registry builder.
 
  Call mln_registry_builder_register_builtins() to add the MapLibre Style Spec
@@ -2883,6 +2880,10 @@ unsafe extern "C" {
     pub fn mln_plugin_evaluate_cx_evaluated(
         cx: *const mln_plugin_evaluate_cx,
     ) -> *const mln_plugin_evaluated_layer;
+    /** Returns the current time in signed nanoseconds, on the clock of
+ mln_plugin_evaluate_cx_time_point_ns() and
+ `mln_plugin_frame_info.time_point_ns`.*/
+    pub fn mln_plugin_get_time_point_ns() -> i64;
     /** Reads the frame clock timestamp in signed nanoseconds relative to a
  process-wide origin.
 

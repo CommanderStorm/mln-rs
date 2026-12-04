@@ -1557,6 +1557,14 @@ MLN_API const mln_plugin_evaluated_layer* mln_plugin_evaluate_cx_evaluated(
 ) MLN_NOEXCEPT;
 
 /**
+ * Returns the current time in signed nanoseconds, on the clock of
+ * mln_plugin_evaluate_cx_time_point_ns() and
+ * `mln_plugin_frame_info.time_point_ns`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API int64_t mln_plugin_get_time_point_ns(void) MLN_NOEXCEPT;
+
+/**
  * Reads the frame clock timestamp in signed nanoseconds relative to a
  * process-wide origin.
  *

@@ -105,7 +105,6 @@ const _: unsafe extern "C" fn(
     *mut mln_camera_options,
     *mut mln_diagnostic,
 ) -> mln_status = crate::camera::mln_camera_for_tile;
-const _: unsafe extern "C" fn() -> i64 = crate::base::mln_clock_now_ns;
 const _: unsafe extern "C" fn(
     *const mln_delivery_queue_options,
     *mut mln_delivery_queue,
@@ -942,6 +941,7 @@ const _: unsafe extern "C" fn(
     *mut mln_plugin_projection_ubo,
 ) -> mln_status = crate::plugin_layer::context::mln_plugin_frame_tile_projection;
 const _: unsafe extern "C" fn(*const mln_plugin_frame) -> *const mln_plugin_view = crate::plugin_layer::context::mln_plugin_frame_view;
+const _: unsafe extern "C" fn() -> i64 = crate::plugin_layer::context::mln_plugin_get_time_point_ns;
 const _: unsafe extern "C" fn(
     *mut mln_plugin_ground_heights,
     *const mln_plugin_mesh,

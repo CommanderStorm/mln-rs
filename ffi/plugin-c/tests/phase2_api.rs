@@ -122,7 +122,7 @@ fn phase2_c_plugin_abi_surface() {
 
     let t0 = mln_plugin_c::clock_now_ns();
     let t1 = mln_plugin_c::clock_now_ns();
-    assert!(t1 >= t0, "mln_clock_now_ns() must be monotonic ({t0} -> {t1})");
+    assert!(t1 >= t0, "clock_now_ns() must be monotonic ({t0} -> {t1})");
 
     let probe = Arc::new(Mutex::new(Probe::default()));
     let mut builder = RegistryBuilder::new().expect("registry builder");

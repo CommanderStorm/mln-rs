@@ -1228,7 +1228,7 @@ impl Map {
     }
 
     /// Current monotonic timestamp in nanoseconds on the same epoch as
-    /// plugin `FrameInfo::time_point_ns` and `mln_clock_now_ns()`.
+    /// plugin `FrameInfo::time_point_ns` and `mln_plugin_get_time_point_ns()`.
     ///
     /// Reads the active or held frame clock when set, falling back to
     /// `Instant::now()`.

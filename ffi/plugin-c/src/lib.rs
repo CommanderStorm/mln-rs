@@ -33,6 +33,6 @@ pub use source::{
 /// epoch as plugin [`mln_plugin::FrameInfo::time_point_ns`].
 #[must_use]
 pub fn clock_now_ns() -> i64 {
-    // SAFETY: `mln_clock_now_ns` has no preconditions.
-    unsafe { sys::mln_clock_now_ns() }
+    // SAFETY: `mln_plugin_get_time_point_ns` has no preconditions.
+    unsafe { sys::mln_plugin_get_time_point_ns() }
 }

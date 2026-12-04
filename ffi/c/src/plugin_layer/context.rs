@@ -746,6 +746,12 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluate_cx_evaluated(
     })
 }
 
+/// `mln_plugin_get_time_point_ns()`.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_plugin_get_time_point_ns() -> i64 {
+    mln_style::time::clock_now_ns()
+}
+
 /// `mln_plugin_evaluate_cx_time_point_ns()`.
 ///
 /// # Safety
