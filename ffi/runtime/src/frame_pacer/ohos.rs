@@ -2,15 +2,16 @@
 
 /// The `OH_NativeVSync` calls back on a thread that it creates, so a request
 /// can come from any thread and needs no event loop of the host's. A request
-/// can't be cancelled, and destroying the `OH_NativeVSync` while its callback
-/// runs would free what the callback uses, so each request holds the
-/// [`VsyncSide`] until its callback has run. When that callback lets go of it
-/// last, the `OH_NativeVSync` is destroyed on its own thread, which its event
-/// runner allows.
+/// can't be cancelled, and its callback can run while the source drops or
+/// after, so the callback's data is the source's key in [`SOURCES`] rather
+/// than a pointer: a callback that outlives its source finds nothing there.
+/// The source's drop can then destroy the `OH_NativeVSync` at once, so a pacer
+/// that a host dropped leaves no work for the vsync's thread.
 #[cfg(target_env = "ohos")]
 pub(super) mod native_vsync {
     use core::ffi::{c_char, c_int, c_longlong, c_uint, c_void};
-    use std::sync::Arc;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     use mln_style::error::Error;
@@ -33,44 +34,34 @@ pub(super) mod native_vsync {
         -> c_int;
     }
 
-    /// What the `OH_NativeVSync`'s callback shares with the pacer. A waiting
-    /// request holds it until its callback runs, so it can outlive the pacer.
-    struct VsyncSide {
-        vsync: *mut OH_NativeVSync,
-        vsyncs: Vsyncs,
-        /// Set while a request waits for its callback.
-        request_hold: Mutex<Option<Arc<VsyncSide>>>,
-    }
+    /// Where each live source reports its refreshes, by its key.
+    static SOURCES: Mutex<BTreeMap<usize, Vsyncs>> = Mutex::new(BTreeMap::new());
+    /// The next source's key. Keys start at one and aren't used again, so a
+    /// late callback can't reach a later source.
+    static NEXT_KEY: AtomicUsize = AtomicUsize::new(1);
 
-    // SAFETY: `OH_NativeVSync_RequestFrame()` may be called on any thread,
-    // and the side destroys the native VSync once, when nothing else uses it.
-    unsafe impl Send for VsyncSide {}
-    // SAFETY: as for `Send`.
-    unsafe impl Sync for VsyncSide {}
-
-    impl Drop for VsyncSide {
-        fn drop(&mut self) {
-            // SAFETY: the side's own native VSync, which no request uses now.
-            unsafe { OH_NativeVSync_Destroy(self.vsync) };
-        }
-    }
-
-    /// The `OH_NativeVSync`'s callback. The timestamp is in nanoseconds on
-    /// `CLOCK_MONOTONIC`.
+    /// The `OH_NativeVSync`'s callback, whose data is its source's key. The
+    /// timestamp is in nanoseconds on `CLOCK_MONOTONIC`.
     unsafe extern "C" fn on_frame(timestamp: c_longlong, data: *mut c_void) {
         catch_callback((), || {
-            // SAFETY: the request hold keeps the side until this takes it.
-            let side = unsafe { &*data.cast::<VsyncSide>() };
-            // Declared first, so that it lets go of the side last.
-            let _hold = side.request_hold.lock().take();
-            side.vsyncs.vsync(Duration::from_nanos(timestamp.max(0) as u64));
+            let vsyncs = SOURCES.lock().get(&data.addr()).cloned();
+            if let Some(vsyncs) = vsyncs {
+                vsyncs.vsync(Duration::from_nanos(timestamp.max(0) as u64));
+            }
         });
     }
 
     /// A pacer's `OH_NativeVSync`.
     pub(crate) struct NativeVsyncSource {
-        side: Arc<VsyncSide>,
+        vsync: *mut OH_NativeVSync,
+        key: usize,
     }
+
+    // SAFETY: `OH_NativeVSync_RequestFrame()` may be called on any thread,
+    // and the source destroys the native VSync once, when it drops.
+    unsafe impl Send for NativeVsyncSource {}
+    // SAFETY: as for `Send`.
+    unsafe impl Sync for NativeVsyncSource {}
 
     impl NativeVsyncSource {
         pub(crate) fn new(vsyncs: Vsyncs, _limit: Option<Limit>) -> Result<Self, Error> {
@@ -80,22 +71,28 @@ pub(super) mod native_vsync {
             if vsync.is_null() {
                 return Err(Error::failed("the frame pacer could not create an OH_NativeVSync"));
             }
-            Ok(Self { side: Arc::new(VsyncSide { vsync, vsyncs, request_hold: Mutex::new(None) }) })
+            let key = NEXT_KEY.fetch_add(1, Ordering::Relaxed);
+            SOURCES.lock().insert(key, vsyncs);
+            Ok(Self { vsync, key })
+        }
+    }
+
+    impl Drop for NativeVsyncSource {
+        fn drop(&mut self) {
+            SOURCES.lock().remove(&self.key);
+            // SAFETY: the source's own native VSync, which nothing requests a
+            // frame of now. A callback of it that still runs uses none of it.
+            unsafe { OH_NativeVSync_Destroy(self.vsync) };
         }
     }
 
     impl VsyncSource for NativeVsyncSource {
         fn schedule(&self) {
-            *self.side.request_hold.lock() = Some(Arc::clone(&self.side));
-            let data = Arc::as_ptr(&self.side).cast_mut().cast();
-            // The callback can run before this returns. A request fails only
-            // when the process loses its connection to the render service,
-            // which leaves no vsyncs to pace with.
-            // SAFETY: the side's native VSync, and a callback whose data the
-            // request hold keeps.
-            if unsafe { OH_NativeVSync_RequestFrame(self.side.vsync, on_frame, data) } != 0 {
-                self.side.request_hold.lock().take();
-            }
+            // A request fails only when the process loses its connection to
+            // the render service, which leaves no vsyncs to pace with.
+            // SAFETY: the source's native VSync, and a callback that takes
+            // its data as a key.
+            unsafe { OH_NativeVSync_RequestFrame(self.vsync, on_frame, core::ptr::without_provenance_mut(self.key)) };
         }
     }
 }
