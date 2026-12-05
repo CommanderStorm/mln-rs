@@ -234,6 +234,7 @@ impl Imports {
             size: self.size,
             color: *self.color.get(slot)?,
             depth_stencil: self.own_depth.or_else(|| self.depth.get(slot).copied()),
+            keeps_depth: self.own_depth.is_none(),
             targets: self.targets,
         })
     }
@@ -1303,6 +1304,20 @@ mod tests {
         assert!(Imports::new::<FakeRing>(&mut backend.gpu, &empty).is_err());
         assert_eq!(backend.gpu.imported(), [10, 11, 20, 21]);
         assert!(BorrowedTarget::<FakeRing>::new(&mut backend, images(&[10]), SyncKind::SyncFd).is_err());
+    }
+
+    /// A frame stores the depth that the host gave the ring, which the host
+    /// reads after it, and discards the ring's own.
+    #[test]
+    fn a_frame_keeps_the_hosts_depth_alone() {
+        let mut backend = FakeBackend::default();
+        for (hosts, keeps) in [(true, true), (false, false)] {
+            let images = Images { depth: hosts, ..images(&[10]) };
+            let mut imports = Imports::new::<FakeRing>(&mut backend.gpu, &images).expect("the imports");
+            let image = imports.frame_image(0).expect("the frame's image");
+            assert_eq!(image.keeps_depth, keeps, "the host's depth: {hosts}");
+            imports.tear_down(&mut backend.gpu);
+        }
     }
 
     /// Images by name, of the backend's counter.

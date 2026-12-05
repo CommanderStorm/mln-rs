@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, TargetFormats};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, Scissor, StoreOp, TargetFormats};
 use mln_gfx::rendering_stats::{RenderingStats, TerrainStats};
 use mln_gfx::shaders::bindings::PAINT_PARAMS_ID;
 use mln_gfx::{FrameImage, Handoff, Rgba};
@@ -776,20 +776,18 @@ fn draw(
     orchestrator.terrain().render_drapes(gpu, parameters);
 
     // The frame's pass, cleared to the backdrop, which shows where there are
-    // no tiles.
+    // no tiles. Its depth and stencil go once the frame is done, unless the
+    // host reads them.
     let [r, g, b, a] = frame.background_color.to_premultiplied();
     let color = Rgba::new(r, g, b, a);
+    let store = if image.keeps_depth { StoreOp::Store } else { StoreOp::Discard };
     let pass = OpenPass {
         label: "main buffer",
         color: Some(ColorAttachment {
             texture: parameters.layer_composite.frame_texture().unwrap_or(image.color),
             load: LoadOp::Clear(color),
         }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment {
-            texture,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, store)),
         size: image.size,
         targets: image.targets,
     };

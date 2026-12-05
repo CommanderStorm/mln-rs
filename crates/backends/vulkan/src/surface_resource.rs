@@ -550,6 +550,7 @@ impl SurfaceResource {
             size: Size::new(state.extent.width, state.extent.height),
             color,
             depth_stencil: state.depth_stencil,
+            keeps_depth: false,
             targets,
         })
     }

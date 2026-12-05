@@ -569,16 +569,53 @@ pub struct ColorAttachment {
     pub load: LoadOp<Rgba>,
 }
 
+/// What a pass does with an attachment's contents when it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StoreOp {
+    /// Keeps them, for what reads the attachment or loads it next.
+    Store,
+    /// Leaves them undefined, which spares a tiled GPU writing them out to
+    /// memory. A pass that loads the attachment next reads undefined
+    /// contents.
+    Discard,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DepthStencilAttachment {
     pub texture: TextureId,
     pub depth: LoadOp<f32>,
     /// Ignored for a format without stencil.
     pub stencil: LoadOp<u32>,
+    pub depth_store: StoreOp,
+    /// Ignored for a format without stencil.
+    pub stencil_store: StoreOp,
 }
 
-/// A render pass: the attachments its draws draw into, of one size, which
-/// are stored when it ends.
+impl DepthStencilAttachment {
+    /// The attachment of `texture` that clears its depth to 1 and its
+    /// stencil to 0, and does with both as `store` says when the pass ends.
+    #[must_use]
+    pub fn cleared(texture: TextureId, store: StoreOp) -> Self {
+        Self { texture, depth: LoadOp::Clear(1.0), stencil: LoadOp::Clear(0), depth_store: store, stencil_store: store }
+    }
+
+    /// The attachment of `texture` that loads its depth and stencil as they
+    /// are, and stores them when the pass ends.
+    #[must_use]
+    pub fn loaded(texture: TextureId) -> Self {
+        Self {
+            texture,
+            depth: LoadOp::Load,
+            stencil: LoadOp::Load,
+            depth_store: StoreOp::Store,
+            stencil_store: StoreOp::Store,
+        }
+    }
+}
+
+/// A render pass: the attachments its draws draw into, of one size. Its
+/// color is stored when it ends, and its depth and stencil as their
+/// [`StoreOp`]s say.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PassDesc<'a> {
     pub label: &'a str,
@@ -775,7 +812,8 @@ pub trait Gpu {
     /// far; outside a pass, its `CustomLayerEncoder`, which records after
     /// the work so far. The docs of each say what `f` may record.
     fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError>;
-    /// Ends the open pass, storing its attachments.
+    /// Ends the open pass, storing its color attachment, and its depth and
+    /// stencil as their [`StoreOp`]s say.
     fn end_pass(&mut self) -> Result<(), GpuError>;
     /// Sends the work recorded so far to the GPU; with `wait`, then blocks
     /// until the GPU has finished it, on a backend that can block. Fails

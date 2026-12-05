@@ -9,9 +9,9 @@ use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
     DepthStencilAttachment, Draw, DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
-    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, TargetFormats, TextureDesc,
-    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
-    read_texels,
+    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats,
+    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout,
+    VertexStep, read_texels,
 };
 use mln_gfx::shaders::bindings::{PAINT_PARAMS_ID, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
@@ -474,11 +474,7 @@ pub fn depth_only(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     gpu.begin_pass(&PassDesc {
         label: "depth only",
         color: None,
-        depth_stencil: Some(DepthStencilAttachment {
-            texture: depth,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: Some(DepthStencilAttachment::cleared(depth, StoreOp::Store)),
     })?;
     gpu.draw(&left.draw(depth_pipeline))?;
     gpu.end_pass()?;
@@ -489,10 +485,7 @@ pub fn depth_only(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         background(frame.shader, TargetFormats { depth_stencil: Some(TextureFormat::Depth32Float), ..RGBA8 });
     desc.state.depth = DepthState { compare: CompareFunction::Less, write: false };
     let tested = gpu.create_pipeline(&desc)?;
-    gpu.begin_pass(&PassDesc {
-        depth_stencil: Some(DepthStencilAttachment { texture: depth, depth: LoadOp::Load, stencil: LoadOp::Load }),
-        ..frame.pass()
-    })?;
+    gpu.begin_pass(&PassDesc { depth_stencil: Some(DepthStencilAttachment::loaded(depth)), ..frame.pass() })?;
     gpu.draw(&frame.draw(tested))?;
     gpu.end_pass()?;
 

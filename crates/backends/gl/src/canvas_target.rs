@@ -161,6 +161,12 @@ impl WebCanvas {
     }
 }
 
+/// Whether the browser preserves `webgl2`'s drawing buffer (including depth and
+/// stencil) between frames for the host to read or draw against.
+fn preserves_drawing_buffer(webgl2: &WebGl2RenderingContext) -> bool {
+    webgl2.get_context_attributes().and_then(|attrs| attrs.get_preserve_drawing_buffer()).unwrap_or(false)
+}
+
 /// Frames drawn into a canvas, which the browser presents.
 pub struct CanvasTarget {
     canvas: WebCanvas,
@@ -168,6 +174,8 @@ pub struct CanvasTarget {
     size: Size,
     /// The size of the canvas's drawing buffer.
     canvas_size: Size,
+    /// Whether the context preserves its drawing buffer across frames.
+    keeps_depth: bool,
     /// The frame's default framebuffer, imported into the backend's `GlGpu`.
     image: FrameImports,
 }
@@ -188,9 +196,10 @@ impl CanvasTarget {
         let canvas = canvas.into();
         canvas.set_size(size);
         let webgl2 = open_webgl2_context(&canvas)?;
+        let keeps_depth = preserves_drawing_buffer(&webgl2);
         let platform = CanvasContext::new(webgl2.clone());
         let backend = RendererBackend::from_parts(webgl2, Box::new(platform));
-        Ok((backend, CanvasTarget { canvas, size, canvas_size: size, image: FrameImports::default() }))
+        Ok((backend, CanvasTarget { canvas, size, canvas_size: size, keeps_depth, image: FrameImports::default() }))
     }
 
     /// A backend on the host's wrapped WebGL2 context `device`, and a target
@@ -210,8 +219,9 @@ impl CanvasTarget {
             ));
         }
         canvas.set_size(size);
+        let keeps_depth = preserves_drawing_buffer(device.context());
         let backend = RendererBackend::from_web_gl(device);
-        Ok((backend, CanvasTarget { canvas, size, canvas_size: size, image: FrameImports::default() }))
+        Ok((backend, CanvasTarget { canvas, size, canvas_size: size, keeps_depth, image: FrameImports::default() }))
     }
 }
 
@@ -231,7 +241,12 @@ impl FrameTarget for CanvasTarget {
         if size != std::mem::replace(&mut self.canvas_size, size) {
             self.canvas.set_size(size);
         }
-        self.image.get_or_import(|| default_framebuffer(gpu, size))
+        let keeps_depth = self.keeps_depth;
+        self.image.get_or_import(|| {
+            let (mut image, imported) = default_framebuffer(gpu, size)?;
+            image.keeps_depth = keeps_depth;
+            Some((image, imported))
+        })
     }
 
     /// The browser presents the canvas after the task that drew into it.

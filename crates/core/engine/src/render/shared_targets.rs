@@ -27,7 +27,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use mln_gfx::gpu::{DepthStencilAttachment, Gpu, GpuError, LoadOp, TargetFormats, TextureFormat};
+use mln_gfx::gpu::{DepthStencilAttachment, Gpu, GpuError, StoreOp, TargetFormats, TextureFormat};
 use mln_gfx::types::TextureChannelDataType;
 use mln_gfx::{Rgba, Size};
 use mln_style::Style;
@@ -532,11 +532,7 @@ impl SharedTargets {
         Ok(OpenPass {
             label: "shared target",
             color: Some(color),
-            depth_stencil: Some(DepthStencilAttachment {
-                texture: depth_stencil,
-                depth: LoadOp::Clear(1.0),
-                stencil: LoadOp::Clear(0),
-            }),
+            depth_stencil: Some(DepthStencilAttachment::cleared(depth_stencil, StoreOp::Discard)),
             size,
             targets: TargetFormats { color: Some(format), depth_stencil: Some(DEPTH_STENCIL) },
         })

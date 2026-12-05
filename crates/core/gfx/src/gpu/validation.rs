@@ -735,8 +735,7 @@ mod tests {
         let texture = |id| textures.get(id).copied();
         let pass = |color, depth_stencil| PassDesc { label: "test", color, depth_stencil };
         let attachment = |texture| ColorAttachment { texture, load: LoadOp::Load };
-        let depth =
-            |texture| crate::gpu::DepthStencilAttachment { texture, depth: LoadOp::Load, stencil: LoadOp::Load };
+        let depth = crate::gpu::DepthStencilAttachment::loaded;
         let target = check_pass(&pass(Some(attachment(color)), None), &texture).unwrap();
         assert_eq!(target.targets, Some(TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None }));
         assert!(check_pass(&pass(None, None), &texture).is_err(), "no attachments");

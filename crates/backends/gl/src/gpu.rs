@@ -13,10 +13,11 @@ use mln_gfx::gpu::validation::{
     no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState, Draw, DynamicState,
-    FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id, IdData, LoadOp, PassDesc, PassState, PipelineDesc,
-    PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilState, TextureDesc,
-    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState,
+    DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id, IdData,
+    LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey,
+    SlotMap, StencilState, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
+    VertexBufferLayout, VertexStep,
 };
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::{MAX_ACTIVE_TEXTURE_UNITS, SamplerState};
@@ -361,6 +362,9 @@ struct OpenPass {
     framebuffer: Option<FramebufferID>,
     /// Whether the pass names a color and a depth-stencil attachment.
     attachments: (bool, bool),
+    /// The attachments of `framebuffer` that the pass discards when it
+    /// ends, for `glInvalidateFramebuffer`.
+    discards: Vec<u32>,
     /// The attachments' ids.
     textures: Vec<TextureId>,
     /// The attachments destroyed while the pass draws into them, whose
@@ -450,6 +454,10 @@ pub struct GlGpu {
     /// `GL_RENDERER`: the name of the GL implementation.
     renderer: String,
     desktop: bool,
+    /// Whether the context has `glInvalidateFramebuffer`, which passes
+    /// discard their depth and stencil with: OpenGL ES 3.0 and WebGL2 do,
+    /// desktop OpenGL from 4.3 or with `ARB_invalidate_subdata`.
+    invalidates: bool,
     caps: Caps,
     /// The most anisotropy that samplers filter with: 1 without
     /// `EXT_texture_filter_anisotropic`, or where it blurs.
@@ -501,7 +509,7 @@ impl GlGpu {
         let desktop = !gl.version().is_embedded;
         // SAFETY: the context is current, and the parameters and the
         // capability are GL ES 3.0's or desktop OpenGL 3.0's.
-        let (caps, max_anisotropy, line_widths, renderer) = unsafe {
+        let (caps, max_anisotropy, line_widths, renderer, invalidates) = unsafe {
             if desktop {
                 // OpenGL ES encodes what it writes to an sRGB framebuffer as
                 // sRGB; desktop OpenGL only with this.
@@ -511,6 +519,8 @@ impl GlGpu {
             let max_texture_size = gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE);
             let extensions = gl.supported_extensions();
             let has = |name: &str| extensions.contains(name) || extensions.contains(&format!("GL_{name}"));
+            let version = gl.version();
+            let invalidates = !desktop || (version.major, version.minor) >= (4, 3) || has("ARB_invalidate_subdata");
             // Mesa's software rasterizers, also under zink, whose renderer
             // names the Vulkan device it runs on.
             let renderer = gl.get_parameter_string(glow::RENDERER);
@@ -544,7 +554,7 @@ impl GlGpu {
                 max_line_width,
                 binds_vertex_buffers: false,
             };
-            (caps, max_anisotropy, line_widths[0].min(1.0)..=max_line_width, renderer)
+            (caps, max_anisotropy, line_widths[0].min(1.0)..=max_line_width, renderer, invalidates)
         };
         #[cfg(feature = "bench")]
         let timer = crate::bench::Timer::new(gl, caps.cpu_rasterizer);
@@ -553,6 +563,7 @@ impl GlGpu {
             context,
             renderer,
             desktop,
+            invalidates,
             caps,
             max_anisotropy,
             line_widths,
@@ -1052,6 +1063,23 @@ impl GlGpu {
         state.bind_framebuffer(gl, pass.framebuffer);
         state.set_viewport(gl, (0, 0, size.width as i32, size.height as i32));
     }
+}
+
+/// The attachments of `framebuffer`, the default framebuffer where `None`,
+/// that `attachment`, of a format with stencil where `has_stencil`,
+/// discards when its pass ends.
+fn discarded_attachments(
+    framebuffer: Option<FramebufferID>,
+    attachment: DepthStencilAttachment,
+    has_stencil: bool,
+) -> Vec<u32> {
+    let (depth, stencil) = match framebuffer {
+        Some(_) => (glow::DEPTH_ATTACHMENT, glow::STENCIL_ATTACHMENT),
+        None => (glow::DEPTH, glow::STENCIL),
+    };
+    let depth = (attachment.depth_store == StoreOp::Discard).then_some(depth);
+    let stencil = (has_stencil && attachment.stencil_store == StoreOp::Discard).then_some(stencil);
+    depth.into_iter().chain(stencil).collect()
 }
 
 /// Sets, on `gl`'s context of the state `state`, the state of a draw in
@@ -1658,12 +1686,21 @@ impl Gpu for GlGpu {
         let depth_stencil = desc.depth_stencil.map(|attachment| attachment.texture);
         let framebuffer = self.current(|gpu| gpu.framebuffer_of(color, depth_stencil, desc.label))?;
         let textures = [color, depth_stencil].into_iter().flatten().collect();
+        let discards = match desc.depth_stencil {
+            Some(attachment) if self.invalidates => {
+                let has_stencil =
+                    self.textures.get(attachment.texture).is_some_and(|texture| texture.format.has_stencil());
+                discarded_attachments(framebuffer, attachment, has_stencil)
+            }
+            _ => Vec::new(),
+        };
         // Ended by `end_pass`.
         self.context.make_current();
         self.pass = Some(OpenPass {
             state: PassState::new(target),
             framebuffer,
             attachments: (color.is_some(), depth_stencil.is_some()),
+            discards,
             textures,
             destroyed: Vec::new(),
         });
@@ -1787,6 +1824,15 @@ impl Gpu for GlGpu {
         if let Some(timer) = &mut self.timer {
             // The pass has the context current.
             timer.end(self.context.gl());
+        }
+        if !pass.discards.is_empty() {
+            self.current(|gpu| {
+                let (gl, state) = gpu.context.parts();
+                state.bind_framebuffer(gl, pass.framebuffer);
+                // SAFETY: the context is current and has the call, and the
+                // framebuffer bound has the attachments.
+                unsafe { gl.invalidate_framebuffer(glow::FRAMEBUFFER, &pass.discards) };
+            });
         }
         for &(id, owned) in &pass.destroyed {
             self.delete_texture(id, owned);

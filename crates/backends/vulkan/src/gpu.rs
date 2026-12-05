@@ -19,8 +19,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, TargetFormats, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
+    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StoreOp, TargetFormats, TextureDesc,
+    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
@@ -230,6 +230,12 @@ struct AttachmentKey {
     load: bool,
     /// Whether the pass keeps the stencil, for a format with one.
     stencil_load: bool,
+    /// Whether the pass stores the color or depth when it ends, rather than
+    /// leaving it undefined.
+    store: bool,
+    /// Whether the pass stores the stencil when it ends, for a format with
+    /// one.
+    stencil_store: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1048,6 +1054,7 @@ impl VulkanGpu {
             return Ok(render_pass);
         }
         let load_op = |load| if load { vk::AttachmentLoadOp::LOAD } else { vk::AttachmentLoadOp::CLEAR };
+        let store_op = |store| if store { vk::AttachmentStoreOp::STORE } else { vk::AttachmentStoreOp::DONT_CARE };
         let mut attachments = Vec::with_capacity(2);
         let mut color_ref = Vec::with_capacity(1);
         let mut depth_ref = None;
@@ -1062,7 +1069,7 @@ impl VulkanGpu {
                     .format(color.format)
                     .samples(vk::SampleCountFlags::TYPE_1)
                     .load_op(load_op(color.load))
-                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .store_op(store_op(color.store))
                     .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
                     .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
                     .initial_layout(if color.load { color.layout } else { vk::ImageLayout::UNDEFINED })
@@ -1081,9 +1088,9 @@ impl VulkanGpu {
                     .format(depth.format)
                     .samples(vk::SampleCountFlags::TYPE_1)
                     .load_op(load_op(depth.load))
-                    .store_op(vk::AttachmentStoreOp::STORE)
+                    .store_op(store_op(depth.store))
                     .stencil_load_op(load_op(depth.stencil_load))
-                    .stencil_store_op(vk::AttachmentStoreOp::STORE)
+                    .stencil_store_op(store_op(depth.stencil_store))
                     .initial_layout(if loads { depth.layout } else { vk::ImageLayout::UNDEFINED })
                     .final_layout(depth.layout),
             );
@@ -1143,12 +1150,16 @@ impl VulkanGpu {
             layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
             load: false,
             stencil_load: false,
+            store: true,
+            stencil_store: false,
         });
         let depth_stencil = targets.depth_stencil.map(|format| AttachmentKey {
             format: self.vk_format(format),
             layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
             load: false,
             stencil_load: false,
+            store: true,
+            stencil_store: true,
         });
         self.render_pass(RenderPassKey { color, depth_stencil })
     }
@@ -1481,6 +1492,8 @@ impl VulkanGpu {
                 layout: texture.layout,
                 load: attachment.load == LoadOp::Load,
                 stencil_load: false,
+                store: true,
+                stencil_store: false,
             });
             clear_values.push(match attachment.load {
                 LoadOp::Clear(color) => clear_color(color),
@@ -1495,6 +1508,8 @@ impl VulkanGpu {
                 layout: texture.layout,
                 load: attachment.depth == LoadOp::Load,
                 stencil_load: texture.format.has_stencil() && attachment.stencil == LoadOp::Load,
+                store: attachment.depth_store == StoreOp::Store,
+                stencil_store: texture.format.has_stencil() && attachment.stencil_store == StoreOp::Store,
             });
             let depth = match attachment.depth {
                 LoadOp::Clear(depth) => depth,
@@ -1574,7 +1589,14 @@ impl VulkanGpu {
     ) -> Result<(vk::RenderPass, vk::Framebuffer, vk::Extent2D), GpuError> {
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
         let size = entry.size;
-        let color = AttachmentKey { format: entry.vk_format, layout: entry.layout, load: true, stencil_load: false };
+        let color = AttachmentKey {
+            format: entry.vk_format,
+            layout: entry.layout,
+            load: true,
+            stencil_load: false,
+            store: true,
+            stencil_store: false,
+        };
         let render_pass = self.render_pass(RenderPassKey { color: Some(color), depth_stencil: None })?;
         let framebuffer = self.framebuffer(render_pass, Some(texture), None, size)?;
         Ok((render_pass, framebuffer, vk::Extent2D { width: size.width, height: size.height }))

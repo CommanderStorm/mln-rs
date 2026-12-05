@@ -205,7 +205,7 @@ impl Drop for Owned {
 /// Begins a frame of `target` and clears its image in a pass, without
 /// ending the frame.
 fn draw_without_ending(target: &mut BorrowedTarget, gpu: &mut crate::VulkanGpu) {
-    use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc};
+    use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc, StoreOp};
     let image = target.begin_frame(gpu).expect("a frame");
     let desc = PassDesc {
         label: "Unended",
@@ -213,11 +213,7 @@ fn draw_without_ending(target: &mut BorrowedTarget, gpu: &mut crate::VulkanGpu) 
             texture: image.color,
             load: LoadOp::Clear(mln_gfx::Rgba::new(1.0, 0.0, 0.0, 1.0)),
         }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment {
-            texture,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, StoreOp::Discard)),
     };
     gpu.begin_pass(&desc).unwrap();
     gpu.end_pass().unwrap();

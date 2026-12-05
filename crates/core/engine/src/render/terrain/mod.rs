@@ -470,7 +470,7 @@ impl RenderTerrain {
         let Some(pass) = self.ground_depth.pass(gpu, parameters.context) else {
             return;
         };
-        if let Err(error) = parameters.begin_pass(gpu, pass) {
+        if let Err(error) = parameters.begin_self_contained_pass(gpu, pass) {
             parameters.context.fail(format!("Beginning the ground's pass failed: {error}"));
             return;
         }

@@ -48,7 +48,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, TargetFormats, TextureFormat};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, StoreOp, TargetFormats, TextureFormat};
 use mln_gfx::shaders::layer_ubo::GlobalPaintParamsUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -1120,11 +1120,9 @@ impl Drapes {
                 let pass = OpenPass {
                     label: "drape",
                     color: Some(ColorAttachment { texture: frame_texture.unwrap_or(color), load: clear }),
-                    depth_stencil: Some(DepthStencilAttachment {
-                        texture: depth_stencil,
-                        depth: LoadOp::Clear(1.0),
-                        stencil: LoadOp::Clear(0),
-                    }),
+                    // The side's depth and stencil, which only the drape's
+                    // pass reads.
+                    depth_stencil: Some(DepthStencilAttachment::cleared(depth_stencil, StoreOp::Discard)),
                     size,
                     targets: formats,
                 };

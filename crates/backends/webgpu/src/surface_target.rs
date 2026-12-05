@@ -381,7 +381,7 @@ impl State {
             color: from_wgpu_format(self.format),
             depth_stencil: from_wgpu_format(self.depth_stencil_format),
         };
-        Some(FrameImage { size, color, depth_stencil: Some(depth_stencil), targets })
+        Some(FrameImage { size, color, depth_stencil: Some(depth_stencil), keeps_depth: false, targets })
     }
 
     fn end_frame(&mut self, gpu: &mut WebGpu) -> Handoff {

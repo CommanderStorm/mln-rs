@@ -32,8 +32,8 @@ use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
     DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu as _, LoadOp, PassDesc,
-    PipelineDesc, ResourceId, Scissor, ShaderId, StencilState, TargetFormats, TextureDesc, TextureFormat, TextureId,
-    TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
+    PipelineDesc, ResourceId, Scissor, ShaderId, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::PROJECTION_ID;
@@ -345,11 +345,7 @@ fn render_frame(
     gpu.begin_pass(&PassDesc {
         label: "main buffer",
         color: Some(ColorAttachment { texture: image.color, load: LoadOp::Clear(clear) }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment {
-            texture,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, StoreOp::Discard)),
     })
     .expect("the pass");
     if let Some(draw) = draw {

@@ -2,7 +2,7 @@
 // made it, and on an adapter picked by index.
 
 use mln_gfx::frame::FrameTarget as _;
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc, StoreOp};
 use mln_gfx::{RendererBackend as _, Rgba, Size};
 
 use crate::{Device, OffscreenTarget, RendererBackend};
@@ -21,11 +21,7 @@ fn clear_and_read((backend, target): &mut (RendererBackend, OffscreenTarget), co
     let pass = PassDesc {
         label: "main buffer",
         color: Some(ColorAttachment { texture: image.color, load: LoadOp::Clear(color) }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment {
-            texture,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, StoreOp::Discard)),
     };
     gpu.begin_pass(&pass).expect("a pass");
     gpu.end_pass().expect("the pass's end");

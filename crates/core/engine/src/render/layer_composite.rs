@@ -20,7 +20,7 @@ use mln_gfx::color_mode::{BlendFunction, LinearBlend};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferUsage, ColorAttachment, DepthState, DepthStencilAttachment, Draw,
     DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PipelineKey, SamplerId, Scissor,
-    ShaderId, ShaderKey, StencilState, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureUsage,
+    ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureUsage,
     VertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
@@ -382,6 +382,12 @@ impl LayerComposite {
         })
     }
 
+    /// Whether any draw group draws into the texture in this frame.
+    #[must_use]
+    pub(crate) fn composites_any(&self) -> bool {
+        self.target.is_some() && !self.groups.is_empty()
+    }
+
     /// Whether the draw group `group` draws into the texture in this frame.
     #[must_use]
     pub(crate) fn composites(&self, group: SimpleIdentity) -> bool {
@@ -397,20 +403,17 @@ impl LayerComposite {
 
     /// The pass that draws the draw group `group` into the texture, cleared
     /// to transparent: with the texture's depth cleared to 1 and its stencil
-    /// to 0, or with the depth and stencil of `frame`, the frame's pass, as
-    /// they are, where the group draws with those. `None` without a target.
+    /// to 0, which nothing reads after it, or with the depth and stencil of
+    /// `frame`, the frame's pass, as they are, where the group draws with
+    /// those, which it stores for the frame's pass to resume with. `None`
+    /// without a target.
     pub(crate) fn pass(&self, group: SimpleIdentity, frame: &OpenPass) -> Option<OpenPass> {
         let target = self.target.as_ref()?;
         let (depth_stencil, format) = if self.draws_with_frame_depth(group) {
-            let loaded =
-                |attachment| DepthStencilAttachment { depth: LoadOp::Load, stencil: LoadOp::Load, ..attachment };
+            let loaded = |attachment: DepthStencilAttachment| DepthStencilAttachment::loaded(attachment.texture);
             (frame.depth_stencil.map(loaded), frame.targets.depth_stencil)
         } else {
-            let own = DepthStencilAttachment {
-                texture: target.depth_stencil.as_ref()?.id(),
-                depth: LoadOp::Clear(1.0),
-                stencil: LoadOp::Clear(0),
-            };
+            let own = DepthStencilAttachment::cleared(target.depth_stencil.as_ref()?.id(), StoreOp::Discard);
             (Some(own), Some(DEPTH_STENCIL))
         };
         Some(OpenPass {

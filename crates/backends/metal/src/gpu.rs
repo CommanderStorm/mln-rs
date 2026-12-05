@@ -17,9 +17,9 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, DepthState, Draw,
     FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilState, TargetFormats,
-    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute as GpuVertexAttribute,
-    VertexBufferLayout, VertexStep, WindowRing,
+    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilState, StoreOp,
+    TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
+    VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
 use mln_gfx::shaders::program::Program;
@@ -877,7 +877,7 @@ impl MetalGpu {
                     depth.setClearDepth(f64::from(value));
                 }
             }
-            depth.setStoreAction(MTLStoreAction::Store);
+            depth.setStoreAction(store_action(attachment.depth_store));
             if has_stencil(texture.pixelFormat()) {
                 let stencil = descriptor.stencilAttachment();
                 stencil.setTexture(Some(texture));
@@ -888,7 +888,7 @@ impl MetalGpu {
                         stencil.setClearStencil(value);
                     }
                 }
-                stencil.setStoreAction(MTLStoreAction::Store);
+                stencil.setStoreAction(store_action(attachment.stencil_store));
             }
         }
         #[cfg(feature = "bench")]
@@ -1365,6 +1365,13 @@ fn pixel_format(format: TextureFormat) -> MTLPixelFormat {
         TextureFormat::Depth24PlusStencil8 | TextureFormat::Depth32FloatStencil8 => {
             MTLPixelFormat::Depth32Float_Stencil8
         }
+    }
+}
+
+fn store_action(store: StoreOp) -> MTLStoreAction {
+    match store {
+        StoreOp::Store => MTLStoreAction::Store,
+        StoreOp::Discard => MTLStoreAction::DontCare,
     }
 }
 

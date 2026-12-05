@@ -269,6 +269,7 @@ impl SurfaceTarget {
             size,
             color: frame.color,
             depth_stencil: Some(depth_stencil),
+            keeps_depth: false,
             targets: TargetFormats { color: Some(COLOR), depth_stencil: Some(DEPTH_STENCIL) },
         })
     }

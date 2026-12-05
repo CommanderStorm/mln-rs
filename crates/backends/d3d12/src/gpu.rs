@@ -14,8 +14,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, TextureDesc, TextureFormat, TextureId,
-    TextureRegion, TextureUsage, VertexStep, WindowRing, destroy_unused,
+    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StoreOp, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing, destroy_unused,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
@@ -34,16 +34,16 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RENDER_PASS_BEGINNING_ACCESS_CLEAR_PARAMETERS, D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR,
     D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_NO_ACCESS, D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_PRESERVE,
     D3D12_RENDER_PASS_DEPTH_STENCIL_DESC, D3D12_RENDER_PASS_ENDING_ACCESS,
-    D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_NO_ACCESS, D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE,
-    D3D12_RENDER_PASS_FLAG_NONE, D3D12_RENDER_PASS_RENDER_TARGET_DESC, D3D12_RENDER_TARGET_VIEW_DESC,
-    D3D12_RENDER_TARGET_VIEW_DESC_0, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D12_RESOURCE_BARRIER,
-    D3D12_RESOURCE_BARRIER_0, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_BARRIER_FLAG_NONE,
-    D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-    D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE,
-    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE,
-    D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATES,
-    D3D12_RESOURCE_TRANSITION_BARRIER, D3D12_RTV_DIMENSION_TEXTURE2D, D3D12_SHADER_BYTECODE,
+    D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_DISCARD, D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_NO_ACCESS,
+    D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE, D3D12_RENDER_PASS_FLAG_NONE, D3D12_RENDER_PASS_RENDER_TARGET_DESC,
+    D3D12_RENDER_TARGET_VIEW_DESC, D3D12_RENDER_TARGET_VIEW_DESC_0, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION,
+    D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+    D3D12_RESOURCE_BARRIER_FLAG_NONE, D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, D3D12_RESOURCE_DESC,
+    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE, D3D12_RESOURCE_FLAG_NONE,
+    D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST,
+    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_RENDER_TARGET,
+    D3D12_RESOURCE_STATES, D3D12_RESOURCE_TRANSITION_BARRIER, D3D12_RTV_DIMENSION_TEXTURE2D, D3D12_SHADER_BYTECODE,
     D3D12_SHADER_RESOURCE_VIEW_DESC, D3D12_SHADER_RESOURCE_VIEW_DESC_0, D3D12_SRV_DIMENSION_TEXTURE2D,
     D3D12_SUBRESOURCE_FOOTPRINT, D3D12_TEX2D_RTV, D3D12_TEX2D_SRV, D3D12_TEXTURE_COPY_LOCATION,
     D3D12_TEXTURE_COPY_LOCATION_0, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
@@ -363,8 +363,12 @@ fn beginning(load: LoadOp<D3D12_CLEAR_VALUE>) -> D3D12_RENDER_PASS_BEGINNING_ACC
 }
 
 /// How a render pass ends with an attachment's contents: it keeps them.
-fn preserve() -> D3D12_RENDER_PASS_ENDING_ACCESS {
-    D3D12_RENDER_PASS_ENDING_ACCESS { Type: D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE, ..Default::default() }
+fn ending(store: StoreOp) -> D3D12_RENDER_PASS_ENDING_ACCESS {
+    let kind = match store {
+        StoreOp::Store => D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE,
+        StoreOp::Discard => D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_DISCARD,
+    };
+    D3D12_RENDER_PASS_ENDING_ACCESS { Type: kind, ..Default::default() }
 }
 
 impl D3d12Gpu {
@@ -1365,7 +1369,7 @@ impl Gpu for D3d12Gpu {
             let render_target = D3D12_RENDER_PASS_RENDER_TARGET_DESC {
                 cpuDescriptor: rtv.handle,
                 BeginningAccess: beginning(load),
-                EndingAccess: preserve(),
+                EndingAccess: ending(StoreOp::Store),
             };
             let pass_attachment = Attachment {
                 resource: texture.memory.resource.clone(),
@@ -1400,7 +1404,7 @@ impl Gpu for D3d12Gpu {
                     LoadOp::Load => LoadOp::Load,
                     LoadOp::Clear(stencil) => LoadOp::Clear(clear(0.0, stencil as u8)),
                 };
-                (beginning(stencil_load), preserve())
+                (beginning(stencil_load), ending(attachment.stencil_store))
             } else {
                 (
                     D3D12_RENDER_PASS_BEGINNING_ACCESS {
@@ -1417,7 +1421,7 @@ impl Gpu for D3d12Gpu {
                 cpuDescriptor: dsv.handle,
                 DepthBeginningAccess: beginning(depth_load),
                 StencilBeginningAccess: stencil_beginning,
-                DepthEndingAccess: preserve(),
+                DepthEndingAccess: ending(attachment.depth_store),
                 StencilEndingAccess: stencil_ending,
             };
             let pass_attachment = Attachment {

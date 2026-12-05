@@ -13,7 +13,7 @@
 //! from frame to frame draws into it once.
 
 use mln_gfx::gpu::{
-    ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, Scissor, TargetFormats, TextureFormat,
+    ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, Scissor, StoreOp, TargetFormats, TextureFormat,
 };
 use mln_gfx::texture2d::{SamplerState, texture_format};
 use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TexturePixelType, TextureWrapType};
@@ -161,11 +161,7 @@ impl Target {
         Ok(OpenPass {
             label: "render target",
             color: Some(color),
-            depth_stencil: depth.map(|texture| DepthStencilAttachment {
-                texture,
-                depth: LoadOp::Clear(1.0),
-                stencil: LoadOp::Load,
-            }),
+            depth_stencil: depth.map(|texture| DepthStencilAttachment::cleared(texture, StoreOp::Discard)),
             size,
             targets: TargetFormats { color: Some(format), depth_stencil: depth.and(depth_format) },
         })

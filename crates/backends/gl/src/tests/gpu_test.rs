@@ -9,9 +9,9 @@ use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
     DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
-    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, TargetFormats, TextureDesc,
-    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
-    read_texels,
+    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats,
+    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout,
+    VertexStep, read_texels,
 };
 use mln_gfx::shaders::bindings::PROJECTION_ID;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -299,11 +299,7 @@ fn imported_framebuffers_draw_as_they_are() {
     let pass = |color: Option<TextureId>, depth_stencil: Option<TextureId>| PassDesc {
         label: "imported",
         color: color.map(|texture| ColorAttachment { texture, load: LoadOp::Clear(red) }),
-        depth_stencil: depth_stencil.map(|texture| DepthStencilAttachment {
-            texture,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, StoreOp::Discard)),
     };
     // A green quad into the depth alone, with a pipeline that would write
     // color: the framebuffer's color keeps the clear.
@@ -321,6 +317,9 @@ fn imported_framebuffers_draw_as_they_are() {
     gpu.begin_pass(&pass(None, Some(depth_id))).unwrap();
     gpu.draw(&background.draw(depth_only, size)).unwrap();
     gpu.end_pass().unwrap();
+    // SAFETY: no preconditions.
+    let error = gpu.with_gl(|gl| unsafe { gl.get_error() });
+    assert_eq!(error, glow::NO_ERROR, "the passes discard the framebuffer's depth and stencil without an error");
     assert_eq!(read_texels(&mut gpu, color_id, TextureRegion::whole(size)).unwrap(), [255, 0, 0, 255].repeat(16));
     let own_depth = gpu
         .create_texture(&TextureDesc {

@@ -6,15 +6,17 @@
 //! [`GpuError::UnknownId`], destroying a resource that live pipelines,
 //! bindings or geometry were made of fails with [`GpuError::InUse`] (in
 //! debug builds, as every backend's), and a pass, a draw or a flush out of
-//! order fails with [`GpuError::Invalid`]. A readback reads zeros.
+//! order fails with [`GpuError::Invalid`], as does a pass that loads a depth
+//! or stencil that the last pass into its texture discarded, whose draws
+//! would test undefined values. A readback reads zeros.
 
 use std::any::Any;
 
 use mln_gfx::gpu::validation::{self, BufferInfo, Dependents, TextureInfo};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, Draw, GeometryDesc,
-    GeometryId, Gpu, GpuError, PassDesc, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId,
-    ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId, TextureRegion,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, DepthStencilAttachment, Draw,
+    GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId, ReadbackId, ResourceId,
+    SamplerId, ShaderId, ShaderKey, SlotMap, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::HashMap;
@@ -47,6 +49,11 @@ pub(crate) struct FakeGpu {
     readbacks: SlotMap<ReadbackId, usize>,
     dependents: Dependents,
     in_pass: bool,
+    /// The depth and stencil attachment of the open pass.
+    open_depth_stencil: Option<DepthStencilAttachment>,
+    /// Whether the last pass into each depth texture discarded its depth,
+    /// and its stencil.
+    discarded: HashMap<TextureId, (bool, bool)>,
 }
 
 impl FakeGpu {
@@ -176,6 +183,7 @@ impl Gpu for FakeGpu {
             ResourceId::Texture(id) => {
                 self.textures.remove(id);
                 self.mip_generations.remove(&id);
+                self.discarded.remove(&id);
             }
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
             ResourceId::Shader(id) => drop(self.shaders.remove(id)),
@@ -194,7 +202,19 @@ impl Gpu for FakeGpu {
         if color.is_none() && depth.is_none() {
             return Err(GpuError::Invalid("a pass without attachments".to_owned()));
         }
+        if let (Some(attachment), Some(info)) = (desc.depth_stencil, depth) {
+            let (depth, stencil) = self.discarded.get(&attachment.texture).copied().unwrap_or_default();
+            let has_stencil = info.format.is_some_and(TextureFormat::has_stencil);
+            if depth && attachment.depth == LoadOp::Load || has_stencil && stencil && attachment.stencil == LoadOp::Load
+            {
+                return Err(GpuError::Invalid(format!(
+                    "{}: loads a depth or stencil that the last pass discarded",
+                    desc.label
+                )));
+            }
+        }
         self.in_pass = true;
+        self.open_depth_stencil = desc.depth_stencil;
         Ok(())
     }
 
@@ -218,6 +238,10 @@ impl Gpu for FakeGpu {
             return Err(validation::no_pass("end_pass"));
         }
         self.in_pass = false;
+        if let Some(attachment) = self.open_depth_stencil.take() {
+            let discarded = (attachment.depth_store == StoreOp::Discard, attachment.stencil_store == StoreOp::Discard);
+            self.discarded.insert(attachment.texture, discarded);
+        }
         Ok(())
     }
 

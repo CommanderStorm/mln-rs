@@ -11,8 +11,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw,
     DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, TextureDesc, TextureFormat, TextureId,
-    TextureRegion, TextureUsage,
+    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StoreOp, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -361,14 +361,14 @@ impl WebGpu {
                         LoadOp::Load => wgpu::LoadOp::Load,
                         LoadOp::Clear(depth) => wgpu::LoadOp::Clear(depth),
                     },
-                    store: wgpu::StoreOp::Store,
+                    store: wgpu_store(attachment.depth_store),
                 }),
                 stencil_ops: texture.texture.format().has_stencil_aspect().then_some(wgpu::Operations {
                     load: match attachment.stencil {
                         LoadOp::Load => wgpu::LoadOp::Load,
                         LoadOp::Clear(stencil) => wgpu::LoadOp::Clear(stencil),
                     },
-                    store: wgpu::StoreOp::Store,
+                    store: wgpu_store(attachment.stencil_store),
                 }),
             });
         let device = self.device.device();
@@ -500,6 +500,13 @@ fn texture_info(texture: &wgpu::Texture) -> TextureInfo {
 
 fn wgpu_color(color: Rgba) -> wgpu::Color {
     wgpu::Color { r: f64::from(color.r), g: f64::from(color.g), b: f64::from(color.b), a: f64::from(color.a) }
+}
+
+fn wgpu_store(store: StoreOp) -> wgpu::StoreOp {
+    match store {
+        StoreOp::Store => wgpu::StoreOp::Store,
+        StoreOp::Discard => wgpu::StoreOp::Discard,
+    }
 }
 
 fn texture_format(format: TextureFormat) -> wgpu::TextureFormat {

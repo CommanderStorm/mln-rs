@@ -13,6 +13,10 @@ pub struct FrameImage {
     pub size: Size,
     pub color: TextureId,
     pub depth_stencil: Option<TextureId>,
+    /// Whether the host reads `depth_stencil` after the frame, so the frame
+    /// stores it: false where it is the target's own, which nothing reads
+    /// after the frame, and the frame discards.
+    pub keeps_depth: bool,
     /// Their formats, as the frame's pipelines name them.
     pub targets: TargetFormats,
 }

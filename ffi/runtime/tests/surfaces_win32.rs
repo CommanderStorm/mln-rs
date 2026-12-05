@@ -234,7 +234,7 @@ fn clear_frame<B: mln_gfx::RendererBackend>(
     backend: &mut B,
     target: &mut impl mln_gfx::FrameTarget<Gpu = B::Gpu>,
 ) -> Option<mln_gfx::Handoff> {
-    use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc};
+    use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc, StoreOp};
 
     let mut gpu = backend.gpu();
     let image = target.begin_frame(&mut gpu)?;
@@ -244,11 +244,7 @@ fn clear_frame<B: mln_gfx::RendererBackend>(
             texture: image.color,
             load: LoadOp::Clear(mln_gfx::Rgba::new(1.0, 0.0, 0.0, 1.0)),
         }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment {
-            texture,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, StoreOp::Discard)),
     };
     gpu.begin_pass(&pass).ok()?;
     gpu.end_pass().ok()?;

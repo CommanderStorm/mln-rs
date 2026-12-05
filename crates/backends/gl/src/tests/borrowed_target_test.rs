@@ -1,6 +1,6 @@
 use glow::HasContext as _;
 use mln_gfx::frame::{FrameTarget as _, Handoff};
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc, TextureId};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu as _, LoadOp, PassDesc, StoreOp, TextureId};
 use mln_gfx::{ConsumerSync, GpuSync, RendererBackend as _, Rgba, Size, SyncKind};
 
 use super::gpu_test::with_device;
@@ -34,11 +34,7 @@ fn draw(backend: &mut RendererBackend, target: &mut BorrowedTarget, slot: usize)
     gpu.begin_pass(&PassDesc {
         label: "ring",
         color: Some(ColorAttachment { texture: image.color, load: LoadOp::Clear(Rgba::new(1.0, 0.0, 0.0, 1.0)) }),
-        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment {
-            texture,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: image.depth_stencil.map(|texture| DepthStencilAttachment::cleared(texture, StoreOp::Discard)),
     })
     .expect("the frame");
     gpu.end_pass().expect("the frame");

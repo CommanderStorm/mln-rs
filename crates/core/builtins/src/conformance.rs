@@ -3,7 +3,8 @@
 //! [`clip_mask_and_background`] draws a clipping mask into the stencil
 //! buffer as an ordinary draw, then the background shader tested against
 //! it. The mask covers the left half, so the background colors only that
-//! half. [`invalid_calls`] checks the calls that every backend rejects, and
+//! half. [`stored_stencil`] draws the mask in one pass and the background
+//! in the next. [`invalid_calls`] checks the calls that every backend rejects, and
 //! [`foreign_ids`] that a backend takes no other backend's ids,
 //! [`readbacks`] what a readback copies, [`custom_layers`] what a custom
 //! layer is lent, [`imported_textures`] textures made elsewhere, and
@@ -46,8 +47,8 @@ use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
     DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
-    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, TargetFormats, TextureDesc,
-    TextureFormat, TextureId, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
+    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats,
+    TextureDesc, TextureFormat, TextureId, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::PROJECTION_ID;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -69,9 +70,10 @@ pub type Check<G> = fn(&mut G) -> Result<(), GpuError>;
 /// that rasterize on the CPU (`Caps::cpu_rasterizer`), which Metal never
 /// does, so it has no MSL; each other backend runs it as its own.
 #[must_use]
-pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 15] {
+pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 16] {
     [
         ("clip_mask_and_background", clip_mask_and_background),
+        ("stored_stencil", stored_stencil),
         ("invalid_calls", invalid_calls),
         ("transparent_replace", transparent_replace),
         ("topologies", topologies),
@@ -238,17 +240,74 @@ pub fn clip_mask_and_background(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     Ok(())
 }
 
+/// Checks what a pass does with its depth and stencil as it ends: one that
+/// stores the mask's stencil leaves it for a pass that loads it, whose
+/// background draws over the left half alone. One that discards it draws and
+/// stores its color as one that stores it, and a pass that clears the
+/// stencil after it tests the clear, where the background draws nowhere.
+/// Returns the error of a call that should succeed.
+///
+/// # Panics
+///
+/// Where a check doesn't hold.
+pub fn stored_stencil(gpu: &mut impl Gpu) -> Result<(), GpuError> {
+    let color = gpu.create_texture(&TextureDesc {
+        label: "color",
+        size: SIZE,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsage { render_target: true, copy_src: true, ..TextureUsage::default() },
+        mipmapped: false,
+    })?;
+    let depth_stencil = gpu.create_texture(&TextureDesc {
+        label: "depth-stencil",
+        size: SIZE,
+        format: TextureFormat::Depth24PlusStencil8,
+        usage: TextureUsage { render_target: true, ..TextureUsage::default() },
+        mipmapped: false,
+    })?;
+    let frame = clipped_frame(gpu)?;
+    let with =
+        |depth_stencil| PassDesc { depth_stencil: Some(depth_stencil), ..frame_pass(color, depth_stencil.texture) };
+
+    // Independent aspect store ops: discard depth while storing stencil, then
+    // clear depth and load the stored stencil in the next pass.
+    let store_stencil_only = DepthStencilAttachment {
+        texture: depth_stencil,
+        depth: LoadOp::Clear(1.0),
+        depth_store: StoreOp::Discard,
+        stencil: LoadOp::Clear(0),
+        stencil_store: StoreOp::Store,
+    };
+    let load_stencil_clear_depth = DepthStencilAttachment {
+        texture: depth_stencil,
+        depth: LoadOp::Clear(1.0),
+        depth_store: StoreOp::Discard,
+        stencil: LoadOp::Load,
+        stencil_store: StoreOp::Discard,
+    };
+    frame.draw(gpu, with(store_stencil_only), true)?;
+    frame.draw(gpu, with(load_stencil_clear_depth), false)?;
+    check_clipped(&read(gpu, color)?);
+
+    frame.draw(gpu, with(DepthStencilAttachment::cleared(depth_stencil, StoreOp::Discard)), true)?;
+    check_clipped(&read(gpu, color)?);
+    frame.draw(gpu, frame_pass(color, depth_stencil), false)?;
+    let pixels = read(gpu, color)?;
+    for y in [0, SIZE.height - 1] {
+        for x in [0, SIZE.width - 1] {
+            assert_eq!(texel(&pixels, x, y), [0, 0, 0, 255], "the cleared stencil hides the background at ({x}, {y})");
+        }
+    }
+    Ok(())
+}
+
 /// The pass of [`clip_mask_and_background`]'s frame over `color` and
-/// `depth_stencil`, which it clears.
+/// `depth_stencil`, which it clears, and stores.
 fn frame_pass(color: TextureId, depth_stencil: TextureId) -> PassDesc<'static> {
     PassDesc {
         label: "frame",
         color: Some(ColorAttachment { texture: color, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 1.0)) }),
-        depth_stencil: Some(DepthStencilAttachment {
-            texture: depth_stencil,
-            depth: LoadOp::Clear(1.0),
-            stencil: LoadOp::Clear(0),
-        }),
+        depth_stencil: Some(DepthStencilAttachment::cleared(depth_stencil, StoreOp::Store)),
     }
 }
 
@@ -428,11 +487,7 @@ pub fn imported_textures<G: Gpu>(
     check_clipped(&read(gpu, color)?);
     // The background over a cleared color, where the loaded stencil is 1.
     let reloaded = PassDesc {
-        depth_stencil: Some(DepthStencilAttachment {
-            texture: depth_stencil,
-            depth: LoadOp::Load,
-            stencil: LoadOp::Load,
-        }),
+        depth_stencil: Some(DepthStencilAttachment::loaded(depth_stencil)),
         ..frame_pass(color, depth_stencil)
     };
     frame.draw(gpu, reloaded, false)?;

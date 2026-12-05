@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Weak};
 
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, TargetFormats, TextureFormat};
+use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, LoadOp, StoreOp, TargetFormats, TextureFormat};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{AttributeDataType, Rgba, Size};
@@ -206,11 +206,12 @@ impl GroundDepth {
         Some(OpenPass {
             label: "ground depth",
             color: Some(ColorAttachment { texture: color, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 0.0)) }),
-            depth_stencil: self.depth.as_ref().map(|depth| DepthStencilAttachment {
-                texture: depth.id(),
-                depth: LoadOp::Clear(1.0),
-                stencil: LoadOp::Clear(0),
-            }),
+            // The depth test's alone: the texture holds the ground's depth
+            // that later passes read.
+            depth_stencil: self
+                .depth
+                .as_ref()
+                .map(|depth| DepthStencilAttachment::cleared(depth.id(), StoreOp::Discard)),
             size: *size,
             targets: TargetFormats { color: Some(DEPTH_FORMAT), depth_stencil: Some(DEPTH_STENCIL) },
         })
