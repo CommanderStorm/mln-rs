@@ -2,9 +2,6 @@
 //! tile's borders, or its neighbors', place first, so the tiles on either
 //! side of a border agree on them.
 
-use std::collections::BTreeSet;
-use std::num::NonZeroU32;
-
 use glam::{DMat4, Vec2};
 use mln_engine::placement::{LaidBuckets, Overlap, PlacedSymbolData, PlacingLayer, Shape};
 use mln_engine::tile::UnwrappedTileID;
@@ -199,7 +196,7 @@ impl Placer<'_> {
                 .then(a.anchor_point.x.total_cmp(&b.anchor_point.x))
         });
 
-        let mut seen_cross_tile_ids: BTreeSet<NonZeroU32> = std::mem::take(&mut self.run.seen_cross_tile_ids);
+        let mut seen_cross_tile_ids = std::mem::take(&mut self.run.seen_cross_tile_ids);
         for intersection in &intersections {
             let ctx = &contexts[intersection.ctx];
             if let Some(tile) = self.tile_state() {

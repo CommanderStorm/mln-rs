@@ -15,7 +15,9 @@ use mln_style::types::{
 
 use super::collision::{CollisionBoundaries, PartCollision, icon_overlap, text_overlap};
 use super::{BucketPlacementData, PlacedTile, SymbolTranslate};
-use crate::layers::symbol::bucket::{SymbolBucket, ZoomEvaluatedSize, icons_pitch_with_map, symbols_by_viewport_y};
+use crate::layers::symbol::bucket::{
+    SymbolBucket, ZoomEvaluatedSize, icons_pitch_with_map, symbols_by_viewport_y_into,
+};
 use crate::layers::symbol::instance::IconPart;
 use crate::layers::symbol::projection::{LabelPlaneProjector, SymbolHeights};
 
@@ -227,13 +229,22 @@ impl<'a> PlacementContext<'a> {
     /// The indices of the bucket's symbols in its sort key range, in the
     /// order to place them: foreground first where they sort by viewport y.
     pub(crate) fn bucket_symbols(&self) -> Vec<usize> {
+        let mut order = Vec::new();
+        self.bucket_symbols_into(&mut order);
+        order
+    }
+
+    /// [`bucket_symbols`](Self::bucket_symbols), into `order`, which it
+    /// clears first.
+    pub(crate) fn bucket_symbols_into(&self, order: &mut Vec<usize>) {
         let symbols = &self.bucket.state.symbol_instances;
         if *self.layout().symbol_z_order.uniform() == SymbolZOrderType::ViewportY {
-            let mut order = symbols_by_viewport_y(symbols, self.bearing);
+            symbols_by_viewport_y_into(symbols, self.bearing, order);
             order.reverse();
-            return order;
+            return;
         }
-        self.bucket.symbols_in(self.data.sort_key_range.as_ref(), symbols.len()).collect()
+        order.clear();
+        order.extend(self.bucket.symbols_in(self.data.sort_key_range.as_ref(), symbols.len()));
     }
 
     /// Whether the bucket places its text along lines.

@@ -191,10 +191,29 @@ pub(crate) struct SourceTiles {
     /// The source's bounds in the world square of a registered projection,
     /// with the mapping and the bounds it was found for.
     bounds_world_box: Option<(WorldMapping, LatLngBounds, WorldBox)>,
+    /// What each cover update builds, kept for the allocations.
+    scratch: CoverScratch,
     /// The last update's ideal cover, inside the source's bounds, for the
     /// benchmarks' measure of what a frame shows (`crate::bench`).
     #[cfg(feature = "bench")]
     pub(crate) ideal: Vec<OverscaledTileID>,
+}
+
+/// What a cover update builds and drops by its end, which the next update
+/// fills again rather than allocating anew.
+#[derive(Default)]
+struct CoverScratch {
+    /// The tiles the passes retained.
+    retain: HashSet<OverscaledTileID>,
+    /// The tiles the passes cover ([`CoverContext::pass_tiles`]).
+    pass_tiles: HashSet<OverscaledTileID>,
+    /// What the update before rendered.
+    previously_rendered: VecMap<UnwrappedTileID, Rendered>,
+    /// What the update before rendered, as the passes left it.
+    previously: Vec<(UnwrappedTileID, Rendered)>,
+    wanted: WantedTiles,
+    /// The cover's tiles the passes didn't retain.
+    stale: Vec<OverscaledTileID>,
 }
 
 /// Whether every tile of the source's minimum zoom is kept loaded: on the
@@ -223,11 +242,14 @@ fn keeps_globe_base_level(
 }
 
 /// The tiles a view wants: its ideal and prefetched tiles.
+#[derive(Default)]
 struct WantedTiles(HashSet<(u8, u8, u32, u32)>);
 
 impl WantedTiles {
-    fn new<'a>(ids: impl Iterator<Item = &'a OverscaledTileID>) -> Self {
-        WantedTiles(ids.map(|id| (id.overscaled_z, id.canonical.z, id.canonical.x, id.canonical.y)).collect())
+    /// Makes `ids` the wanted tiles.
+    fn set<'a>(&mut self, ids: impl Iterator<Item = &'a OverscaledTileID>) {
+        self.0.clear();
+        self.0.extend(ids.map(|id| (id.overscaled_z, id.canonical.z, id.canonical.x, id.canonical.y)));
     }
 
     /// Whether `id` is a wanted tile or next to one at its zoom level, in any
@@ -257,7 +279,7 @@ struct CoverContext<'s, 'a, 'p> {
     source: &'s mut SourceTiles,
     ctx: &'s mut StoreContext,
     previously_rendered: &'s mut VecMap<UnwrappedTileID, Rendered>,
-    retain: &'s mut BTreeSet<OverscaledTileID>,
+    retain: &'s mut HashSet<OverscaledTileID>,
     style: &'s Arc<SourceStyle>,
     update: &'s CoverUpdate<'a, 'p>,
     /// The tiles the passes cover: the coarse cover's, the terrain's reads
@@ -509,6 +531,7 @@ impl SourceTiles {
             max_content_elevation: 0.0,
             style: None,
             bounds_world_box: None,
+            scratch: CoverScratch::default(),
             #[cfg(feature = "bench")]
             ideal: Vec::new(),
         }
@@ -789,8 +812,10 @@ impl SourceTiles {
             self.move_tiles_to_wanted_wraps(&desired.ideal, &desired.pan, ctx);
         }
 
-        let retain = self.apply_cover_passes(update, &desired, relayout, fade, ctx);
-        self.reconcile_cache_and_stale_tiles(update, &desired, &retain, relayout, ctx);
+        let mut scratch = std::mem::take(&mut self.scratch);
+        self.apply_cover_passes(update, &desired, relayout, fade, &mut scratch, ctx);
+        self.reconcile_cache_and_stale_tiles(update, &desired, &mut scratch, relayout, ctx);
+        self.scratch = scratch;
         self.update_rendered_layers_and_masks(update.layers);
     }
 
@@ -953,28 +978,31 @@ impl SourceTiles {
         desired: &DesiredCovers,
         relayout: bool,
         fade: Option<(Instant, Duration)>,
+        scratch: &mut CoverScratch,
         ctx: &mut StoreContext,
-    ) -> BTreeSet<OverscaledTileID> {
+    ) {
         let parameters = update.parameters;
         let zoom_range = update.cover.zoom_range;
         let max_parent_tile_overscale_factor = update.style_source.common().max_overscale_factor;
 
         // The ideal tiles, which may still be loading, and the tiles that
         // stand in for them.
-        let mut retain: BTreeSet<OverscaledTileID> = BTreeSet::new();
-        let mut previously_rendered = std::mem::take(&mut self.rendered);
+        let CoverScratch { retain, pass_tiles, previously_rendered, previously, .. } = scratch;
+        retain.clear();
+        previously_rendered.clear();
+        std::mem::swap(&mut self.rendered, previously_rendered);
         let style = self.source_style(update.layers, parameters);
-        let pass_tiles: HashSet<OverscaledTileID> =
-            desired.pan.iter().chain(update.terrain_reads).chain(&desired.ideal).copied().collect();
+        pass_tiles.clear();
+        pass_tiles.extend(desired.pan.iter().chain(update.terrain_reads).chain(&desired.ideal).copied());
 
         let mut cover = CoverContext {
             source: self,
             ctx,
-            previously_rendered: &mut previously_rendered,
-            retain: &mut retain,
+            previously_rendered,
+            retain,
             style: &style,
             update,
-            pass_tiles: &pass_tiles,
+            pass_tiles,
             tile_range: desired.tile_range.as_ref(),
             needs_relayout: relayout,
             render: false,
@@ -1001,9 +1029,9 @@ impl SourceTiles {
         // An entry the view left stays, held, until enough placements
         // have committed since it left.
         let commits = parameters.placement_commits;
-        let previously: Vec<(UnwrappedTileID, Rendered)> =
-            cover.previously_rendered.iter().map(|(id, entry)| (*id, *entry)).collect();
-        for (unwrapped, entry) in previously {
+        previously.clear();
+        previously.extend(cover.previously_rendered.iter().map(|(id, entry)| (*id, *entry)));
+        for &(unwrapped, entry) in previously.iter() {
             let key = entry.key;
             let Some(tile) = cover.tile(&key) else {
                 continue;
@@ -1022,15 +1050,13 @@ impl SourceTiles {
             Some((now, duration)) => cover.fade_tiles(now, duration),
             None => cover.source.rendered.values_mut().for_each(|entry| entry.fade = None),
         }
-
-        retain
     }
 
     fn reconcile_cache_and_stale_tiles(
         &mut self,
         update: &CoverUpdate<'_, '_>,
         desired: &DesiredCovers,
-        retain: &BTreeSet<OverscaledTileID>,
+        scratch: &mut CoverScratch,
         relayout: bool,
         ctx: &mut StoreContext,
     ) {
@@ -1058,12 +1084,14 @@ impl SourceTiles {
         // it would hold up the requests and workers the view's tiles need. A
         // tile whose load failed isn't loading: it goes, and is requested
         // anew if the view comes back, rather than wait out a backoff.
-        let wanted = WantedTiles::new(desired.ideal.iter().chain(&desired.pan).chain(update.terrain_reads));
+        let CoverScratch { retain, wanted, stale, .. } = scratch;
+        wanted.set(desired.ideal.iter().chain(&desired.pan).chain(update.terrain_reads));
         self.cache_release_loading(ctx, |id| wanted.is_near(id));
 
         // The cover's tiles that weren't retained go to the cache, or go.
-        let stale: Vec<OverscaledTileID> = self.cover().map(|tile| tile.id).filter(|id| !retain.contains(id)).collect();
-        for id in stale {
+        stale.clear();
+        stale.extend(self.cover().map(|tile| tile.id).filter(|id| !retain.contains(id)));
+        for &id in stale.iter() {
             let Some(tile) = self.tile(&id) else {
                 continue;
             };

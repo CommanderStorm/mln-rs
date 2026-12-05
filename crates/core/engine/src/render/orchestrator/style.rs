@@ -591,130 +591,123 @@ impl RenderOrchestrator {
 
         let mut will_render: Vec<bool> = vec![false; self.layers.len()];
 
-        // Each source in turn takes its layers. The layers without a source
-        // go with the first, and with no sources the loop runs once for
-        // them.
-        let source_count = std::cmp::max(self.sources_by_id.len(), 1);
-        for source_index in 0..source_count {
-            let style_source = self.sources_by_id.get(source_index).cloned();
-            let mut source_needs_rendering = false;
-            let mut source_needs_relayout = false;
-            // The layers of a source type without a render source are
-            // skipped.
-            let has_render_source =
-                style_source.as_ref().is_some_and(|style_source| self.render_sources.contains_key(style_source.id()));
-            // The id of the source whose layers this pass takes, if it has a
-            // render source.
-            let render_source_id = style_source.as_ref().filter(|_| has_render_source).map(Source::id);
-
-            for (index, layer) in self.layers.iter().enumerate() {
-                let style = &layer.base().style;
-                let layer_info = style.info();
-
-                if layer_info.source != SourceKind::None {
-                    // Every source's pass sees every layer, so the cheap
-                    // source check goes before anything else is read.
-                    if render_source_id == Some(style.base().source.as_str()) {
-                        let layer_is_visible = style.base().visibility != mln_style::types::VisibilityType::None;
-                        let zoom_fits_layer = layer.supports_zoom(self.zoom_history.last_zoom);
-                        // A global state change requires a relayout of
-                        // this layer's source if one of the changed state
-                        // properties is referenced by anything that is
-                        // baked into the tile's buckets.
-                        let global_state_requires_relayout = {
-                            if !clock.global_state_changed
-                                || !(style.layout_dependencies()
-                                    | layer.base().evaluated_properties.evaluated_dependencies())
-                                .intersects(Dependency::GLOBAL_STATE)
-                            {
-                                false
-                            } else if clock.changed_global_state_keys.is_none() {
-                                true
-                            } else {
-                                let mut refs = VecSet::new();
-                                style.collect_layout_global_state_refs(&mut refs);
-                                layer.base().evaluated_properties.collect_evaluated_global_state_refs(&mut refs);
-                                mln_style::expression::global_state_refs_intersect(
-                                    Some(&refs),
-                                    clock.changed_global_state_keys.as_deref(),
-                                )
-                            }
-                        };
-                        let host_requires_relayout = {
-                            if !clock.host_changed
-                                || !(style.layout_dependencies()
-                                    | layer.base().evaluated_properties.evaluated_dependencies())
-                                .intersects(Dependency::HOST)
-                            {
-                                false
-                            } else if clock.invalidated_host_functions.is_none() {
-                                true
-                            } else {
-                                let mut refs = VecSet::new();
-                                style.collect_layout_host_function_refs(&mut refs);
-                                layer.base().evaluated_properties.collect_evaluated_host_function_refs(&mut refs);
-                                host_function_refs_intersect(Some(&refs), clock.invalidated_host_functions.as_deref())
-                            }
-                        };
-                        source_needs_relayout = source_needs_relayout
-                            || constants_mask_changed.contains(layer.id())
-                            || layer_changes.get(layer.id()).is_some_and(LayerChange::relayouts)
-                            || global_state_requires_relayout
-                            || host_requires_relayout;
-                        if layer_is_visible {
-                            self.filtered_layers_for_source.push(Arc::clone(&layer.base().evaluated_properties));
-                            if zoom_fits_layer {
-                                source_needs_rendering = true;
-                                will_render[index] = true;
-                            }
-                        }
-                    }
-                    continue;
+        // One pass over the layers sorts out each source's, by its place in
+        // `sources_by_id`, in the style's order, and chooses the layers
+        // without a source. A layer whose source isn't in the style draws
+        // nothing.
+        let mut layers_by_source = std::mem::take(&mut self.layers_by_source);
+        layers_by_source.resize_with(self.sources_by_id.len(), Vec::new);
+        for indexes in &mut layers_by_source {
+            indexes.clear();
+        }
+        for (index, layer) in self.layers.iter().enumerate() {
+            let style = &layer.base().style;
+            if style.info().source != SourceKind::None {
+                let source = style.base().source.as_str();
+                if let Ok(at) = self.sources_by_id.binary_search_by(|style_source| style_source.id().cmp(source)) {
+                    layers_by_source[at].push(index);
                 }
-
-                // Handle layers without source.
-                let is_first_source = source_index == 0;
-                if is_first_source
-                    && style.base().visibility != mln_style::types::VisibilityType::None
-                    && layer.supports_zoom(self.zoom_history.last_zoom)
-                {
-                    // On the globe the background is a sphere mesh, not the
-                    // backdrop, over terrain it drapes, and routed it draws
-                    // into a shared target, so it stays a layer. Past the
-                    // horizon the frame stays clear, so it covers only the
-                    // ground there.
-                    if self.background_layer_as_color
-                        && !self.routing.routes(index)
-                        && frame.sky.is_none()
-                        && !update_parameters.view.is_globe()
-                        && !update_parameters.view.shows_horizon()
-                        && !frame.terrain
-                        && layers.first().is_some_and(|first| Arc::ptr_eq(style, first.style()))
-                        && let Some(solid_background) = layer.base().evaluation.solid
-                    {
-                        frame.background_color = solid_background;
-                        continue; // This layer is shown with background color,
-                        // and it shall not be added to render items.
-                    }
-                    will_render[index] = true;
-                }
+                continue;
             }
-            if let Some(style_source) = &style_source {
-                let filtered_layers = std::mem::take(&mut self.filtered_layers_for_source);
-                if let Some(source) = self.render_sources.get_mut(style_source.id()) {
-                    source.update(
-                        &mut self.tile_store,
-                        style_source.clone(),
-                        &filtered_layers,
-                        source_needs_rendering,
-                        source_needs_relayout,
-                        &tile_parameters,
-                    );
+
+            if style.base().visibility != mln_style::types::VisibilityType::None
+                && layer.supports_zoom(self.zoom_history.last_zoom)
+            {
+                // On the globe the background is a sphere mesh, not the
+                // backdrop, over terrain it drapes, and routed it draws
+                // into a shared target, so it stays a layer. Past the
+                // horizon the frame stays clear, so it covers only the
+                // ground there.
+                if self.background_layer_as_color
+                    && !self.routing.routes(index)
+                    && frame.sky.is_none()
+                    && !update_parameters.view.is_globe()
+                    && !update_parameters.view.shows_horizon()
+                    && !frame.terrain
+                    && layers.first().is_some_and(|first| Arc::ptr_eq(style, first.style()))
+                    && let Some(solid_background) = layer.base().evaluation.solid
+                {
+                    frame.background_color = solid_background;
+                    continue; // This layer is shown with background color,
+                    // and it shall not be added to render items.
                 }
-                self.filtered_layers_for_source = filtered_layers;
-                self.filtered_layers_for_source.clear();
+                will_render[index] = true;
             }
         }
+
+        // Each source with a render source in turn takes its layers.
+        for (style_source, indexes) in self.sources_by_id.iter().zip(&layers_by_source) {
+            let Some(source) = self.render_sources.get_mut(style_source.id()) else {
+                continue;
+            };
+            let mut source_needs_rendering = false;
+            let mut source_needs_relayout = false;
+            for &index in indexes {
+                let layer = &self.layers[index];
+                let style = &layer.base().style;
+                let layer_is_visible = style.base().visibility != mln_style::types::VisibilityType::None;
+                let zoom_fits_layer = layer.supports_zoom(self.zoom_history.last_zoom);
+                // A global state change requires a relayout of this layer's
+                // source if one of the changed state properties is
+                // referenced by anything that is baked into the tile's
+                // buckets.
+                let global_state_requires_relayout = {
+                    if !clock.global_state_changed
+                        || !(style.layout_dependencies() | layer.base().evaluated_properties.evaluated_dependencies())
+                            .intersects(Dependency::GLOBAL_STATE)
+                    {
+                        false
+                    } else if clock.changed_global_state_keys.is_none() {
+                        true
+                    } else {
+                        let mut refs = VecSet::new();
+                        style.collect_layout_global_state_refs(&mut refs);
+                        layer.base().evaluated_properties.collect_evaluated_global_state_refs(&mut refs);
+                        mln_style::expression::global_state_refs_intersect(
+                            Some(&refs),
+                            clock.changed_global_state_keys.as_deref(),
+                        )
+                    }
+                };
+                let host_requires_relayout = {
+                    if !clock.host_changed
+                        || !(style.layout_dependencies() | layer.base().evaluated_properties.evaluated_dependencies())
+                            .intersects(Dependency::HOST)
+                    {
+                        false
+                    } else if clock.invalidated_host_functions.is_none() {
+                        true
+                    } else {
+                        let mut refs = VecSet::new();
+                        style.collect_layout_host_function_refs(&mut refs);
+                        layer.base().evaluated_properties.collect_evaluated_host_function_refs(&mut refs);
+                        host_function_refs_intersect(Some(&refs), clock.invalidated_host_functions.as_deref())
+                    }
+                };
+                source_needs_relayout = source_needs_relayout
+                    || constants_mask_changed.contains(layer.id())
+                    || layer_changes.get(layer.id()).is_some_and(LayerChange::relayouts)
+                    || global_state_requires_relayout
+                    || host_requires_relayout;
+                if layer_is_visible {
+                    self.filtered_layers_for_source.push(Arc::clone(&layer.base().evaluated_properties));
+                    if zoom_fits_layer {
+                        source_needs_rendering = true;
+                        will_render[index] = true;
+                    }
+                }
+            }
+            source.update(
+                &mut self.tile_store,
+                style_source.clone(),
+                &self.filtered_layers_for_source,
+                source_needs_rendering,
+                source_needs_relayout,
+                &tile_parameters,
+            );
+            self.filtered_layers_for_source.clear();
+        }
+        self.layers_by_source = layers_by_source;
         frame.layers = (0..).zip(&will_render).filter_map(|(index, &draws)| draws.then_some(index)).collect();
         will_render
     }

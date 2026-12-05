@@ -2,7 +2,6 @@
 //! quads draw, for labels that follow lines, take variable anchors or turn
 //! upright.
 
-use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use glam::Vec2;
@@ -11,11 +10,12 @@ use mln_engine::draw::ground::TerrainElevation;
 use mln_engine::placement::Overlap;
 use mln_engine::text::constants::ONE_EM;
 use mln_style::geometry::Point;
+use mln_style::hash::HashSet;
 use mln_style::types::{AlignmentType, IconTextFitType, TextRotationAlignmentType, TextWritingModeType};
 
 use super::collision::{icon_overlap, text_overlap};
 use super::context::translation;
-use super::{BucketPlacementData, JointOpacityState, Symbols, VariableOffset};
+use super::{BucketPlacementData, JointOpacityState, PlacedTile, SymbolTranslate, Symbols, VariableOffset};
 use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState, icons_pitch_with_map};
 use crate::layers::symbol::instance::{Justification, SymbolInstance, TextPart};
 use crate::layers::symbol::projection::{
@@ -29,10 +29,81 @@ fn extend<T: Copy>(v: &mut Vec<T>, n: usize, value: T) {
 }
 
 /// What the current placement shows of the symbols, on the ground its
-/// symbols stand on, where terrain draws.
+/// symbols stand on, where terrain draws, and what the update lays the
+/// buckets' positions out from.
 pub(super) struct Shown<'a> {
     pub(super) symbols: &'a Symbols,
     pub(super) ground: Option<&'a TerrainElevation>,
+    pub(super) stamps: UpdateStamps,
+}
+
+/// Tells the updates apart by what a bucket's dynamic positions are laid
+/// out from, so that an update leaves the positions laid out from the same
+/// inputs as they are, and the draws don't copy them again.
+#[derive(Debug, Default)]
+pub(crate) struct PositionsInputs {
+    /// Counts the changes to what placement shows: the opacity updates,
+    /// which hide symbols and follow the placements and the cross-tile
+    /// ids, and the placements dropped.
+    placement: u64,
+    /// Counts the views the updates had, and holds the last.
+    view: u64,
+    last_view: Option<View>,
+}
+
+impl PositionsInputs {
+    /// The stamps of an update at `view`, which updates the buckets'
+    /// opacities where `opacities` says, of symbols that stand on the
+    /// ground where `on_ground` says.
+    pub(crate) fn update(&mut self, opacities: bool, view: &View, on_ground: bool) -> UpdateStamps {
+        if opacities {
+            self.forget_placement();
+        }
+        let view = if on_ground {
+            // The ground changes as its tiles load, under the same view, and
+            // the positions over it don't tell.
+            self.last_view = None;
+            None
+        } else {
+            if self.last_view.as_ref() != Some(view) {
+                self.view = self.view.wrapping_add(1);
+                self.last_view = Some(view.clone());
+            }
+            Some(self.view)
+        };
+        UpdateStamps { placement: self.placement, view }
+    }
+
+    /// Notes that what placement shows changed, as when it drops its
+    /// placement.
+    pub(crate) fn forget_placement(&mut self) {
+        self.placement = self.placement.wrapping_add(1);
+    }
+}
+
+/// What one update lays out positions from ([`PositionsInputs`]): what
+/// placement shows, and the view, unless positions that follow it can't be
+/// kept, as over terrain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UpdateStamps {
+    placement: u64,
+    view: Option<u64>,
+}
+
+/// What a bucket's dynamic positions, the leader's or a layer's own, were
+/// laid out from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PositionsStamp {
+    /// What placement showed: the hidden symbols, their orientations, and
+    /// their variable anchors.
+    placement: u64,
+    /// The bucket's cross-tile id revision, so reindexing one bucket
+    /// invalidates its own positions without invalidating other layers.
+    cross_tile_ids_revision: u32,
+    /// For positions that follow the camera, such as those of labels along
+    /// lines or at variable anchors: the view, the tile as it drew under
+    /// it, and the text's and the icons' translations in tile units.
+    view: Option<(u64, PlacedTile, [Vec2; 2])>,
 }
 
 impl Shown<'_> {
@@ -78,7 +149,7 @@ impl Shown<'_> {
         bucket: &mut SymbolBucket,
         view: &View,
         data: &BucketPlacementData,
-        seen_cross_tile_ids: &mut BTreeSet<NonZeroU32>,
+        seen_cross_tile_ids: &mut HashSet<NonZeroU32>,
     ) -> bool {
         let layout = &*bucket.layout;
         let text_always = text_overlap(layout) == Overlap::Always;
@@ -105,6 +176,7 @@ impl Shown<'_> {
         let heights = SymbolHeights::new(self.ground, data.tile.id, layout);
 
         let symbols = std::mem::take(&mut state.symbol_instances);
+        let mut hidden_changed = false;
         for symbol in &symbols {
             let id = symbol.cross_tile_id;
             let opacity = match id {
@@ -117,40 +189,48 @@ impl Shown<'_> {
             if let Some(text) = &symbol.text {
                 let vertex = SymbolBucket::opacity_attributes(opacity.text.placed, opacity.text.opacity);
                 for (run, _) in text.runs.all() {
-                    set_run_opacity(&mut state.text, run, hidden, vertex, heights);
+                    hidden_changed |= set_run_opacity(&mut state.text, run, hidden, vertex, heights);
                 }
             }
             if let Some(icon) = &symbol.icon {
                 let vertex = SymbolBucket::opacity_attributes(opacity.icon.placed, opacity.icon.opacity);
                 let buffer = if icon.sdf { &mut state.sdf_icon } else { &mut state.icon };
                 for (run, _) in icon.runs() {
-                    set_run_opacity(buffer, run, hidden, vertex, heights);
+                    hidden_changed |= set_run_opacity(buffer, run, hidden, vertex, heights);
                 }
             }
         }
         state.symbol_instances = symbols;
+        if hidden_changed {
+            // Reindexing another bucket in the same layer can flip duplicate
+            // suppression here without changing this bucket's own revision.
+            state.positions_stamp = None;
+            state.layer_positions_stamps.clear();
+        }
         bucket.sort_features(view.angle() as f32)
     }
 
     /// Lays out where the bucket's labels draw, for those that follow their
-    /// lines, take variable anchors or turn upright, and returns whether it
-    /// did. With a layer ID, lays out that layer's own positions, which it
-    /// needs only at another translation than the leader's.
+    /// lines, take variable anchors or turn upright, of `tile` at the
+    /// layer's text and icon translations, and returns whether that changed
+    /// them: not when they were laid out from the same inputs. With a layer
+    /// ID, lays out that layer's own positions, which it needs only at
+    /// another translation than the leader's.
     pub(crate) fn update_bucket_positions(
         &self,
         bucket: &mut SymbolBucket,
         view: &View,
-        data: &BucketPlacementData,
+        tile: &PlacedTile,
+        (text_translate, icon_translate): (&SymbolTranslate, &SymbolTranslate),
         layer_id: Option<&str>,
     ) -> bool {
         let layout = &*bucket.layout;
-        let tile = &data.tile;
         let along_line = *layout.symbol_placement.uniform() != mln_style::types::SymbolPlacementType::Point;
         let has_text = bucket.has_text_data();
         let has_variable_anchors = bucket.has_variable_text_anchors() && has_text;
         let screen_space = *layout.symbol_screen_space.uniform();
-        let text_translation = translation(&tile.id, &data.text_translate, view, screen_space);
-        let icon_translation = translation(&tile.id, &data.icon_translate, view, screen_space);
+        let text_translation = translation(&tile.id, text_translate, view, screen_space);
+        let icon_translation = translation(&tile.id, icon_translate, view, screen_space);
         let state = &mut bucket.state;
         match layer_id {
             None => {
@@ -168,6 +248,57 @@ impl Shown<'_> {
             }
         }
 
+        // Labels at their anchors that turn upright follow only what
+        // placement shows; the others follow the camera too.
+        let follows_view = along_line || has_variable_anchors;
+        let cross_tile_ids_revision = state.cross_tile_ids_revision;
+        let stamp = match self.stamps.view {
+            Some(view) if follows_view => Some(PositionsStamp {
+                placement: self.stamps.placement,
+                cross_tile_ids_revision,
+                view: Some((view, *tile, [text_translation, icon_translation])),
+            }),
+            None if follows_view => None,
+            _ => Some(PositionsStamp { placement: self.stamps.placement, cross_tile_ids_revision, view: None }),
+        };
+        let laid_out_from = match layer_id {
+            None => state.positions_stamp,
+            Some(layer_id) => state.layer_positions_stamps.get(layer_id).copied(),
+        };
+        if stamp.is_some() && laid_out_from == stamp {
+            return false;
+        }
+        let laid_out = self.lay_out_positions(bucket, view, tile, layer_id, [text_translation, icon_translation]);
+        let state = &mut bucket.state;
+        match (layer_id, stamp) {
+            (None, stamp) => state.positions_stamp = stamp,
+            (Some(layer_id), Some(stamp)) => match state.layer_positions_stamps.get_mut(layer_id) {
+                Some(laid_out_from) => *laid_out_from = stamp,
+                None => {
+                    state.layer_positions_stamps.insert(layer_id.to_owned(), stamp);
+                }
+            },
+            (Some(layer_id), None) => {
+                state.layer_positions_stamps.remove(layer_id);
+            }
+        }
+        laid_out
+    }
+
+    /// [`update_bucket_positions`](Self::update_bucket_positions)' layout,
+    /// at the text's and the icons' translations in tile units.
+    fn lay_out_positions(
+        &self,
+        bucket: &mut SymbolBucket,
+        view: &View,
+        tile: &PlacedTile,
+        layer_id: Option<&str>,
+        [text_translation, icon_translation]: [Vec2; 2],
+    ) -> bool {
+        let layout = &*bucket.layout;
+        let along_line = *layout.symbol_placement.uniform() != mln_style::types::SymbolPlacementType::Point;
+        let has_text = bucket.has_text_data();
+        let has_variable_anchors = bucket.has_variable_text_anchors() && has_text;
         let tile_projector = TileProjector::with_data(view, &tile.id, tile.projection);
         let heights = SymbolHeights::new(self.ground, tile.id, layout);
         if along_line {
@@ -227,7 +358,7 @@ impl Shown<'_> {
             }
             laid_out
         } else if has_variable_anchors {
-            self.lay_out_variable_anchors(bucket, view, data, layer_id, &tile_projector, text_translation);
+            self.lay_out_variable_anchors(bucket, view, tile, layer_id, &tile_projector, text_translation);
             true
         } else if bucket.allow_vertical_placement && has_text {
             self.lay_out_orientations(bucket, layer_id);
@@ -243,13 +374,12 @@ impl Shown<'_> {
         &self,
         bucket: &mut SymbolBucket,
         view: &View,
-        data: &BucketPlacementData,
+        tile: &PlacedTile,
         layer_id: Option<&str>,
         tile_projector: &TileProjector<'_>,
         translation: Vec2,
     ) {
         let layout = &*bucket.layout;
-        let tile = &data.tile;
         let zoom = view.zoom() as f32;
         let text_size = bucket.text_size_binder.evaluate_for_zoom(view.zoom());
         let tile_scale = 2f64.powf(view.zoom() - f64::from(tile.overscaled_id.overscaled_z)) as f32;
@@ -452,12 +582,134 @@ fn set_run_opacity(
     hidden: bool,
     vertex: crate::layers::symbol::bucket::SymbolOpacityVertex,
     heights: SymbolHeights<'_>,
-) {
+) -> bool {
     let run = &mut buffer.placed_symbols[run];
+    let changed = run.hidden != hidden;
     run.hidden = hidden;
     let vertices = 4 * run.glyph_offsets.len();
     extend(&mut buffer.opacity_attribute_data, vertices, vertex);
     if heights.on_ground() {
         extend(&mut buffer.elevation_attribute_data, vertices, heights.at(run.anchor_point, run.height_offset));
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use glam::DMat4;
+    use mln_engine::camera::{ProjectionData, TransformState};
+    use mln_engine::tile::OverscaledTileID;
+    use mln_style::collections::VecMap;
+    use mln_style::geo::LatLng;
+    use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
+    use mln_style::property::evaluated::Evaluated;
+    use mln_style::property::value::PropertyValue;
+    use mln_style::size::Size;
+    use mln_style::tile_id::CanonicalTileID;
+    use mln_style::types::SymbolPlacementType;
+
+    use super::*;
+    use crate::layers::segments::SegmentBase;
+    use crate::layers::symbol::bucket::{SymbolBucketStyle, SymbolLayoutFlags};
+    use crate::layers::symbol::instance::SymbolInstancePools;
+
+    /// A bucket with text, placed at points or `along_line`, whose labels
+    /// may turn upright.
+    fn bucket(along_line: bool) -> SymbolBucket {
+        let mut layout = SymbolLayoutProperties::PossiblyEvaluated::default();
+        if along_line {
+            layout.symbol_placement = Evaluated::Constant(SymbolPlacementType::Line);
+        }
+        let mut bucket = SymbolBucket::new(
+            SymbolBucketStyle {
+                layout: Arc::new(layout),
+                paint_properties: &VecMap::new(),
+                text_size: &PropertyValue::Constant(16.0),
+                icon_size: &PropertyValue::Constant(1.0),
+                zoom: 6.0,
+                canonical: CanonicalTileID::new(6, 18, 24),
+                tile_pixel_ratio: 1.0,
+                leader_id: Arc::from("test"),
+            },
+            SymbolLayoutFlags { allow_vertical_placement: true, ..SymbolLayoutFlags::default() },
+            Vec::new(),
+            SymbolInstancePools::default(),
+            Vec::new(),
+        );
+        bucket.state.text.triangles.segments.push(SegmentBase::new(0, 0));
+        bucket
+    }
+
+    fn view_at(lon: f64) -> View {
+        let mut state = TransformState::default();
+        state.set_size(Size { width: 512, height: 512 });
+        state.set_lat_lng_zoom(&LatLng::new(39.0, lon).expect("valid LatLng"), 6.5);
+        state.view().clone()
+    }
+
+    /// Updates for frames: each lays `bucket` out at a view, after an
+    /// update of the opacities or not, over the ground or not, and says
+    /// whether that changed its positions.
+    struct Frames {
+        inputs: PositionsInputs,
+        symbols: Symbols,
+        bucket: SymbolBucket,
+    }
+
+    impl Frames {
+        fn update(&mut self, opacities: bool, view: &View, on_ground: bool) -> bool {
+            let stamps = self.inputs.update(opacities, view, on_ground);
+            let shown = Shown { symbols: &self.symbols, ground: None, stamps };
+            let id = OverscaledTileID::with_zxy(6, 0, 6, 18, 24);
+            let tile = PlacedTile {
+                id: id.to_unwrapped(),
+                overscaled_id: id,
+                hold_for_fade: false,
+                projection: ProjectionData::default(),
+                matrix: DMat4::IDENTITY,
+            };
+            let translate = SymbolTranslate::default();
+            shown.update_bucket_positions(&mut self.bucket, view, &tile, (&translate, &translate), None)
+        }
+    }
+
+    #[test]
+    fn upright_labels_lay_out_again_only_when_placement_changes() {
+        let mut frames =
+            Frames { inputs: PositionsInputs::default(), symbols: Symbols::default(), bucket: bucket(false) };
+        let (here, there) = (view_at(-76.0), view_at(-75.0));
+        assert!(frames.update(false, &here, false), "the first frame");
+        assert!(!frames.update(false, &here, false), "a frame that changes nothing");
+        assert!(!frames.update(false, &there, false), "a pan, which upright labels don't follow");
+        assert!(!frames.update(false, &there, true), "terrain, which upright labels don't stand on");
+        assert!(frames.update(true, &there, false), "an opacity update");
+        assert!(!frames.update(false, &there, false));
+        frames.bucket.state.cross_tile_ids_revision = frames.bucket.state.cross_tile_ids_revision.wrapping_add(1);
+        assert!(frames.update(false, &there, false), "a bucket cross-tile id revision change");
+        assert!(!frames.update(false, &there, false));
+
+        let mut frames =
+            Frames { inputs: PositionsInputs::default(), symbols: Symbols::default(), bucket: bucket(false) };
+        assert!(frames.update(false, &here, false));
+        frames.inputs.forget_placement();
+        assert!(frames.update(false, &here, false), "a placement dropped");
+    }
+
+    #[test]
+    fn line_labels_lay_out_again_whenever_the_view_or_placement_changes() {
+        let mut frames =
+            Frames { inputs: PositionsInputs::default(), symbols: Symbols::default(), bucket: bucket(true) };
+        let (here, there) = (view_at(-76.0), view_at(-75.0));
+        assert!(frames.update(false, &here, false), "the first frame");
+        assert!(!frames.update(false, &here, false), "a frame that changes nothing");
+        assert!(frames.update(false, &there, false), "a pan");
+        assert!(!frames.update(false, &there, false));
+        assert!(frames.update(true, &there, false), "an opacity update");
+        assert!(frames.update(false, &there, true), "terrain, whose ground can change under one view");
+        assert!(frames.update(false, &there, true));
+        assert!(frames.update(false, &there, false), "the terrain gone");
+        assert!(!frames.update(false, &there, false));
     }
 }

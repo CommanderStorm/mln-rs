@@ -20,7 +20,6 @@ mod symbol;
 mod tile;
 mod vertices;
 
-use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -45,7 +44,8 @@ use mln_style::types::{SymbolAnchorType, TextWritingModeType, TranslateAnchorTyp
 use self::context::{BucketOptions, PlacementContext};
 use self::cross_tile_index::CrossTileSymbolIndex;
 use self::tile::TilePlacementState;
-use self::vertices::Shown;
+pub(crate) use self::vertices::PositionsStamp;
+use self::vertices::{PositionsInputs, Shown};
 use crate::layers::symbol::bucket::{SortKeyRange, SymbolBucket};
 use crate::layers::symbol::instance::SymbolInstance;
 use crate::layers::symbol::layer::RenderSymbolLayer;
@@ -251,6 +251,8 @@ pub(crate) struct SymbolLayer {
     placement_data: Vec<BucketPlacementData>,
     /// The buckets another layer places and this layer draws.
     follower_data: Vec<BucketPlacementData>,
+    /// Whether this layer's cross-tile index changed in the current frame.
+    reindexed: bool,
 }
 
 impl SymbolLayer {
@@ -345,6 +347,15 @@ pub(crate) struct Symbols {
 }
 
 impl Symbols {
+    /// Forgets every symbol, and keeps the allocations.
+    fn clear(&mut self) {
+        let Symbols { placements, opacities, variable_offsets, placed_orientations } = self;
+        placements.clear();
+        opacities.clear();
+        variable_offsets.clear();
+        placed_orientations.clear();
+    }
+
     pub(crate) fn symbol_placement(&self, symbol: &SymbolInstance) -> Option<&JointPlacement> {
         self.placements.get(&symbol.cross_tile_id?)
     }
@@ -406,7 +417,8 @@ impl Symbols {
 /// What a placement keeps while it places.
 #[derive(Default)]
 pub(crate) struct Run {
-    /// What the placement places.
+    /// What the placement places, which holds, between placements, the
+    /// allocations of what the last one replaced.
     next: Symbols,
     /// What the placement it replaces placed, which it reads while it
     /// places; `None` in a still image.
@@ -419,9 +431,11 @@ pub(crate) struct Run {
     pitch_factor: f32,
     /// Tile mode's state; `None` in other modes.
     tile: Option<TilePlacementState>,
-    /// The cross-tile ids of the symbols placed, across layers in tile
-    /// mode.
-    seen_cross_tile_ids: BTreeSet<NonZeroU32>,
+    /// The cross-tile ids of the symbols placed, of the layer being placed
+    /// or, in tile mode, across layers.
+    seen_cross_tile_ids: HashSet<NonZeroU32>,
+    /// The order to place the symbols of the bucket being placed in.
+    order: Vec<usize>,
     /// The buckets placed since their tiles showed them.
     reloaded_placed: HashSet<BucketKey>,
     /// The projected boxes of the symbol being placed, kept between
@@ -456,11 +470,15 @@ pub(crate) struct SymbolPlacement {
     /// The buckets the current placement placed from; `None` for the empty
     /// placement.
     placed: Option<Vec<PlacedBucket>>,
-    /// Whether the frame's cross-tile index added or removed buckets.
-    reindexed: bool,
     /// What the current placement placed.
     current: Symbols,
     run: Run,
+    /// The cross-tile ids of the symbols a layer's buckets have, as an
+    /// update goes through them.
+    update_seen_cross_tile_ids: HashSet<NonZeroU32>,
+    /// What the updates lay the buckets' positions out from: what
+    /// placement shows, and the view.
+    positions_inputs: PositionsInputs,
 }
 
 impl SymbolPlacement {
@@ -473,6 +491,7 @@ impl SymbolPlacement {
                 source_id: Arc::from(""),
                 placement_data: Vec::new(),
                 follower_data: Vec::new(),
+                reindexed: false,
             });
         }
         let layer = &mut self.layers[self.active];
@@ -483,6 +502,7 @@ impl SymbolPlacement {
         }
         layer.placement_data.clear();
         layer.follower_data.clear();
+        layer.reindexed = false;
         layer
     }
 
@@ -569,9 +589,8 @@ impl Placement for SymbolPlacement {
         self.placing.extend_from_slice(layers);
         let longitude = cx.view.world_copy_longitude() as f32;
         let mut added = false;
-        let mut removed = false;
         for placing in layers.iter().rev() {
-            let Some(layer) = self.layers[..self.active].iter().find(|layer| layer.key == placing.key) else {
+            let Some(layer) = self.layers[..self.active].iter_mut().find(|layer| layer.key == placing.key) else {
                 continue;
             };
             let result = self.index.index_layer(
@@ -582,10 +601,9 @@ impl Placement for SymbolPlacement {
                 cx.ground,
                 &mut cx.buckets,
             );
+            layer.reindexed = result.buckets_added || result.buckets_removed;
             added |= result.buckets_added;
-            removed |= result.buckets_removed;
         }
-        self.reindexed = added || removed;
         self.collect_buckets(layers, cx.buckets.store());
         Prepared { added, changed: self.placed.as_ref() != Some(&self.buckets) }
     }
@@ -593,7 +611,7 @@ impl Placement for SymbolPlacement {
     fn begin(&mut self, cx: &mut PlaceCx<'_>) {
         let current = std::mem::take(&mut self.current);
         let run = &mut self.run;
-        run.next = Symbols::default();
+        run.next.clear();
         run.prev = (cx.mode == MapMode::Continuous).then_some(current);
         run.placement_zoom = cx.view.zoom() as f32;
         run.pitch_factor = (cx.view.pitch().cos() * cx.view.camera_to_center_distance()) as f32;
@@ -613,24 +631,30 @@ impl Placement for SymbolPlacement {
         let (mut placer, buckets) = self.placer(cx);
         // A symbol shows once per layer, and in tile mode once.
         let tile_mode = placer.run.tile.is_some();
-        let mut seen_cross_tile_ids =
-            if tile_mode { std::mem::take(&mut placer.run.seen_cross_tile_ids) } else { BTreeSet::new() };
+        let mut seen_cross_tile_ids = std::mem::take(&mut placer.run.seen_cross_tile_ids);
+        if !tile_mode {
+            seen_cross_tile_ids.clear();
+        }
         for placed in Self::layer_buckets(buckets, layer.position) {
             if let Some(bucket) = store.get::<SymbolBucket>(&placed.data.bucket) {
                 let ctx = placer.context(&placed.data, bucket, layer.group);
                 placer.place_bucket(&ctx, &mut seen_cross_tile_ids);
             }
         }
-        if tile_mode {
-            placer.run.seen_cross_tile_ids = seen_cross_tile_ids;
-        }
+        placer.run.seen_cross_tile_ids = seen_cross_tile_ids;
     }
 
     fn commit(&mut self, cx: &mut CommitCx<'_>) -> Placed {
         let run = &mut self.run;
         let mut next = std::mem::take(&mut run.next);
         let placed = match run.prev.take() {
-            Some(prev) if cx.mode == MapMode::Continuous => next.continuous_commit(&prev, cx.fade),
+            Some(mut prev) if cx.mode == MapMode::Continuous => {
+                let placed = next.continuous_commit(&prev, cx.fade);
+                // The next placement fills what this one replaced.
+                prev.clear();
+                run.next = prev;
+                placed
+            }
             _ => {
                 next.static_commit();
                 Placed::default()
@@ -654,14 +678,16 @@ impl Placement for SymbolPlacement {
     }
 
     fn update(&mut self, cx: &mut UpdateCx<'_>) {
-        let update_opacities = cx.placed || (cx.mode == MapMode::Continuous && self.reindexed);
-        let shown = Shown { symbols: &self.current, ground: cx.ground };
+        let stamps = self.positions_inputs.update(cx.placed, cx.view, cx.ground.is_some());
+        let shown = Shown { symbols: &self.current, ground: cx.ground, stamps };
         let layers = &self.layers[..self.active];
+        let seen_cross_tile_ids = &mut self.update_seen_cross_tile_ids;
         // The buckets of the layers that place, topmost first, then the
         // positions of the layers that draw buckets other layers place.
         for placing in self.placing.iter().rev() {
             let Some(layer) = layers.iter().find(|layer| layer.key == placing.key) else { continue };
-            let mut seen_cross_tile_ids = BTreeSet::new();
+            let update_opacities = cx.placed || (cx.mode == MapMode::Continuous && layer.reindexed);
+            seen_cross_tile_ids.clear();
             for data in &layer.placement_data {
                 // A bucket split by sort key updates once, from its first range.
                 if data.sort_key_range.is_some_and(|range| range.start != 0) {
@@ -674,8 +700,9 @@ impl Placement for SymbolPlacement {
                     continue;
                 };
                 let sorted =
-                    update_opacities && shown.update_bucket_opacities(bucket, cx.view, data, &mut seen_cross_tile_ids);
-                let dynamic = shown.update_bucket_positions(bucket, cx.view, data, None);
+                    update_opacities && shown.update_bucket_opacities(bucket, cx.view, data, seen_cross_tile_ids);
+                let translates = (&data.text_translate, &data.icon_translate);
+                let dynamic = shown.update_bucket_positions(bucket, cx.view, &data.tile, translates, None);
                 cx.changed.mark(id, BucketChanges { paint: false, opacity: update_opacities, dynamic, sort: sorted });
                 if update_opacities {
                     cx.index.set_query_order(bucket.bucket_instance_id, bucket.state.feature_sort_order.as_ref());
@@ -690,7 +717,8 @@ impl Placement for SymbolPlacement {
                 let Some(bucket) = cx.buckets.get_mut::<SymbolBucket>(&data.bucket) else {
                     continue;
                 };
-                if shown.update_bucket_positions(bucket, cx.view, data, Some(layer.id())) {
+                let translates = (&data.text_translate, &data.icon_translate);
+                if shown.update_bucket_positions(bucket, cx.view, &data.tile, translates, Some(layer.id())) {
                     cx.changed.mark(id, BucketChanges { dynamic: true, ..BucketChanges::default() });
                 }
             }
@@ -699,10 +727,12 @@ impl Placement for SymbolPlacement {
 
     fn forget_buckets(&mut self) {
         self.index.reset();
+        self.positions_inputs.forget_placement();
     }
 
     fn forget_placement(&mut self) {
         self.placed = None;
+        self.positions_inputs.forget_placement();
         if !self.current.placements.is_empty() || !self.current.opacities.is_empty() {
             self.current = Symbols::default();
         }
@@ -735,9 +765,11 @@ impl<'a> Placer<'a> {
 
     /// Places the symbols of `ctx`'s bucket that no bucket of their layer
     /// placed before, by `seen_cross_tile_ids`.
-    fn place_bucket(&mut self, ctx: &PlacementContext<'_>, seen_cross_tile_ids: &mut BTreeSet<NonZeroU32>) {
+    fn place_bucket(&mut self, ctx: &PlacementContext<'_>, seen_cross_tile_ids: &mut HashSet<NonZeroU32>) {
         let symbols = &ctx.bucket.state.symbol_instances;
-        for index in self.placement_order(ctx) {
+        let mut order = std::mem::take(&mut self.run.order);
+        self.placement_order(ctx, &mut order);
+        for &index in &order {
             let symbol = &symbols[index];
             if symbol.cross_tile_id.is_some_and(|id| seen_cross_tile_ids.contains(&id)) {
                 continue;
@@ -751,6 +783,7 @@ impl<'a> Placer<'a> {
                 seen_cross_tile_ids.insert(id);
             }
         }
+        self.run.order = order;
 
         if ctx.just_reloaded {
             self.run.reloaded_placed.insert(ctx.data.bucket);
@@ -768,11 +801,11 @@ impl<'a> Placer<'a> {
         });
     }
 
-    /// The indices of the symbols of `ctx`'s bucket, in the order to place
-    /// them. In a tilted view, those shown before go first, then the new
-    /// ones, then those hidden before.
-    fn placement_order(&self, ctx: &PlacementContext<'_>) -> Vec<usize> {
-        let mut order = ctx.bucket_symbols();
+    /// Puts the indices of the symbols of `ctx`'s bucket in `order`, in the
+    /// order to place them. In a tilted view, those shown before go first,
+    /// then the new ones, then those hidden before.
+    fn placement_order(&self, ctx: &PlacementContext<'_>, order: &mut Vec<usize>) {
+        ctx.bucket_symbols_into(order);
         if let Some(prev) = &self.run.prev
             && ctx.view.pitch() != 0.0
         {
@@ -782,9 +815,8 @@ impl<'a> Placer<'a> {
                 None => 1,
                 Some(_) => 2,
             };
-            sort::sort_indices_by(&mut order, |a, b| rank(a).cmp(&rank(b)));
+            sort::sort_indices_by(order, |a, b| rank(a).cmp(&rank(b)));
         }
-        order
     }
 }
 
@@ -793,7 +825,14 @@ impl<'a> Placer<'a> {
 impl SymbolLayer {
     /// The layer `style`, by `key`, with no buckets yet.
     pub(crate) fn new(key: usize, style: Arc<LayerStyle<Symbol>>) -> Self {
-        SymbolLayer { key, style, source_id: Arc::from(""), placement_data: Vec::new(), follower_data: Vec::new() }
+        SymbolLayer {
+            key,
+            style,
+            source_id: Arc::from(""),
+            placement_data: Vec::new(),
+            follower_data: Vec::new(),
+            reindexed: false,
+        }
     }
 
     /// Whether the layer places or draws no bucket.

@@ -25,6 +25,7 @@ use mln_wire::payload::pod;
 
 use crate::layers::segments::SegmentBase;
 use crate::layers::symbol::instance::{SymbolInstance, SymbolInstancePools, WritingMode};
+use crate::layers::symbol::placement::PositionsStamp;
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
@@ -486,6 +487,12 @@ pub(crate) struct SymbolBucketState {
     /// which layers sharing the bucket compare.
     pub(crate) dynamic_text_translation: Vec2,
     pub(crate) dynamic_icon_translation: Vec2,
+    /// What placement laid the leader's dynamic positions out from, and
+    /// each layer's own; `None` until it lays them out.
+    #[wire(skip)]
+    pub(crate) positions_stamp: Option<PositionsStamp>,
+    #[wire(skip)]
+    pub(crate) layer_positions_stamps: BTreeMap<String, PositionsStamp>,
 
     pub(crate) symbol_instances: Vec<SymbolInstance>,
     pub(crate) symbol_instance_pools: SymbolInstancePools,
@@ -827,15 +834,24 @@ fn add_placed_symbol(triangles: &mut Vec<u16>, placed_symbol: &PlacedSymbol) {
 /// index order.
 #[must_use]
 pub(crate) fn symbols_by_viewport_y(symbol_instances: &[SymbolInstance], angle: f32) -> Vec<usize> {
-    let mut result: Vec<usize> = (0..symbol_instances.len()).collect();
+    let mut result = Vec::new();
+    symbols_by_viewport_y_into(symbol_instances, angle, &mut result);
+    result
+}
+
+/// [`symbols_by_viewport_y`], into `result`, which it clears first.
+pub(crate) fn symbols_by_viewport_y_into(symbol_instances: &[SymbolInstance], angle: f32, result: &mut Vec<usize>) {
+    result.clear();
+    result.extend(0..symbol_instances.len());
     let sin = angle.sin();
     let cos = angle.cos();
-    result.sort_by_key(|&i| {
+    // Ties keep the symbols' order, as a stable sort would, without its
+    // buffer.
+    result.sort_unstable_by_key(|&i| {
         let s = &symbol_instances[i];
         let p = s.anchor.point;
-        ((sin * p.x + cos * p.y).round() as i64, Reverse(s.data_feature_index))
+        ((sin * p.x + cos * p.y).round() as i64, Reverse(s.data_feature_index), i)
     });
-    result
 }
 
 impl Bucket for SymbolBucket {

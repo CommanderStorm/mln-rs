@@ -97,6 +97,9 @@ pub(crate) struct RenderOrchestrator {
     /// shaders.
     remake_render_layers: bool,
     filtered_layers_for_source: Vec<Arc<dyn ErasedEvaluatedLayer>>,
+    /// The indexes in `layers` of each source's layers, by the source's
+    /// place in `sources_by_id`, as the last update sorted them out.
+    layers_by_source: Vec<Vec<usize>>,
 
     thread_pool: TaskGroup,
 
@@ -173,6 +176,7 @@ impl RenderOrchestrator {
             tile_cache_enabled: true,
             remake_render_layers: false,
             filtered_layers_for_source: Vec::new(),
+            layers_by_source: Vec::new(),
             _wait_for_thread_pool: WaitOnDrop(thread_pool.clone()),
             thread_pool,
             global_state: None,
@@ -555,6 +559,7 @@ impl RenderOrchestrator {
 
     pub(crate) fn reduce_memory_use(&mut self) {
         self.filtered_layers_for_source.shrink_to_fit();
+        self.layers_by_source = Vec::new();
         self.tile_store.reduce_memory_use();
         let used = self.tile_store.images_used();
         self.tile_store.images_mut().reduce_memory_use(&used);
