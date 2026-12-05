@@ -38,18 +38,28 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mln_engine::RenderMode;
-use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{
+    AnimationOptions, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
+};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, NextTick, PointerFlags, PointerKind};
 use mln_engine::map::MapEvent;
+use mln_engine::query::RenderedQueryOptions;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
+use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
+use mln_example_common::lab::{
+    Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
+};
+use mln_example_common::style::add_terrain;
+use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
 use mln_runtime::{
-    CacheDatabaseOperation, Completion, DemandMode, Device, ErrorKind, EventMask, EventType, FrameDemand,
-    FrameDisposition, LogicalExtent, Map, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions, ViewportOptions,
+    CacheDatabaseOperation, CameraFitArea, CameraFitUpdate, Completion, DemandMode, Device, ErrorKind, EventMask,
+    EventType, FrameDemand, FrameDisposition, LogicalExtent, Map, MapOptions, RenderedQueryGeometry, Runtime,
+    RuntimeEventKind, RuntimeOptions, ViewportOptions,
 };
 use mln_style::error::Error;
-use mln_style::geo::LatLng;
+use mln_style::geo::{LatLng, WrapMode};
 use mln_style::size::Size;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event_loop::EventLoopProxy;
@@ -63,7 +73,6 @@ use crate::network::Network;
 use crate::overlay::SharedPaint;
 use crate::pacing::{Pacing, Ready, Refreshes};
 use crate::settings::Settings;
-use crate::styles::{self, Projection, Style, StyleSource};
 use crate::ui::{Action, Controls, Shown};
 
 /// What the render thread starts with.
@@ -144,7 +153,8 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         let cache_db = args.cache.clone().map_or_else(|| std::env::temp_dir().join("mln-rs-cache.db"), PathBuf::from);
         RuntimeOptions { cache_path: Some(cache_db), ..RuntimeOptions::default() }
     };
-    let runtime = Runtime::with_registry(&runtime_options, mln_example_common::registry()).map_err(|e| e.message)?;
+    let (registry, plugin_handles) = mln_example_common::registry_with_handles();
+    let runtime = Runtime::with_registry(&runtime_options, registry).map_err(|e| e.message)?;
     let network = if benchmark.is_some() { Network::Offline } else { settings.network };
     if network != Network::Online {
         log_failure(network.apply(&runtime));
@@ -167,7 +177,11 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let map_size = logical_size(size, pixel_ratio);
     let options = MapOptions {
         map: mln_engine::map::MapOptions { size: map_size, pixel_ratio: pixel_ratio as f32, ..Default::default() },
-        event_mask: EventMask::NONE | EventType::MapStyleLoaded | EventType::MapIdle | EventType::MapSourceChanged,
+        event_mask: EventMask::NONE
+            | EventType::MapStyleLoaded
+            | EventType::MapIdle
+            | EventType::MapSourceChanged
+            | EventType::MapCameraWillChange,
         system_fonts: !args.no_system_fonts && benchmark.is_none(),
         ..MapOptions::default()
     };
@@ -175,8 +189,8 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         runtime.create_map(options).and_then(|(map, created)| created.wait().map(|_| map)).map_err(|e| e.message)?;
     log_failure(map.set_bounds(BoundOptions { max_pitch: Some(settings.max_pitch), ..Default::default() }));
     let style = match args.style.clone().or_else(|| std::env::var("MLN_STYLE_URL").ok()) {
-        Some(spec) => styles::style_for(&spec),
-        None => styles::default_style(),
+        Some(spec) => catalog::style_for(&spec),
+        None => catalog::default_style(),
     };
     let camera = if let Some(benchmark) = &benchmark {
         benchmark.start()
@@ -223,12 +237,23 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         None => None,
     };
 
+    let initial_probe = args.probe.clone();
+    let mut lab = Lab::new();
+    lab.set_free_bearing(settings.free_bearing);
+    let mut controls = Controls::default();
+    if initial_probe.is_some() {
+        controls.open_lab();
+    }
+    let style_dark = style.dark;
+    let lab_snapshot = lab.snapshot();
+
     let mut view = View {
         inbox,
         proxy,
         start,
         pacing: Pacing::new(refreshes, frame_interval, Instant::now()),
         runtime,
+        plugin_handles,
         network,
         cache_disabled: settings.cache_disabled,
         map: map.clone(),
@@ -245,18 +270,25 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         gestures: GestureRecognizer::new(map),
         gestures_animating: false,
         gestures_deadline: None,
+        center_anchored_zoom: false,
+        last_pointer_primary: true,
         box_zoom: None,
         ui,
-        controls: Controls::default(),
+        controls,
         ui_input: None,
         ui_window: egui::RawInput::default(),
         ui_repaint_at: None,
         ui_shapes: Vec::new(),
         paint,
         style_info: StyleInfo::default(),
-        styles: styles::styles(),
+        styles: catalog::styles(),
         style,
-        projection: Projection::default(),
+        active_dark: style_dark,
+        projection: ProjectionOverride::default(),
+        lab,
+        lab_snapshot,
+        lab_snapshot_rev: 0,
+        last_lab_tick: Instant::now(),
         next_backend: None,
         frame_report: String::new(),
         benchmark,
@@ -278,6 +310,10 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     } else {
         let style = view.style.clone();
         view.load_style(style);
+        if let Some(probe_id) = initial_probe {
+            let effects = view.lab.select_probe(Some(&probe_id), &view.map);
+            view.run_lab_effects(effects);
+        }
     }
 
     view.run();
@@ -370,6 +406,7 @@ struct View {
     pacing: Pacing<DisplayRefreshes>,
 
     runtime: Runtime,
+    plugin_handles: PluginHandles,
     network: Network,
     /// Whether the cache database keeps nothing the map loads.
     cache_disabled: bool,
@@ -399,6 +436,10 @@ struct View {
     gestures_animating: bool,
     /// When the recognizer next needs a tick, outside the frames it asks for.
     gestures_deadline: Option<Instant>,
+    /// Keep wheel/pinch/tap zoom anchored at the padded camera center (Follow mode).
+    center_anchored_zoom: bool,
+    /// Whether the most recent `PointerDown` was a primary click/touch (vs right-click).
+    last_pointer_primary: bool,
     /// The box a box-zoom drag draws, which the controls show.
     box_zoom: Option<[ScreenCoordinate; 2]>,
 
@@ -417,11 +458,16 @@ struct View {
     ui_shapes: Vec<egui::epaint::ClippedShape>,
     paint: SharedPaint,
     style_info: StyleInfo,
-    styles: Vec<Style>,
-    style: Style,
-    /// The projection the controls picked, which each style that loads
-    /// takes.
-    projection: Projection,
+    styles: Vec<StyleEntry>,
+    style: StyleEntry,
+    /// Whether the currently displayed style (catalog or probe) is dark.
+    active_dark: bool,
+    /// The projection override picked in the Lab, applied to each style.
+    projection: ProjectionOverride,
+    lab: Lab,
+    lab_snapshot: LabSnapshot,
+    lab_snapshot_rev: u64,
+    last_lab_tick: Instant,
     /// The backend the controls asked for, which the next frame switches to.
     next_backend: Option<Kind>,
     frame_report: String,
@@ -452,7 +498,7 @@ impl View {
     }
 
     /// Loads `style` and names the window after it.
-    fn load_style(&mut self, style: Style) {
+    fn load_style(&mut self, style: StyleEntry) {
         let loaded = match &style.source {
             StyleSource::Url(url) => self.map.set_style_url(url),
             StyleSource::Json(json) => self.map.set_style_json(json),
@@ -473,28 +519,111 @@ impl View {
         } else {
             "custom style".to_owned()
         };
-        let _ = self.proxy.send_event(UserEvent::SetTitle(format!("mln-rs: {name}")));
+        let _ = self.proxy.send_event(UserEvent::SetTitle(format!("mln-rs Lab: {name}")));
+        self.active_dark = style.dark;
         self.style = style;
         self.style_loaded = false;
     }
 
     /// Adds the style's terrain to the style that loaded, and draws it with
-    /// the projection the controls picked. A command that runs once another
-    /// style has started loading changes nothing.
+    /// the projection the Lab picked. A command that runs once another style
+    /// has started loading changes nothing.
     fn customize_style(&self) {
-        let (terrain, projection) = (self.style.terrain.clone(), self.projection);
-        if terrain.is_none() && projection == Projection::Style {
+        let terrain = if self.lab.active_owns_style() { None } else { self.style.terrain.clone() };
+        let projection = self.projection;
+        if terrain.is_none() && projection == ProjectionOverride::Style {
             return;
         }
         log_edit_failure(self.map.with_core(move |map| {
             if let Some(terrain) = &terrain {
-                styles::add_terrain(map, terrain)?;
+                add_terrain(map, terrain)?;
             }
-            if projection != Projection::Style {
+            if projection != ProjectionOverride::Style {
                 projection.apply(map)?;
             }
             Ok(())
         }));
+    }
+
+    fn live_camera(&self) -> LiveCamera {
+        let camera = self.map.snapshot().ok().map(|s| CameraOptions::from(s.view.camera)).unwrap_or_default();
+        let center = camera.center.unwrap_or_default();
+        LiveCamera {
+            latitude: center.latitude(),
+            longitude: center.longitude(),
+            zoom: camera.zoom.unwrap_or_default(),
+            pitch: camera.pitch.unwrap_or_default(),
+            bearing: camera.bearing.unwrap_or_default(),
+            roll: camera.roll.unwrap_or_default(),
+            fov: camera.fov.unwrap_or(36.87),
+        }
+    }
+
+    fn run_lab_effects(&mut self, effects: Vec<LabEffect>) {
+        for effect in effects {
+            match effect {
+                LabEffect::LoadStyleJson { json, dark } => {
+                    self.active_dark = dark;
+                    self.style_loaded = false;
+                    log_failure(self.map.set_style_json(json));
+                }
+                LabEffect::LoadCatalogStyle(key) => {
+                    let style = catalog::style_for(key);
+                    self.load_style(style);
+                }
+                LabEffect::RestoreCatalogStyle => {
+                    let style = self.style.clone();
+                    self.load_style(style);
+                }
+                LabEffect::Camera(update) => {
+                    log_failure(self.map.update_camera(*update));
+                }
+                LabEffect::FitBounds { bounds, padding, mode, duration_ms } => {
+                    let animation = duration_ms
+                        .map_or_else(AnimationOptions::default, |ms| AnimationOptions::new(Duration::from_millis(ms)));
+                    let update = CameraFitUpdate {
+                        mode,
+                        fit: CameraFitOptions { margin: padding, ..CameraFitOptions::default() },
+                        animation,
+                    };
+                    log_failure(self.map.fit_camera(CameraFitArea::Bounds(bounds), &update));
+                }
+                LabEffect::SetProjection(spec) => {
+                    self.projection = spec.as_deref().map_or(ProjectionOverride::Style, ProjectionOverride::from_key);
+                    let projection = self.projection;
+                    log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
+                }
+                LabEffect::SetFreeBearing(on) => {
+                    log_failure(self.map.set_viewport_options(free_bearing_options(on)));
+                    self.lab.set_free_bearing(on);
+                }
+                LabEffect::SetCenterAnchoredZoom(on) => {
+                    self.center_anchored_zoom = on;
+                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
+                }
+                LabEffect::SyncOpeningHoursClock(unix_seconds) => {
+                    self.plugin_handles.set_opening_hours_unix_seconds(unix_seconds);
+                    log_failure(self.map.invalidate_expression_functions(vec![IS_OPEN_NOW_EXPRESSION.to_owned()]));
+                }
+                LabEffect::QueryRenderedFeatures { screen, layers } => {
+                    if let Some(window) = &self.window {
+                        let inbox = Arc::clone(&self.inbox);
+                        let options = RenderedQueryOptions::new(layers, None);
+                        match window.session().query_rendered_features(RenderedQueryGeometry::Point(screen), options) {
+                            Ok(done) => done.on_complete(move |result| {
+                                if let Ok(features) = result {
+                                    let hits = features.iter().map(QueryHit::from_feature).collect();
+                                    inbox.send(Message::QueryResult { screen, hits });
+                                }
+                            }),
+                            Err(e) => tracing::debug!(error = %e.message, "rendered query failed"),
+                        }
+                    }
+                }
+            }
+        }
+        self.ui_repaint_at = Some(Instant::now());
+        self.dirty = true;
     }
 
     /// Reads what the controls show of the map's style, once the commands
@@ -599,6 +728,7 @@ impl View {
     fn frame_due(&self, now: Instant) -> bool {
         self.needs_frame()
             || self.gestures_animating
+            || self.lab.needs_tick()
             || !self.inbox.is_empty()
             || self.ui_input.is_some()
             || self.next_deadline().is_some_and(|at| at <= now)
@@ -626,6 +756,17 @@ impl View {
         let next = self.gestures.tick(ms);
         self.schedule_tick(next);
         self.answer_events();
+
+        if self.lab.needs_tick() {
+            let dt_ms = now.saturating_duration_since(self.last_lab_tick).as_secs_f64() * 1000.0;
+            self.last_lab_tick = now;
+            if dt_ms > 0.0 {
+                let effects = self.lab.tick(dt_ms.min(100.0), &self.map);
+                self.run_lab_effects(effects);
+            }
+        } else {
+            self.last_lab_tick = now;
+        }
 
         self.redraw |= self.inbox.take_redraw();
         let controls_due =
@@ -690,9 +831,19 @@ impl View {
             Message::Map(MapEvent::StyleLoaded) => {
                 self.style_loaded = true;
                 self.customize_style();
+                let effects = self.lab.on_style_loaded(&self.map);
+                self.run_lab_effects(effects);
                 self.read_style(true);
             }
             Message::Map(MapEvent::SourceChanged { .. }) => self.read_style(false),
+            Message::Map(MapEvent::CameraWillChange(change)) => {
+                let prev_rev = self.lab.revision();
+                let effects = self.lab.on_camera_change(change, &self.map);
+                self.run_lab_effects(effects);
+                if self.lab.revision() != prev_rev {
+                    self.ui_repaint_at = Some(Instant::now());
+                }
+            }
             Message::Map(MapEvent::Idle) => self.idle = true,
             Message::Map(_) => {}
             Message::Style { info, loaded } => {
@@ -703,12 +854,24 @@ impl View {
                 self.ui_repaint_at = Some(Instant::now());
             }
             Message::CacheReset => self.clear_renderer(),
+            Message::QueryResult { screen, hits } => {
+                let effects = self.lab.on_query_result(screen, &hits, &self.map);
+                self.run_lab_effects(effects);
+            }
         }
     }
 
     /// Feeds one input to the gesture recognizer, answers its events, and
     /// draws the controls again when a box zoom's box moved.
-    fn gesture(&mut self, input: Input, at: Instant) {
+    fn gesture(&mut self, mut input: Input, at: Instant) {
+        if let Input::PointerDown { drag_action, .. } = input {
+            self.last_pointer_primary = drag_action != DragAction::Rotate;
+        }
+        if self.center_anchored_zoom
+            && let Input::Delta { anchor, .. } = &mut input
+        {
+            *anchor = None;
+        }
         let ms = self.ms(at);
         self.gestures.handle(input, ms);
         self.schedule_tick(self.gestures.next_tick());
@@ -730,13 +893,31 @@ impl View {
         };
     }
 
-    /// Answers the recognizer's events: a notch ticks the trackpad. The app
-    /// has no use for taps.
+    /// Answers the recognizer's events: notches tick the trackpad, and primary
+    /// single taps dismiss transient popovers and forward to the Lab.
     fn answer_events(&mut self) {
+        let mut taps = Vec::new();
         for event in self.gestures.take_events() {
-            if let GestureEvent::Notch { .. } = event {
-                let _ = self.proxy.send_event(UserEvent::Notch);
+            match event {
+                GestureEvent::Notch { .. } => {
+                    let _ = self.proxy.send_event(UserEvent::Notch);
+                }
+                GestureEvent::SingleTap { position, .. } if self.last_pointer_primary => taps.push(position),
+                _ => {}
             }
+        }
+        if !taps.is_empty() {
+            self.controls.dismiss_popovers();
+            self.ui_repaint_at = Some(Instant::now());
+        }
+        for screen in taps {
+            let lng_lat = self
+                .map
+                .projection(None)
+                .ok()
+                .and_then(|proj| proj.lat_lng_for_pixel(&screen, WrapMode::Unwrapped).ok());
+            let effects = self.lab.on_tap(TapEvent { screen, lng_lat }, &self.map);
+            self.run_lab_effects(effects);
         }
     }
 
@@ -764,6 +945,20 @@ impl View {
     /// Repeats move half as far as the initial press.
     fn on_key(&mut self, code: KeyCode, pressed: bool, repeat: bool, modifiers: ModifiersState, at: Instant) {
         if !pressed {
+            return;
+        }
+        if (code == KeyCode::KeyL || code == KeyCode::KeyD)
+            && !repeat
+            && !modifiers.control_key()
+            && !modifiers.super_key()
+            && !modifiers.alt_key()
+        {
+            if code == KeyCode::KeyL {
+                self.controls.toggle_lab();
+            } else {
+                self.controls.toggle_perf();
+            }
+            self.ui_repaint_at = Some(Instant::now());
             return;
         }
         let shift = modifiers.shift_key();
@@ -815,25 +1010,28 @@ impl View {
         }
         input.time = Some(now.saturating_duration_since(self.start).as_secs_f64());
 
-        let snapshot = self.map.snapshot().ok();
-        let camera = snapshot.as_ref().map(|snapshot| snapshot.view.camera);
+        let live_camera = self.live_camera();
+        self.lab.set_live_camera(live_camera);
+        if self.lab_snapshot_rev != self.lab.revision() {
+            self.lab_snapshot = self.lab.snapshot();
+            self.lab_snapshot_rev = self.lab.revision();
+        }
         let adapter = self.window.as_ref().map(|window| window.adapter(&self.paint.borrow())).unwrap_or_default();
-        let status = [adapter, self.frame_report.clone()];
         let shown = Shown {
             styles: &self.styles,
             style: &self.style,
+            dark: self.active_dark,
             style_name: &self.style_info.name,
-            loading: !snapshot.as_ref().is_some_and(|snapshot| snapshot.fully_loaded),
-            bearing: camera.map_or(0.0, |camera| camera.bearing),
-            pitch: camera.map_or(0.0, |camera| camera.pitch),
-            attributions: &self.style_info.attributions,
             projection: self.projection,
-            free_bearing: snapshot.as_ref().is_some_and(|snapshot| snapshot.view.viewport.globe_free_bearing),
+            camera: live_camera,
+            attributions: &self.style_info.attributions,
+            backend: self.kind,
             network: self.network,
             cache_disabled: self.cache_disabled,
-            backend: self.kind,
-            status: &status,
+            adapter: &adapter,
+            frame_report: &self.frame_report,
             box_zoom: self.box_zoom,
+            lab: &self.lab_snapshot,
         };
         let mut actions = Vec::new();
         let controls = &mut self.controls;
@@ -877,9 +1075,16 @@ impl View {
             Action::PickStyle(index) => {
                 if let Some(style) = self.styles.get(index).cloned() {
                     let camera = style.camera;
-                    self.load_style(style);
-                    if let Some(camera) = camera {
-                        self.gestures.step_to(&CameraUpdate { camera: camera.options(), ..Default::default() });
+                    if self.lab.active_owns_style() {
+                        let deferred = camera.map(|c| CameraUpdate { camera: c.options(), ..Default::default() });
+                        let effects = self.lab.dismiss_style_probe(&self.map, deferred);
+                        self.run_lab_effects(effects);
+                        self.load_style(style);
+                    } else {
+                        self.load_style(style);
+                        if let Some(camera) = camera {
+                            self.gestures.step_to(&CameraUpdate { camera: camera.options(), ..Default::default() });
+                        }
                     }
                 }
             }
@@ -887,8 +1092,24 @@ impl View {
                 self.projection = projection;
                 log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
             }
-            Action::SetFreeBearing(free_bearing) => {
-                log_failure(self.map.set_viewport_options(free_bearing_options(free_bearing)));
+            Action::SelectProbe(id) => {
+                let effects = self.lab.select_probe(id.as_deref(), &self.map);
+                self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
+            }
+            Action::SetProbeControl { id, value } => {
+                let effects = self.lab.set_control(&id, value, &self.map);
+                self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
+            }
+            Action::SetTool { id, on } => {
+                let effects = self.lab.set_tool(id, on, &self.map);
+                self.run_lab_effects(effects);
+                self.ui_repaint_at = Some(Instant::now());
+            }
+            Action::ClearPopup => {
+                self.lab.clear_popup();
+                self.ui_repaint_at = Some(Instant::now());
             }
             Action::SetNetwork(network) => {
                 self.network = network;

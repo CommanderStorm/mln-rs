@@ -7,21 +7,33 @@ description.workspace = true
 license.workspace = true
 repository.workspace = true
 include.workspace = true
-# Shared helpers for the desktop and web example apps: the EPSG:3413 projection
-# for the catalog's Arctic style, the runtime registry setup, and terrain /
-# projection style edits. Never released.
+# Shared Lab core, plugin registry, style catalog, and runtime style helpers
+# for the desktop and web example apps. Never released.
 publish = false
 
 [lib]
 name = "mln_example_common"
 
 [dependencies]
+geo-types.workspace = true
+mln_camera_scale.workspace = true
+mln_debug_overlays.workspace = true
 mln_engine.workspace = true
+mln_image_process.workspace = true
+mln_location_puck.workspace = true
+mln_opening_hours.workspace = true
+mln_plugin.workspace = true
 mln_projections.workspace = true
+mln_regex.workspace = true
 mln_runtime.workspace = true
 mln_style.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 serde_json_borrow.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+mln_runtime = { workspace = true, features = ["webgpu"] }
 
 [lints]
 workspace = true

@@ -30,15 +30,18 @@ import type {
   Bindings,
   Box,
   Camera,
+  CameraFull,
   CheckBindings,
   CheckWebMap,
   FromMap,
   Input,
+  LabSnapshot,
   Loaded,
   Start,
   StyleSource,
   TileWorkerReport,
   ToMap,
+  WebLabHostEffect,
 } from "./protocol.ts";
 import type { Terrain } from "./styles.ts";
 
@@ -364,13 +367,25 @@ async function run({
   set_preloads(takePreload);
 
   // The runtime connects its session to the tile workers' Web Workers over
-  // their control ports, which report the replies they send and their
-  // panics.
+  // their control ports, which report the replies they send, clock-sync
+  // acknowledgements, and their panics.
   let replies = 0;
+  let clockSeq = 0;
+  let pendingClockAcks = 0;
+  let clockMap: WebMap | undefined;
   tileWorkers.forEach((control, i) => {
     control.onmessage = ({ data }: MessageEvent<TileWorkerReport>) => {
       if ("fatal" in data) fatal(`tile worker ${i}`, data.fatal);
-      else replies += data.replies;
+      else if ("clockAck" in data) {
+        if (data.clockAck === clockSeq && pendingClockAcks > 0) {
+          pendingClockAcks--;
+          if (pendingClockAcks === 0) {
+            guard(() => clockMap?.lab_clock_synced());
+          }
+        }
+      } else {
+        replies += data.replies;
+      }
     };
   });
   let spawned = 0;
@@ -412,11 +427,45 @@ async function run({
     return () => {};
   }
   rendering = map;
+  clockMap = map;
+  let publishedLabRev = -1n;
+  const syncLab = () => {
+    const effectsJson = map.lab_take_host_effects_json();
+    if (effectsJson !== undefined) {
+      const effects = JSON.parse(effectsJson) as WebLabHostEffect[];
+      for (const effect of effects) {
+        if (effect.type === "syncClock") {
+          clockSeq++;
+          if (tileWorkers.length === 0) {
+            map.lab_clock_synced();
+          } else {
+            pendingClockAcks = tileWorkers.length;
+            for (const control of tileWorkers) {
+              control.postMessage({
+                type: "syncClock",
+                unixSeconds: effect.unix_seconds,
+                seq: clockSeq,
+              });
+            }
+          }
+        } else {
+          post({ type: "labHostEffect", effect });
+        }
+      }
+    }
+    const rev = map.lab_revision();
+    if (rev !== publishedLabRev) {
+      publishedLabRev = rev;
+      const snapshot = JSON.parse(map.lab_snapshot_json()) as LabSnapshot;
+      post({ type: "labSnapshot", snapshot });
+    }
+  };
   const reportCanvasSize = () => {
     const [width = 0, height = 0] = map.canvas_size();
     post({ type: "canvasSize", width, height, ratio: map.scale_factor() });
   };
   reportCanvasSize();
+  syncLab();
 
   if (panic) {
     if (!panic_for_check) {
@@ -492,7 +541,9 @@ async function run({
   let lastDrawn: number | null = null;
   function drawFrame(time: number) {
     const drew = map.frame(performance.now());
+    syncLab();
     if (map.take_notch()) post({ type: "notch" });
+    if (map.take_map_tap()) post({ type: "mapTap" });
     if (drew) {
       if (debug && lastDrawn !== null) {
         post({
@@ -505,13 +556,22 @@ async function run({
       }
       lastDrawn = time;
     }
-    const [lat = 0, lon = 0, zoom = 0, bearing = 0, pitch = 0] = map.camera();
-    const next = [lat, lon, zoom, bearing, pitch].join();
+    const [
+      lat = 0,
+      lon = 0,
+      zoom = 0,
+      bearing = 0,
+      pitch = 0,
+      roll = 0,
+      fov = 36.87,
+    ] = map.camera_full();
+    const full: CameraFull = [lat, lon, zoom, bearing, pitch, roll, fov];
+    const next = full.join();
     const camera: Camera = [lat, lon, zoom, bearing, pitch];
     if (next !== shownCamera) {
       shownCamera = next;
       stillFrames = 0;
-      post({ type: "camera", camera });
+      post({ type: "camera", camera, full });
     } else {
       stillFrames++;
     }
@@ -597,9 +657,11 @@ async function run({
           break;
         case "globeFreeBearing":
           map.set_globe_free_bearing(data.on);
+          syncLab();
           break;
         case "projection":
           map.set_projection(data.projection ?? undefined);
+          syncLab();
           break;
         case "follow":
           map.follow(...data.camera);
@@ -625,11 +687,34 @@ async function run({
             post({ type: "box", box });
           }
           if (map.take_notch()) post({ type: "notch" });
+          if (map.take_map_tap()) post({ type: "mapTap" });
           break;
         }
         case "debug":
           debug = data.on;
           report(true);
+          break;
+        case "labSelectProbe":
+          map.lab_select_probe(data.id ?? undefined);
+          syncLab();
+          break;
+        case "labDismissStyleProbe":
+          map.lab_dismiss_style_probe(
+            data.nextCamera ? new Float64Array(data.nextCamera) : undefined,
+          );
+          syncLab();
+          break;
+        case "labControl":
+          map.lab_set_control(data.id, JSON.stringify(data.value));
+          syncLab();
+          break;
+        case "labTool":
+          map.lab_set_tool(data.id, data.on);
+          syncLab();
+          break;
+        case "labClearPopup":
+          map.lab_clear_popup();
+          syncLab();
           break;
         case "preload":
         case "start":

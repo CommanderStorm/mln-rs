@@ -45,7 +45,9 @@ cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --no-default-features
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --features gpu-check
 cargo clippy --target wasm32-unknown-unknown -p mln-rs-web --no-default-features --features webgl,gpu-check
 lacks '^rusqlite ' -p mln-rs-web --edges normal
-lacks '^cc ' -p mln-rs-web --edges normal,build
+# Exclude host proc-macros (e.g. `pest_derive` via `mln-rs-opening-hours`) while
+# still forbidding any C build (`cc`) targeting wasm32 in `mln-rs-web`.
+lacks '^cc ' -p mln-rs-web --edges normal,build,no-proc-macro
 lacks '^(mln-rs-gl|glow) ' -p mln-rs-web --edges normal
 lacks '^(mln-rs-webgpu|wgpu) ' -p mln-rs-web --no-default-features --features webgl --edges normal
 lacks '^icu_' -p mln-rs-web --edges normal

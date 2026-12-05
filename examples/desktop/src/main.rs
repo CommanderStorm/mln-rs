@@ -41,11 +41,11 @@ mod network;
 mod overlay;
 mod pacing;
 mod settings;
-mod styles;
 mod ui;
 mod view;
 #[cfg(not(target_vendor = "apple"))]
 mod vulkan_overlay;
+mod widgets;
 #[cfg(windows)]
 mod win32_window;
 
@@ -75,6 +75,7 @@ const USAGE: &str = "  mln-desktop {OPTIONS}
                                         3g or offline
       --disable-cache                   Don't keep what the map loads in the cache
       -s[STYLE], --style=[STYLE]        Map stylesheet (catalog key, URL, or file)
+      --probe=[ID]                      Open directly on a showcase (e.g. live-location)
       -c[file], --cache=[file]          Cache database file name
       -x[degrees], --lon=[degrees]      Longitude
       -y[degrees], --lat=[degrees]      Latitude
@@ -107,6 +108,7 @@ pub(crate) struct Args {
     pub(crate) network: network::Network,
     pub(crate) disable_cache: bool,
     pub(crate) style: Option<String>,
+    pub(crate) probe: Option<String>,
     pub(crate) cache: Option<String>,
     pub(crate) lon: Option<f64>,
     pub(crate) lat: Option<f64>,
@@ -171,6 +173,7 @@ fn parse_args() -> Result<Args, String> {
             "network" => args.network = network::Network::parse(&value(&name)?)?,
             "disable-cache" => args.disable_cache = true,
             "s" | "style" => args.style = Some(value(&name)?),
+            "probe" => args.probe = Some(value(&name)?),
             "c" | "cache" => args.cache = Some(value(&name)?),
             "x" | "lon" => args.lon = Some(number(value(&name)?, &name)?),
             "y" | "lat" => args.lat = Some(number(value(&name)?, &name)?),

@@ -45,6 +45,8 @@ mln_runtime.workspace = true
 mln_style.workspace = true
 mln_webgpu = { workspace = true, optional = true }
 parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-log.workspace = true
 wasm-bindgen.workspace = true

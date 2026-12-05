@@ -45,6 +45,16 @@ impl Network {
         }
     }
 
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Network::Online => "online",
+            Network::Fast4g => "fast-4g",
+            Network::Slow4g => "slow-4g",
+            Network::ThreeG => "3g",
+            Network::Offline => "offline",
+        }
+    }
+
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Network::Online => "No throttling",

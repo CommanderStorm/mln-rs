@@ -73,7 +73,7 @@ impl Style {
                     quote(source_id)
                 )));
             };
-            if source.info().layer_kind != type_info.source {
+            if type_info.source != SourceKind::Any && source.info().layer_kind != type_info.source {
                 return Err(Error::invalid_argument(format!(
                     "source {} does not support {} layer {}",
                     quote(source_id),

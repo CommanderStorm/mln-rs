@@ -30,8 +30,10 @@ import type {
 export function serve({
   default: init,
   mlnWebServeTileWorker,
+  mlnWebSetOpeningHoursClock,
   panic_for_check,
-}: Bindings<"mlnWebServeTileWorker"> & CheckBindings) {
+}: Bindings<"mlnWebServeTileWorker" | "mlnWebSetOpeningHoursClock"> &
+  CheckBindings) {
   let control: MessagePort | null = null;
   const ports: MessagePort[] = [];
   // Once the instance panicked, the panic's message.
@@ -91,7 +93,13 @@ export function serve({
     }
     // The control port keeps the connections that arrive before the
     // instance starts.
-    data.control.onmessage = ({ data }: MessageEvent<TileWorkerConnect>) =>
-      connect(data.port);
+    data.control.onmessage = ({ data }: MessageEvent<TileWorkerConnect>) => {
+      if ("type" in data) {
+        call(() => mlnWebSetOpeningHoursClock(data.unixSeconds));
+        report({ clockAck: data.seq });
+      } else {
+        connect(data.port);
+      }
+    };
   };
 }

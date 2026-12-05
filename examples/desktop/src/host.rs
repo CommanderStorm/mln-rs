@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, Input, Modes, PointerFlags, PointerKind};
 use mln_engine::map::MapEvent;
+use mln_example_common::lab::QueryHit;
 use mln_runtime::frame_pacer::FramePacer;
 use mln_style::error::Error;
 use parking_lot::{Condvar, Mutex};
@@ -108,6 +109,11 @@ pub(crate) enum Message {
     },
     /// The cache database finished resetting, on the runtime's thread.
     CacheReset,
+    /// Rendered-feature query results for a Lab tap.
+    QueryResult {
+        screen: ScreenCoordinate,
+        hits: Vec<QueryHit>,
+    },
 }
 
 /// What the render thread asks of the main thread.

@@ -484,3 +484,35 @@ fn other_root_properties_read_as_loaded_and_reject_changes() {
         assert_fails(style.root_property_json(name), ErrorKind::InvalidArgument, "not a style root property");
     }
 }
+
+#[test]
+fn add_layer_json_accepts_any_source_kind_on_every_source_type() {
+    use crate::expression::Functions;
+    use crate::layer::dynamic::{DynamicLayerDesc, DynamicStyleLayerType};
+    use crate::layer::{ErasedStyleLayerType, LayerTypeInfo, SourceKind};
+    use crate::source::style_source_entry;
+    use crate::sources::{GeoJsonSourceType, RasterDemSourceType};
+
+    let any_type: &'static dyn ErasedStyleLayerType = DynamicStyleLayerType::leak(DynamicLayerDesc {
+        info: LayerTypeInfo { name: "test:any-source", source: SourceKind::Any, from_json: true },
+        properties: Vec::new(),
+        reports_content_elevation: false,
+    })
+    .unwrap();
+    let registry = Arc::new(StyleRegistry::new(
+        Functions::with_builtins(),
+        [any_type],
+        [style_source_entry::<GeoJsonSourceType>(), style_source_entry::<RasterDemSourceType>()],
+        [],
+        [],
+    ));
+
+    let mut style = Style::new(registry);
+    style.load_json(r#"{"version":8,"sources":{},"layers":[]}"#);
+    style.add_source_json("points", EMPTY_GEOJSON_SOURCE);
+    style.add_source_json("dem", DEM_SOURCE);
+
+    style.add_layer_json(r#"{"id":"any-geo","type":"test:any-source","source":"points"}"#, None).unwrap();
+    style.add_layer_json(r#"{"id":"any-dem","type":"test:any-source","source":"dem"}"#, None).unwrap();
+    assert_eq!(style.layers().len(), 2);
+}

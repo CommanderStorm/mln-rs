@@ -55,12 +55,27 @@ fn start() {
     }
 }
 
+/// Shared `OpeningHoursClock` for tile workers running inside this Web Worker
+/// Wasm instance. Updated via [`set_opening_hours_clock`] before the map
+/// worker invalidates `org.maplibre.is-open-now`.
+static TILE_WORKER_CLOCK: std::sync::LazyLock<mln_example_common::OpeningHoursClock> = std::sync::LazyLock::new(|| {
+    mln_example_common::OpeningHoursClock::new(mln_example_common::DEFAULT_OPENING_HOURS_UNIX_SECONDS)
+});
+
 /// Runs tile workers for the map side at the other end of `port`, until it
 /// disconnects. web/tile-worker.ts calls it for each port that a map's Web
 /// Worker sends it.
 #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
 pub fn serve_tile_worker(port: &web_sys::MessagePort) {
-    mln_runtime::web::tile_worker::serve(port, mln_example_common::registry());
+    let registry = mln_example_common::registry_with_clock(TILE_WORKER_CLOCK.clone());
+    mln_runtime::web::tile_worker::serve(port, registry);
+}
+
+/// Updates this tile worker instance's `OpeningHoursClock` before the map
+/// worker invalidates `org.maplibre.is-open-now`.
+#[wasm_bindgen(js_name = mlnWebSetOpeningHoursClock)]
+pub fn set_opening_hours_clock(unix_seconds: f64) {
+    TILE_WORKER_CLOCK.set_unix_seconds(unix_seconds as i64);
 }
 
 /// Panics with `message`. Only check/check.mjs calls it (the page's `panic`

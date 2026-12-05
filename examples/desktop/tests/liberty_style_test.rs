@@ -8,13 +8,10 @@
 use std::sync::mpsc;
 
 use mln_engine::map::MapEvent;
-use mln_example_common::style::TERRAIN_SOURCE;
+use mln_example_common::catalog::{ProjectionOverride, StyleSource, style_for};
+use mln_example_common::style::{TERRAIN_SOURCE, add_terrain};
 use mln_runtime::{Completion, MapOptions, Runtime, RuntimeEventKind, RuntimeOptions};
 use mln_style::size::Size;
-
-// The app's styles and the edits it makes to them (src/styles.rs).
-#[path = "../src/styles.rs"]
-mod styles;
 
 const LIBERTY: &str = "https://tiles.openfreemap.org/styles/liberty";
 
@@ -56,22 +53,17 @@ fn loads_liberty_over_https() {
 fn projections_override_the_style_and_style_restores_it() {
     let (_runtime, map) = map();
     map.set_style_url(LIBERTY).unwrap().wait().unwrap();
-    let projection = |picked: styles::Projection| {
+    let projection = |picked: ProjectionOverride| {
         map.with_core(move |map| picked.apply(map)).unwrap().wait().unwrap().unwrap();
         map.style_root_property("projection").and_then(Completion::wait).unwrap()
     };
     let own = map.style_root_property("projection").and_then(Completion::wait).unwrap();
-    for picked in styles::Projection::ALL {
-        let kind = match picked {
-            styles::Projection::Style => continue,
-            styles::Projection::Flat => "mercator",
-            styles::Projection::Globe => "vertical-perspective",
-            styles::Projection::Handoff => "globe",
-        };
+    for picked in ProjectionOverride::ALL {
+        let Some(kind) = picked.spec_type() else { continue };
         let set: serde_json::Value = serde_json::from_str(&projection(picked).unwrap()).unwrap();
-        assert_eq!(set["type"], kind, "{}: {}", picked.name(), picked.hint());
+        assert_eq!(set["type"], kind, "{}", picked.key());
     }
-    assert_eq!(own, projection(styles::Projection::Style));
+    assert_eq!(own, projection(ProjectionOverride::Style));
 }
 
 /// Satellite 3D: Satellite, then a Mapterhorn DEM and the style's terrain on
@@ -79,10 +71,10 @@ fn projections_override_the_style_and_style_restores_it() {
 #[test]
 #[ignore = "needs network access"]
 fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
-    let satellite_3d = styles::style_for("satellite-3d");
-    let styles::StyleSource::Url(url) = satellite_3d.source else { panic!("Satellite 3D has no URL") };
+    let satellite_3d = style_for("satellite-3d");
+    let StyleSource::Url(url) = satellite_3d.source else { panic!("Satellite 3D has no URL") };
     // The URL opens the plain style.
-    assert_eq!(None, styles::style_for(&url).terrain);
+    assert_eq!(None, style_for(&url).terrain);
     let terrain = satellite_3d.terrain.unwrap();
     assert_eq!(None, terrain.hillshade);
 
@@ -105,7 +97,7 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
     for _ in 0..2 {
         // The second time changes nothing.
         let added = terrain.clone();
-        map.with_core(move |map| styles::add_terrain(map, &added)).unwrap().wait().unwrap().unwrap();
+        map.with_core(move |map| add_terrain(map, &added)).unwrap().wait().unwrap().unwrap();
     }
 
     let json = map.style_root_property("terrain").and_then(Completion::wait).unwrap().unwrap();
@@ -137,11 +129,11 @@ fn satellite_3d_adds_mapterhorn_terrain_to_satellite() {
 #[test]
 #[ignore = "needs network access"]
 fn liberty_3d_shades_the_ground_under_libertys_buildings() {
-    let terrain = styles::style_for("liberty-3d").terrain.unwrap();
+    let terrain = style_for("liberty-3d").terrain.unwrap();
     let (_runtime, map) = map();
     map.set_style_url(LIBERTY).unwrap().wait().unwrap();
     let added = terrain.clone();
-    map.with_core(move |map| styles::add_terrain(map, &added)).unwrap().wait().unwrap().unwrap();
+    map.with_core(move |map| add_terrain(map, &added)).unwrap().wait().unwrap().unwrap();
 
     let layers: Vec<String> =
         map.style_layers().and_then(Completion::wait).unwrap().into_iter().map(|layer| layer.id).collect();

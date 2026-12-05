@@ -1,3 +1,5 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 // The page in web/, built into dist/ with every asset's name hashed by its
@@ -8,9 +10,10 @@ import { defineConfig } from "vite";
 export default defineConfig({
   root: "web",
   base: "./",
+  plugins: [react(), tailwindcss()],
   server: {
-    // Allow importing shared catalog files such as ../styles.json in dev mode.
-    fs: { allow: [".."] },
+    // Allow importing shared catalog and token files from ../ and ../../common.
+    fs: { allow: ["..", "../.."] },
   },
   build: {
     outDir: "../dist",

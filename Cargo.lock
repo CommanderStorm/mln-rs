@@ -2887,12 +2887,22 @@ dependencies = [
 name = "mln-rs-example-common"
 version = "0.0.23"
 dependencies = [
+ "geo-types",
+ "mln-rs-camera-scale",
+ "mln-rs-debug-overlays",
  "mln-rs-engine",
+ "mln-rs-image-process",
+ "mln-rs-location-puck",
+ "mln-rs-opening-hours",
+ "mln-rs-plugin",
  "mln-rs-projections",
+ "mln-rs-regex",
  "mln-rs-runtime",
  "mln-rs-style",
+ "serde",
  "serde_json",
  "serde_json_borrow",
+ "tracing",
 ]
 
 [[package]]
@@ -3239,6 +3249,8 @@ dependencies = [
  "mln-rs-style",
  "mln-rs-webgpu",
  "parking_lot",
+ "serde",
+ "serde_json",
  "tracing",
  "tracing-log",
  "wasm-bindgen",

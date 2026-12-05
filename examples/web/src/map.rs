@@ -16,21 +16,29 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use mln_engine::camera::{AnimationOptions, BoundOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::camera::{
+    AnimationOptions, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
+};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
-use mln_engine::map::MapEvent;
+use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
+use mln_engine::query::RenderedQueryOptions;
+use mln_example_common::lab::{
+    ControlValue, Lab, LabEffect, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
+};
 use mln_example_common::style::{Terrain, add_terrain, set_projection};
+use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_runtime::web::{pump, shaper};
 use mln_runtime::{
-    AttachOptions, DemandMode, Error, ErrorKind, EventMask, EventType, FrameDemand, FrameDisposition, LogicalExtent,
-    Map, MapOptions, RenderSession, RenderTarget, Runtime, RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface,
-    ViewportOptions,
+    AttachOptions, CameraFitArea, CameraFitUpdate, DemandMode, Error, ErrorKind, EventMask, EventType, FrameDemand,
+    FrameDisposition, LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry, Runtime,
+    RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface, ViewportOptions,
 };
-use mln_style::geo::LatLng;
+use mln_style::geo::{LatLng, WrapMode};
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use parking_lot::Mutex;
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "gpu-check")]
@@ -81,6 +89,8 @@ struct Reports {
     style_name: String,
     /// A query of the style's attributions and name is on its way.
     querying: bool,
+    /// Gesture-driven `CameraWillChange` events awaiting delivery to `Lab`.
+    gesture_changes: Vec<CameraChange>,
 }
 
 impl Reports {
@@ -90,6 +100,9 @@ impl Reports {
             match event {
                 MapEvent::LoadingFinished => self.loaded = true,
                 MapEvent::StyleLoaded => self.style_loaded = true,
+                MapEvent::CameraWillChange(change) if change.source == CameraChangeSource::Gesture => {
+                    self.gesture_changes.push(*change);
+                }
                 MapEvent::LoadingFailed(error) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("map failed to load: {error:?}")));
                 }
@@ -106,6 +119,22 @@ impl Reports {
     }
 }
 
+/// Completed `query_rendered_features` results awaiting delivery into `lab`.
+type PendingQueries = Arc<Mutex<Vec<(ScreenCoordinate, Vec<QueryHit>)>>>;
+
+/// Host-side effects serialized back to `map-worker.ts` (and on to `main.ts`
+/// or the tile workers).
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum WebLabHostEffect {
+    SyncClock { unix_seconds: f64 },
+    LoadCatalogStyle { key: String },
+    RestoreCatalogStyle,
+    ProbeStyleDark { dark: bool },
+    Projection { projection: Option<String> },
+    FreeBearing { on: bool },
+}
+
 /// A continuous map in an `OffscreenCanvas`, in the Web Worker that runs it
 /// (web/map-worker.ts).
 #[wasm_bindgen]
@@ -114,6 +143,7 @@ pub struct WebMap {
     session: RenderSession,
     map: Map,
     _runtime: Runtime,
+    handles: PluginHandles,
     reports: Arc<Mutex<Reports>>,
     /// The key of the map's `on_frame` in `ON_FRAME`.
     on_frame_key: u64,
@@ -130,10 +160,16 @@ pub struct WebMap {
     pixel_ratio: f64,
     /// The page's pointer, wheel and key input, turned into camera moves.
     gestures: GestureRecognizer<Map>,
+    /// Keep wheel/pinch/tap zoom anchored at the padded camera center (Follow mode).
+    center_anchored_zoom: bool,
     /// The pointers that went down on the map and haven't lifted.
     pointers: Vec<u32>,
+    /// Whether the most recent `pointer_down` was a primary click/touch (vs right-click).
+    last_pointer_primary: bool,
     /// Whether a gesture reached a notch since `take_notch`.
     notched: bool,
+    /// Whether a primary `SingleTap` occurred since `take_map_tap`.
+    map_tapped: bool,
     /// Milliseconds of the pump's pool tasks since the last frame that
     /// drew.
     tasks: f64,
@@ -148,6 +184,14 @@ pub struct WebMap {
     /// The projection type the page draws with, or `None` for the style's
     /// own (`set_projection`).
     projection: Option<String>,
+    /// Shared Lab state machine for probes and global overlays.
+    lab: Lab,
+    /// Pending host-side effects emitted by `lab` for `map-worker.ts`.
+    lab_effects: Vec<WebLabHostEffect>,
+    /// Completed `query_rendered_features` results awaiting delivery into `lab`.
+    pending_queries: PendingQueries,
+    /// Last `frame(now)` timestamp for `Lab::tick`.
+    last_lab_tick: Option<f64>,
 }
 
 #[wasm_bindgen]
@@ -194,7 +238,8 @@ impl WebMap {
             fetch_preloads: PRELOADS.with(|preloads| preloads.borrow().clone()),
             ..RuntimeOptions::default()
         };
-        let runtime = Runtime::with_registry(&options, mln_example_common::registry()).map_err(js_error)?;
+        let (registry, handles) = mln_example_common::registry_with_handles();
+        let runtime = Runtime::with_registry(&options, registry).map_err(js_error)?;
         let reports = Arc::new(Mutex::new(Reports::default()));
         let handler_reports = Arc::clone(&reports);
         sent(runtime.set_event_handler(move |events| handler_reports.lock().handle(events)));
@@ -206,7 +251,8 @@ impl WebMap {
                 .with(EventType::MapStyleLoaded)
                 .with(EventType::MapLoadingFinished)
                 .with(EventType::MapLoadingFailed)
-                .with(EventType::MapRenderFrameFinished),
+                .with(EventType::MapRenderFrameFinished)
+                .with(EventType::MapCameraWillChange),
             fallback_font_faces,
             local_ideographs,
             ..Default::default()
@@ -242,6 +288,7 @@ impl WebMap {
             session,
             map: map.clone(),
             _runtime: runtime,
+            handles,
             reports,
             on_frame_key,
             redraw,
@@ -251,14 +298,21 @@ impl WebMap {
             size,
             pixel_ratio,
             gestures: GestureRecognizer::new(map),
+            center_anchored_zoom: false,
             pointers: Vec::new(),
+            last_pointer_primary: true,
             notched: false,
+            map_tapped: false,
             tasks: 0.0,
             phases: [0.0; PHASES],
             #[cfg(feature = "gpu-check")]
             gpu_check: GpuCheck::default(),
             terrain: None,
             projection: None,
+            lab: Lab::new(),
+            lab_effects: Vec::new(),
+            pending_queries: Arc::new(Mutex::new(Vec::new())),
+            last_lab_tick: None,
         })
     }
 
@@ -307,15 +361,16 @@ impl WebMap {
     /// degrees but for the zoom, as of the last command that ran.
     #[must_use]
     pub fn camera(&self) -> Vec<f64> {
-        let camera = self.map.snapshot().map(|snapshot| CameraOptions::from(snapshot.view.camera)).unwrap_or_default();
-        let center = camera.center.unwrap_or_default();
-        vec![
-            center.latitude(),
-            center.longitude(),
-            camera.zoom.unwrap_or_default(),
-            camera.bearing.unwrap_or_default(),
-            camera.pitch.unwrap_or_default(),
-        ]
+        let cam = self.live_camera();
+        vec![cam.latitude, cam.longitude, cam.zoom, cam.bearing, cam.pitch]
+    }
+
+    /// The full live camera as
+    /// `[latitude, longitude, zoom, bearing, pitch, roll, fov]`.
+    #[must_use]
+    pub fn camera_full(&self) -> Vec<f64> {
+        let cam = self.live_camera();
+        vec![cam.latitude, cam.longitude, cam.zoom, cam.bearing, cam.pitch, cam.roll, cam.fov]
     }
 
     /// Eases the bearing and pitch back to zero, as a step of the page's
@@ -334,7 +389,8 @@ impl WebMap {
     /// so that a drag carries on over a pole
     /// (`mln_engine::camera::Viewport::globe_free_bearing`). Off, as the map starts,
     /// they keep north up.
-    pub fn set_globe_free_bearing(&self, free_bearing: bool) {
+    pub fn set_globe_free_bearing(&mut self, free_bearing: bool) {
+        self.lab.set_free_bearing(free_bearing);
         let options = ViewportOptions { globe_free_bearing: Some(free_bearing), ..Default::default() };
         sent(self.map.set_viewport_options(options));
     }
@@ -443,6 +499,30 @@ impl WebMap {
         // on each rather than at its deadlines.
         self.gestures.tick(now);
         self.answer_events();
+        let gesture_changes = std::mem::take(&mut self.reports.lock().gesture_changes);
+        for change in gesture_changes {
+            let effects = self.lab.on_camera_change(change, &self.map);
+            self.run_lab_effects(effects);
+        }
+        let live_cam = self.live_camera();
+        self.lab.set_live_camera(live_cam);
+        let completed_queries = std::mem::take(&mut *self.pending_queries.lock());
+        for (screen, hits) in completed_queries {
+            let effects = self.lab.on_query_result(screen, &hits, &self.map);
+            self.run_lab_effects(effects);
+        }
+        if self.lab.needs_tick() {
+            if let Some(prev) = self.last_lab_tick {
+                let dt_ms = (now - prev).clamp(0.0, 100.0);
+                if dt_ms > 0.0 {
+                    let effects = self.lab.tick(dt_ms, &self.map);
+                    self.run_lab_effects(effects);
+                }
+            }
+            self.last_lab_tick = Some(now);
+        } else {
+            self.last_lab_tick = None;
+        }
         if std::mem::take(&mut self.reports.lock().style_loaded) {
             self.customize_style();
         }
@@ -524,6 +604,7 @@ impl WebMap {
             2 => DragAction::Rotate,
             _ => return false,
         };
+        self.last_pointer_primary = button == 0;
         self.gesture(Input::Modes(key_modes(modifiers)), time);
         self.pointers.push(id);
         self.gesture(
@@ -621,6 +702,13 @@ impl WebMap {
         std::mem::take(&mut self.notched)
     }
 
+    /// Whether a normal primary click (`GestureEvent::SingleTap`) occurred on
+    /// the map since the last call, for dismissing transient popovers without
+    /// firing on pans or right-click drags.
+    pub fn take_map_tap(&mut self) -> bool {
+        std::mem::take(&mut self.map_tapped)
+    }
+
     /// The canvas lost focus: its pointers and keys end here.
     pub fn blur(&mut self, time: f64) -> bool {
         self.gesture(Input::Modes(Modes::default()), time);
@@ -647,6 +735,82 @@ impl WebMap {
     /// for the page to read from the canvas in `on_frame`.
     pub fn request_pixels(&mut self) {
         self.force = true;
+    }
+
+    /// Monotonically increasing revision of the Lab UI snapshot.
+    #[must_use]
+    pub fn lab_revision(&self) -> u64 {
+        self.lab.revision()
+    }
+
+    /// Current Lab UI snapshot as JSON.
+    #[must_use]
+    pub fn lab_snapshot_json(&self) -> String {
+        serde_json::to_string(&self.lab.snapshot()).unwrap_or_else(|_| "{}".to_owned())
+    }
+
+    /// Activates the probe with `id`, or exits the active probe for `None`.
+    pub fn lab_select_probe(&mut self, id: Option<String>) {
+        let effects = self.lab.select_probe(id.as_deref(), &self.map);
+        drop(id);
+        self.run_lab_effects(effects);
+    }
+
+    /// Stops a style-owning probe because the host is loading another style,
+    /// optionally deferring `next_camera` (`[lat, lon, zoom, bearing, pitch]`)
+    /// until that replacement style finishes loading.
+    pub fn lab_dismiss_style_probe(&mut self, next_camera: Option<Vec<f64>>) {
+        let deferred = next_camera.and_then(|c| {
+            let [lat, lon, zoom, bearing, pitch] = c.try_into().ok()?;
+            Some(CameraUpdate {
+                mode: CameraUpdateMode::Jump,
+                camera: camera_options(lat, lon, zoom, bearing, pitch),
+                animation: AnimationOptions::default(),
+                phase: GesturePhase::None,
+            })
+        });
+        let effects = self.lab.dismiss_style_probe(&self.map, deferred);
+        self.run_lab_effects(effects);
+    }
+
+    /// Applies one control change (JSON-encoded `ControlValue`) to the active probe.
+    pub fn lab_set_control(&mut self, id: &str, value_json: &str) {
+        if let Ok(value) = serde_json::from_str::<ControlValue>(value_json) {
+            let effects = self.lab.set_control(id, value, &self.map);
+            self.run_lab_effects(effects);
+        }
+    }
+
+    /// Toggles one of the developer tools (`tile-grid`, `label-boxes`, `inspect`).
+    pub fn lab_set_tool(&mut self, id: &str, on: bool) {
+        let effects = self.lab.set_tool(id, on, &self.map);
+        self.run_lab_effects(effects);
+    }
+
+    /// Dismisses the anchored map popup.
+    pub fn lab_clear_popup(&mut self) {
+        self.lab.clear_popup();
+    }
+
+    /// Returns whether the active probe owns the style document.
+    #[must_use]
+    pub fn lab_active_owns_style(&self) -> bool {
+        self.lab.active_owns_style()
+    }
+
+    /// Drains queued host-level Lab effects as a JSON array, if any.
+    pub fn lab_take_host_effects_json(&mut self) -> Option<String> {
+        if self.lab_effects.is_empty() {
+            return None;
+        }
+        let effects = std::mem::take(&mut self.lab_effects);
+        serde_json::to_string(&effects).ok()
+    }
+
+    /// Called by `map-worker.ts` once every tile worker has acknowledged an
+    /// `OpeningHoursClock` update, so relayout jobs see the new timestamp.
+    pub fn lab_clock_synced(&self) {
+        sent(self.map.invalidate_expression_functions(vec![IS_OPEN_NOW_EXPRESSION.to_owned()]));
     }
 }
 
@@ -730,41 +894,137 @@ fn not_supported(reason: &impl std::fmt::Display) -> JsValue {
 const MAX_PITCH: f64 = 85.0;
 
 impl WebMap {
-    /// Adds the page's terrain to the style that loaded, and draws it with
-    /// the page's projection. A command that runs once another style has
-    /// started loading changes nothing.
-    fn customize_style(&self) {
-        let (terrain, projection) = (self.terrain.clone(), self.projection.clone());
-        if terrain.is_none() && projection.is_none() {
-            return;
+    /// Adds the page's terrain to the style that loaded, draws it with the
+    /// page's projection, and re-applies any active Lab probe & global overlays.
+    fn customize_style(&mut self) {
+        let terrain = if self.lab.active_owns_style() { None } else { self.terrain.clone() };
+        let projection = self.projection.clone();
+        if terrain.is_some() || projection.is_some() {
+            sent(self.map.with_core(move |map| {
+                let edited = terrain.as_ref().map_or(Ok(()), |terrain| add_terrain(map, terrain));
+                let edited = edited.and_then(|()| match &projection {
+                    Some(projection) => set_projection(map, Some(projection)),
+                    None => Ok(()),
+                });
+                if let Err(error) = edited {
+                    log_refused(&error);
+                }
+            }));
         }
-        sent(self.map.with_core(move |map| {
-            let edited = terrain.as_ref().map_or(Ok(()), |terrain| add_terrain(map, terrain));
-            let edited = edited.and_then(|()| match &projection {
-                Some(projection) => set_projection(map, Some(projection)),
-                None => Ok(()),
-            });
-            if let Err(error) = edited {
-                log_refused(&error);
+        let effects = self.lab.on_style_loaded(&self.map);
+        self.run_lab_effects(effects);
+    }
+
+    fn live_camera(&self) -> LiveCamera {
+        let camera = self.map.snapshot().map(|snapshot| CameraOptions::from(snapshot.view.camera)).unwrap_or_default();
+        let center = camera.center.unwrap_or_default();
+        LiveCamera {
+            latitude: center.latitude(),
+            longitude: center.longitude(),
+            zoom: camera.zoom.unwrap_or_default(),
+            pitch: camera.pitch.unwrap_or_default(),
+            bearing: camera.bearing.unwrap_or_default(),
+            roll: camera.roll.unwrap_or_default(),
+            fov: camera.fov.unwrap_or(36.87),
+        }
+    }
+
+    fn run_lab_effects(&mut self, effects: Vec<LabEffect>) {
+        for effect in effects {
+            match effect {
+                LabEffect::LoadStyleJson { json, dark } => {
+                    self.terrain = None;
+                    sent(self.map.set_style_json(json));
+                    self.lab_effects.push(WebLabHostEffect::ProbeStyleDark { dark });
+                }
+                LabEffect::LoadCatalogStyle(key) => {
+                    self.lab_effects.push(WebLabHostEffect::LoadCatalogStyle { key: key.to_owned() });
+                }
+                LabEffect::RestoreCatalogStyle => {
+                    self.lab_effects.push(WebLabHostEffect::RestoreCatalogStyle);
+                }
+                LabEffect::Camera(update) => {
+                    sent(self.map.update_camera(*update));
+                }
+                LabEffect::FitBounds { bounds, padding, mode, duration_ms } => {
+                    let animation = duration_ms
+                        .map_or_else(AnimationOptions::default, |ms| AnimationOptions::new(Duration::from_millis(ms)));
+                    let update = CameraFitUpdate {
+                        mode,
+                        fit: CameraFitOptions { margin: padding, ..CameraFitOptions::default() },
+                        animation,
+                    };
+                    sent(self.map.fit_camera(CameraFitArea::Bounds(bounds), &update));
+                }
+                LabEffect::SetProjection(spec) => {
+                    self.set_projection(spec.clone());
+                    self.lab_effects.push(WebLabHostEffect::Projection { projection: spec });
+                }
+                LabEffect::SetFreeBearing(on) => {
+                    self.set_globe_free_bearing(on);
+                    self.lab_effects.push(WebLabHostEffect::FreeBearing { on });
+                }
+                LabEffect::SetCenterAnchoredZoom(on) => {
+                    self.center_anchored_zoom = on;
+                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
+                }
+                LabEffect::SyncOpeningHoursClock(unix_seconds) => {
+                    self.handles.set_opening_hours_unix_seconds(unix_seconds);
+                    self.lab_effects.push(WebLabHostEffect::SyncClock { unix_seconds: unix_seconds as f64 });
+                }
+                LabEffect::QueryRenderedFeatures { screen, layers } => {
+                    let pending = Arc::clone(&self.pending_queries);
+                    let options = RenderedQueryOptions::new(layers, None);
+                    if let Some(done) =
+                        sent(self.session.query_rendered_features(RenderedQueryGeometry::Point(screen), options))
+                    {
+                        done.on_complete(move |result| {
+                            if let Ok(features) = result {
+                                let hits = features.iter().map(QueryHit::from_feature).collect();
+                                pending.lock().push((screen, hits));
+                            }
+                        });
+                    }
+                }
             }
-        }));
+        }
     }
 
     /// Feeds one input to the gesture recognizer, and answers its events.
     /// Returns whether the map used the input.
-    fn gesture(&mut self, input: Input, time: f64) -> bool {
+    fn gesture(&mut self, mut input: Input, time: f64) -> bool {
+        if self.center_anchored_zoom
+            && let Input::Delta { anchor, .. } = &mut input
+        {
+            *anchor = None;
+        }
         let used = self.gestures.handle(input, time);
         self.answer_events();
         used
     }
 
-    /// Answers the recognizer's events: a notch reaches the page. The page
-    /// has no use for taps.
+    /// Answers the recognizer's events: notches reach the page, and primary
+    /// single taps notify the UI (to dismiss popovers) and forward to the Lab.
     fn answer_events(&mut self) {
+        let mut taps = Vec::new();
         for event in self.gestures.take_events() {
-            if let GestureEvent::Notch { .. } = event {
-                self.notched = true;
+            match event {
+                GestureEvent::Notch { .. } => self.notched = true,
+                GestureEvent::SingleTap { position, .. } if self.last_pointer_primary => {
+                    self.map_tapped = true;
+                    taps.push(position);
+                }
+                _ => {}
             }
+        }
+        for screen in taps {
+            let lng_lat = self
+                .map
+                .projection(None)
+                .ok()
+                .and_then(|proj| proj.lat_lng_for_pixel(&screen, WrapMode::Unwrapped).ok());
+            let effects = self.lab.on_tap(TapEvent { screen, lng_lat }, &self.map);
+            self.run_lab_effects(effects);
         }
     }
 
