@@ -9,11 +9,11 @@
 // u16s), so the buffer is the GPU vertex data as it uploads.
 
 use mln_gfx::gfx_types::AttributeDataType;
-use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{Dependency, EvaluationContext, Image, Value, ValueConverter};
 use mln_style::feature::GeometryTileFeature;
+use mln_style::hash::HashMap;
 use mln_style::property::evaluated::{Evaluated, Faded};
 use mln_style::property::expression::PropertyExpression;
 use mln_style::range::Range;
@@ -37,7 +37,11 @@ pub(crate) struct FeatureVertexRange {
     pub(crate) end: usize,
 }
 
-pub(crate) type FeatureVertexRangeMap = VecMap<String, Vec<FeatureVertexRange>>;
+/// The vertex ranges of each feature, by id, of a binder whose values depend
+/// on feature state. A layout adds features in tile order, not id order. It
+/// is written in id order (`mln_wire::sorted`), so that a bucket always
+/// encodes to the same bytes.
+pub(crate) type FeatureVertexRangeMap = HashMap<String, Vec<FeatureVertexRange>>;
 
 /// The data-driven attribute values of all the binders of one
 /// `paint_property_binders!` struct, one interleaved vertex per layout
@@ -196,6 +200,7 @@ pub(crate) enum PaintPropertyBinderKind<T> {
     SourceFunction {
         expression: PropertyExpression<T>,
         default_value: T,
+        #[wire(with = "mln_wire::sorted::map")]
         feature_map: FeatureVertexRangeMap,
         vertex_data: InterleavedVertexData,
     },
@@ -203,6 +208,7 @@ pub(crate) enum PaintPropertyBinderKind<T> {
         expression: PropertyExpression<T>,
         default_value: T,
         zoom_range: Range<f32>,
+        #[wire(with = "mln_wire::sorted::map")]
         feature_map: FeatureVertexRangeMap,
         vertex_data: InterleavedVertexData,
     },
@@ -300,7 +306,7 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                     PaintPropertyBinderKind::SourceFunction {
                         expression: expression.clone(),
                         default_value,
-                        feature_map: FeatureVertexRangeMap::new(),
+                        feature_map: FeatureVertexRangeMap::default(),
                         vertex_data: InterleavedVertexData::Uninitialized,
                     }
                 } else {
@@ -308,7 +314,7 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
                         expression: expression.clone(),
                         default_value,
                         zoom_range: Range::new(zoom, zoom + 1.0),
-                        feature_map: FeatureVertexRangeMap::new(),
+                        feature_map: FeatureVertexRangeMap::default(),
                         vertex_data: InterleavedVertexData::Uninitialized,
                     }
                 }
@@ -325,6 +331,14 @@ impl<T: BinderValue> PaintPropertyBinder<T> {
 
     /// Adds the binder's zoom-interpolated vertex to the vertex format. The
     /// constant binder has no vertex data and does nothing.
+    ///
+    /// A source function writes only its first `DIMENSIONS` floats and its
+    /// attribute reads only those, but it keeps room for both zoom stops:
+    /// the shaders that pull paint values from the vertices by offset (fill
+    /// outlines, fill-extrusion walls) read `2 * DIMENSIONS` floats of
+    /// every property and mix them by the property's interpolation factor,
+    /// which is 0 for a source function, so the unused floats must be there
+    /// and finite.
     pub(crate) fn set_interleaved_buffer(&mut self, buffer: &mut InterleavedVertexBuffer) {
         let vertex_data = match &mut self.kind {
             PaintPropertyBinderKind::Constant { .. } => return,
@@ -480,7 +494,7 @@ impl EnumPaintPropertyBinder {
                     PaintPropertyBinderKind::SourceFunction {
                         expression: expression.clone(),
                         default_value: default.clone(),
-                        feature_map: FeatureVertexRangeMap::new(),
+                        feature_map: FeatureVertexRangeMap::default(),
                         vertex_data: InterleavedVertexData::Uninitialized,
                     }
                 } else {
@@ -488,7 +502,7 @@ impl EnumPaintPropertyBinder {
                         expression: expression.clone(),
                         default_value: default.clone(),
                         zoom_range: Range::new(zoom, zoom + 1.0),
-                        feature_map: FeatureVertexRangeMap::new(),
+                        feature_map: FeatureVertexRangeMap::default(),
                         vertex_data: InterleavedVertexData::Uninitialized,
                     }
                 }
@@ -1246,4 +1260,4 @@ pub struct PatternDependency {
 }
 
 /// Each layer's [`PatternDependency`] of a feature, by layer id.
-pub type PatternLayerMap = mln_style::hash::HashMap<String, PatternDependency>;
+pub type PatternLayerMap = HashMap<String, PatternDependency>;

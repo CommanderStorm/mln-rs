@@ -23,7 +23,7 @@ use crate::tests::layer;
 use crate::text::atlas::{ImagePosition, RectU16};
 use crate::text::glyph::{GlyphDependencies, GlyphFont, GlyphID};
 use crate::text::tagged_string::font_stack_hash;
-use crate::tile::{OverscaledTileID, TileData};
+use crate::tile::{OverscaledTileID, TileData, TileLayers};
 use crate::worker::job::{DataInput, DataKey, Job, JobId, JobResult, LayoutJob, Run, SourceKey, TileKey};
 use crate::worker::tile_workers::InlineWorkers;
 
@@ -55,7 +55,7 @@ static MERCATOR: std::sync::LazyLock<WorldMapping> = std::sync::LazyLock::new(Wo
 fn input<'a>(data: &'a TileData, groups: &'a [LayerGroup], available: &'a VecSet<String>) -> LayoutInput<'a> {
     LayoutInput {
         id: OverscaledTileID::from_zxy(0, 0, 0),
-        data: Some(data),
+        layers: Some(TileLayers::new(data)),
         groups,
         global_state: None,
         font_faces: None,

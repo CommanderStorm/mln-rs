@@ -12,8 +12,8 @@ use mln_gfx::gfx_types::AttributeDataType;
 use mln_style::color::Color;
 use mln_style::crs::WorldMapping;
 use mln_style::expression::{EvaluationContext, Image, Value};
-use mln_style::feature::GeometryTileFeature;
-use mln_style::geometry::{FeatureType, Point};
+use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
+use mln_style::geometry::FeatureType;
 use mln_style::layers::Line;
 use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
 use mln_style::property::evaluated::Evaluated;
@@ -229,34 +229,47 @@ impl LineBucket {
         !self.segments.is_empty()
     }
 
-    /// Adds `line`, a line of `feature`'s geometry in the tile `canonical`
-    /// of the world square of `world`.
+    /// Adds `lines`, the lines of `feature`'s geometry in the tile
+    /// `canonical` of the world square of `world`. The feature's layout
+    /// values and clip range are read once, for the first line it draws.
     pub(crate) fn add_geometry(
         &mut self,
-        line: &[Point<i16>],
+        lines: &[GeometryCoordinates],
         feature: &dyn GeometryTileFeature,
         canonical: &CanonicalTileID,
         world: &WorldMapping,
         tessellator: &mut Tessellator,
     ) {
         let closed = feature.feature_type() == FeatureType::Polygon;
-        if line.len() < if closed { 3 } else { 2 } {
-            // A line layer can't draw a source's points, such as a GeoJSON
-            // `MultiPoint`. The layer and source aren't known here.
-            static WARNED_INVALID_GEOMETRY: Once = Once::new();
-            WARNED_INVALID_GEOMETRY
-                .call_once(|| tracing::warn!(target: log_target::GENERAL, "Invalid geometry in line layer"));
-            return;
-        }
         let granularity = self.subdivision_granularity.line.granularity_for_zoom_level(canonical.z);
-        let subdivided;
-        let line = if granularity >= 2 {
-            subdivided = subdivide_vertex_line(line, granularity, false);
-            &subdivided
-        } else {
-            line
-        };
+        let mut options = None;
+        for line in lines {
+            if line.len() < if closed { 3 } else { 2 } {
+                warn_invalid_geometry();
+                continue;
+            }
+            let options = options.get_or_insert_with(|| self.line_options(feature, closed, canonical, world));
+            let subdivided;
+            let line = if granularity >= 2 {
+                subdivided = subdivide_vertex_line(line, granularity, false);
+                &subdivided
+            } else {
+                line
+            };
+            let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
+            add_line(self.vertices.get_mut(), &mut triangles, &mut tessellator.line, line, options);
+        }
+    }
 
+    /// How the lines of `feature` draw: its layout values, and the range of
+    /// it that draws if it is clipped.
+    fn line_options(
+        &self,
+        feature: &dyn GeometryTileFeature,
+        closed: bool,
+        canonical: &CanonicalTileID,
+        world: &WorldMapping,
+    ) -> LineOptions {
         let clip = match (feature.value("mapbox_clip_start"), feature.value("mapbox_clip_end")) {
             (Some(start), Some(end)) => numeric_value_f64(&start).zip(numeric_value_f64(&end)),
             _ => None,
@@ -264,7 +277,7 @@ impl LineBucket {
         let context = EvaluationContext::with_zoom_feature(f64::from(self.zoom), Some(feature))
             .with_canonical_tile_id(Some(canonical))
             .with_world(Some(world));
-        let options = LineOptions {
+        LineOptions {
             closed,
             join: self.layout.line_join.evaluate(&context),
             cap: self.layout.line_cap.evaluate(&context),
@@ -272,10 +285,16 @@ impl LineBucket {
             round_limit: self.layout.line_round_limit.evaluate(&context),
             overscaling: self.overscaling,
             clip: clip.filter(|(start, end)| start < end),
-        };
-        let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
-        add_line(self.vertices.get_mut(), &mut triangles, &mut tessellator.line, line, &options);
+        }
     }
+}
+
+/// Warns, once, of a line too short for a line layer to draw. A line layer
+/// can't draw a source's points, such as a GeoJSON `MultiPoint`. The layer
+/// and source aren't known here.
+fn warn_invalid_geometry() {
+    static WARNED_INVALID_GEOMETRY: Once = Once::new();
+    WARNED_INVALID_GEOMETRY.call_once(|| tracing::warn!(target: log_target::GENERAL, "Invalid geometry in line layer"));
 }
 
 /// A data-driven property's largest value over the bucket's features, from

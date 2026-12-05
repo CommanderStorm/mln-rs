@@ -7,6 +7,8 @@
 //! premultiplied as the Rust decoders premultiply them. The decoding and the
 //! readback are Orbis's (github.com/sargunv/orbis, crates/orb-web's host).
 
+use std::cell::Cell;
+
 use js_sys::{Reflect, Uint8Array};
 use mln_style::bitmap::UnassociatedImage;
 use mln_style::error::Error;
@@ -117,9 +119,11 @@ async function read(bitmap) {
     const data = new Uint8Array(width * height * 4);
     await frame.copyTo(data, { layout: [{ offset: 0, stride: width * 4 }] });
     const opaque = format.endsWith("X");
-    for (let i = 0; i < data.length; i += 4) {
-      if (bgr) [data[i], data[i + 2]] = [data[i + 2], data[i]];
-      if (opaque) data[i + 3] = 255;
+    if (bgr || opaque) {
+      for (let i = 0; i < data.length; i += 4) {
+        if (bgr) [data[i], data[i + 2]] = [data[i + 2], data[i]];
+        if (opaque) data[i + 3] = 255;
+      }
     }
     return data;
   } finally {
@@ -140,19 +144,58 @@ export async function readFrame(bitmap) {
     }
 }
 
-/// Reads a bitmap's straight RGBA8 texels through an `OffscreenCanvas` that
-/// reads back often: the CPU draws it, without the GPU context and readback
-/// a GPU canvas costs.
+/// A canvas and its 2D context, which this thread's canvas readbacks share.
+struct Canvas {
+    canvas: web_sys::OffscreenCanvas,
+    context: web_sys::OffscreenCanvasRenderingContext2d,
+}
+
+impl Canvas {
+    /// A canvas of `width` × `height` that reads back often: the CPU draws
+    /// it, without the GPU context and readback a GPU canvas costs.
+    fn new(width: u32, height: u32) -> Result<Self, JsValue> {
+        let canvas = web_sys::OffscreenCanvas::new(width, height)?;
+        let options = js_sys::Object::new();
+        Reflect::set(&options, &"willReadFrequently".into(), &true.into())?;
+        let context = canvas
+            .get_context_with_context_options("2d", &options)?
+            .ok_or_else(|| JsValue::from_str("no 2d context"))?
+            .dyn_into()?;
+        Ok(Canvas { canvas, context })
+    }
+
+    /// Draws `bitmap` alone, at the canvas's top left, sized to it, and
+    /// reads its texels back.
+    fn read(&self, bitmap: &web_sys::ImageBitmap) -> Result<UnassociatedImage, JsValue> {
+        let (width, height) = (bitmap.width(), bitmap.height());
+        if (self.canvas.width(), self.canvas.height()) == (width, height) {
+            self.context.clear_rect(0.0, 0.0, f64::from(width), f64::from(height));
+        } else {
+            // Resizing clears the canvas.
+            self.canvas.set_width(width);
+            self.canvas.set_height(height);
+        }
+        self.context.draw_image_with_image_bitmap(bitmap, 0.0, 0.0)?;
+        let data = self.context.get_image_data(0.0, 0.0, f64::from(width), f64::from(height))?;
+        Ok(UnassociatedImage::from_vec(Size::new(width, height), data.data().0))
+    }
+}
+
+thread_local! {
+    /// The canvas this thread reads bitmaps back through, made by the first
+    /// readback, while no readback holds it.
+    static CANVAS: Cell<Option<Canvas>> = const { Cell::new(None) };
+}
+
+/// Reads a bitmap's straight RGBA8 texels through this thread's canvas
+/// (`Canvas`), made once rather than per image.
 fn read_canvas(bitmap: &web_sys::ImageBitmap) -> Result<UnassociatedImage, JsValue> {
-    let (width, height) = (bitmap.width(), bitmap.height());
-    let canvas = web_sys::OffscreenCanvas::new(width, height)?;
-    let options = js_sys::Object::new();
-    Reflect::set(&options, &"willReadFrequently".into(), &true.into())?;
-    let context: web_sys::OffscreenCanvasRenderingContext2d = canvas
-        .get_context_with_context_options("2d", &options)?
-        .ok_or_else(|| JsValue::from_str("no 2d context"))?
-        .dyn_into()?;
-    context.draw_image_with_image_bitmap(bitmap, 0.0, 0.0)?;
-    let data = context.get_image_data(0.0, 0.0, f64::from(width), f64::from(height))?;
-    Ok(UnassociatedImage::from_vec(Size::new(width, height), data.data().0))
+    let canvas = match CANVAS.try_with(Cell::take).ok().flatten() {
+        Some(canvas) => canvas,
+        None => Canvas::new(bitmap.width(), bitmap.height())?,
+    };
+    let image = canvas.read(bitmap);
+    // A thread that is exiting drops it.
+    let _ = CANVAS.try_with(|shared| shared.set(Some(canvas)));
+    image
 }

@@ -42,6 +42,12 @@
 // range, and the answer arrives in the inbox (`take_device_fonts`). A chosen
 // face holds its font file, and loads, waits for the engine and shapes as
 // the style's faces do.
+//
+// Shaped text is kept across the tiles that shape it (`ShapeCache`): the
+// same label is shaped once, not once per tile. What a text shapes to
+// changes only when a shaper loads or a device font is chosen, each of
+// which moves the revision, so the cache empties when the revision moves,
+// when the style's font faces change, and when it is full.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -150,6 +156,49 @@ impl Entry {
 /// The loaded shapers of each font stack, by font face type.
 type Shapers = VecMap<FontStack, VecMap<GlyphFont, Rc<dyn FontFaceShaper>>>;
 
+/// The most texts `ShapeCache` keeps.
+const SHAPE_CACHE_TEXTS: usize = 8192;
+
+/// Texts and their shaping by one face.
+type ShapedTexts = HashMap<Vec<char>, Arc<ShapedText>>;
+
+/// The texts shaped since the store's revision was `revision`, by font
+/// stack and face (see the file comment).
+#[derive(Default)]
+struct ShapeCache {
+    revision: u64,
+    texts: usize,
+    shaped: HashMap<FontStack, HashMap<GlyphFont, ShapedTexts>>,
+}
+
+impl ShapeCache {
+    /// Empties the cache, which then keeps what is shaped at `revision`.
+    fn clear(&mut self, revision: u64) {
+        self.revision = revision;
+        self.texts = 0;
+        self.shaped.clear();
+    }
+
+    fn get(&self, font_stack: &FontStack, font: GlyphFont, text: &[char]) -> Option<&Arc<ShapedText>> {
+        self.shaped.get(font_stack)?.get(&font)?.get(text)
+    }
+
+    /// Keeps `shaped`, the shaping of `text`, emptying the cache first if it
+    /// is full.
+    fn insert(&mut self, font_stack: &FontStack, font: GlyphFont, text: &[char], shaped: Arc<ShapedText>) {
+        if self.texts >= SHAPE_CACHE_TEXTS {
+            self.clear(self.revision);
+        }
+        let fonts = match self.shaped.get_mut(font_stack) {
+            Some(fonts) => fonts,
+            None => self.shaped.entry(font_stack.clone()).or_default(),
+        };
+        if fonts.entry(font).or_default().insert(text.to_vec(), shaped).is_none() {
+            self.texts += 1;
+        }
+    }
+}
+
 /// What the font-face engine's `prepare` reported, and whether a font file
 /// waits for it, so that the report asks for an update; shared with its
 /// `ready` callback, which may run on another thread.
@@ -222,6 +271,7 @@ pub(crate) struct GlyphStore {
     /// request each answers.
     deferred_responses: Vec<(FontData, FontStack, GlyphRange, u64)>,
     shapers: Shapers,
+    shape_cache: ShapeCache,
 }
 
 impl GlyphStore {
@@ -258,6 +308,7 @@ impl GlyphStore {
             engine_readiness: Arc::default(),
             deferred_responses: Vec::new(),
             shapers: VecMap::new(),
+            shape_cache: ShapeCache::default(),
         }
     }
 
@@ -611,21 +662,31 @@ impl GlyphStore {
     /// Shapes each font-face text with its font, and the device's fonts'
     /// text with theirs, and adds the glyphs it shaped to `glyphs`.
     fn shape(&mut self, requests: &ShapeRequests, glyphs: &mut GlyphMap) -> ShapeResults {
+        if self.shape_cache.revision != self.revision {
+            self.shape_cache.clear(self.revision);
+        }
         let mut results = ShapeResults::new();
         for (font_stack, font_types) in requests {
             let font_stack_hash = font_stack_hash(font_stack);
             for (font, strs) in font_types {
                 let shaper = self.shaper(font_stack, *font);
                 for str_ in strs {
-                    let mut shaped = ShapedText::default();
-                    // Shapes each run in its own direction, in visual order.
-                    for run in visual_runs(str_) {
-                        if *font == GlyphFont::SYSTEM {
-                            self.shape_with_system_fonts(font_stack, &run, &mut shaped);
-                        } else if let Some(shaper) = &shaper {
-                            shaper.shape(&run.text, run.rtl, &mut shaped);
+                    let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, *font, str_) {
+                        Arc::clone(shaped)
+                    } else {
+                        let mut shaped = ShapedText::default();
+                        // Shapes each run in its own direction, in visual order.
+                        for run in visual_runs(str_) {
+                            if *font == GlyphFont::SYSTEM {
+                                self.shape_with_system_fonts(font_stack, &run, &mut shaped);
+                            } else if let Some(shaper) = &shaper {
+                                shaper.shape(&run.text, run.rtl, &mut shaped);
+                            }
                         }
-                    }
+                        let shaped = Arc::new(shaped);
+                        self.shape_cache.insert(font_stack, *font, str_, Arc::clone(&shaped));
+                        shaped
+                    };
                     for glyph_id in &shaped.glyphs {
                         let need_shape =
                             !glyphs.get(&font_stack_hash).is_some_and(|glyphs| glyphs.contains_key(glyph_id));
@@ -641,7 +702,7 @@ impl GlyphStore {
                         .or_default()
                         .entry(*font)
                         .or_default()
-                        .insert(str_.clone(), Arc::new(shaped));
+                        .insert(str_.clone(), shaped);
                 }
             }
         }
@@ -875,6 +936,14 @@ impl GlyphStore {
     /// gets ready to load them while their files download.
     pub(crate) fn set_font_faces(&mut self, faces: Option<Arc<FontFaces>>) {
         let has_faces = faces.as_ref().is_some_and(|faces| !faces.is_empty());
+        let same = match (&self.font_faces, &faces) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.shape_cache.clear(self.revision);
+        }
         self.font_faces = faces;
         if has_faces {
             self.prepare_engine();

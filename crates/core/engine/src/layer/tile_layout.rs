@@ -26,7 +26,7 @@ use crate::text::atlas::ImagePositions;
 use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions};
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
-use crate::tile::{OverscaledTileID, TileData, TileLayers};
+use crate::tile::{OverscaledTileID, TileLayers};
 use crate::tile_store::contents::LayoutBuckets;
 
 /// How a tile is laid out, apart from its style and data.
@@ -42,8 +42,9 @@ pub(crate) struct LayoutParams {
 /// What a tile's layout reads, apart from its dependencies.
 pub(crate) struct LayoutInput<'a> {
     pub(crate) id: OverscaledTileID,
-    /// `None` when the tile has no data.
-    pub(crate) data: Option<&'a TileData>,
+    /// The tile's data, whose layers `discover` and `build` share, so that
+    /// each is decoded once; `None` when the tile has no data.
+    pub(crate) layers: Option<TileLayers<'a>>,
     /// The groups of the source's layers in group order, for every zoom: a
     /// layout lays out those of its tile's zoom.
     pub(crate) groups: &'a [LayerGroup],
@@ -199,12 +200,12 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
         filter_groups: FilterGroups::default(),
         dependencies: Dependencies::default(),
     };
-    let Some(data) = input.data else {
+    let Some(tile_layers) = &input.layers else {
         return Ok(discovered);
     };
+    let data = tile_layers.data();
     let unavailable_images = UnavailableImages::new();
     let bucket_parameters = input.bucket_parameters();
-    let tile_layers = TileLayers::new(data);
 
     let zoom = f64::from(input.id.overscaled_z);
     for layers in input.groups {
@@ -219,7 +220,7 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
                 layers,
                 LayoutParameters {
                     bucket_parameters: &bucket_parameters,
-                    tile_layers: &tile_layers,
+                    tile_layers,
                     font_faces: input.font_faces,
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut discovered.dependencies.glyphs,
@@ -254,18 +255,17 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
     let Discovered { groups, mut filter_groups, dependencies: _ } = discovered;
     let mut built = Built {
         buckets: LayoutBuckets::default(),
-        feature_index: FeatureIndexBuilder::new(input.data.cloned()),
+        feature_index: FeatureIndexBuilder::new(input.layers.as_ref().map(|layers| layers.data().clone())),
         image_dependencies: ImageDependencies::default(),
         unavailable_images: UnavailableImages::new(),
     };
-    let Some(data) = input.data else {
+    let Some(tile_layers) = &input.layers else {
         return Ok(built);
     };
     // Room for every layer of the groups, of which those with data keep it.
     built.buckets = LayoutBuckets::with_capacity(groups.iter().map(|group| group.layers.len()).sum());
     let LayoutParams { first_load, .. } = input.params;
     let bucket_parameters = input.bucket_parameters();
-    let tile_layers = TileLayers::new(data);
 
     let mut waiting = Vec::new();
     for DiscoveredGroup { layers, layout } in groups {
@@ -280,7 +280,7 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
                 &layers,
                 LayoutParameters {
                     bucket_parameters: &bucket_parameters,
-                    tile_layers: &tile_layers,
+                    tile_layers,
                     font_faces: input.font_faces,
                     glyph_pbfs: input.glyph_pbfs,
                     glyph_dependencies: &mut GlyphDependencies::default(),
@@ -297,14 +297,14 @@ pub(crate) fn build(discovered: Discovered, input: &LayoutInput<'_>, resolved: &
         if layout.needs_resources() {
             waiting.push(layout);
         } else {
-            layout.build(None, &tile_layers, &mut built, &bucket_parameters, input.available_images, first_load)?;
+            layout.build(None, tile_layers, &mut built, &bucket_parameters, input.available_images, first_load)?;
         }
     }
 
     for layout in waiting {
         layout.build(
             Some(resolved),
-            &tile_layers,
+            tile_layers,
             &mut built,
             &bucket_parameters,
             input.available_images,

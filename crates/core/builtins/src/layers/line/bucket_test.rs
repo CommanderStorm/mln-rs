@@ -20,7 +20,7 @@ fn line_bucket(features: &[(FeatureType, &[(i16, i16)])]) -> LineBucket {
         let geometry = collection(&[line]);
         let feature = TestFeature::new(kind, &geometry);
         let canonical = CanonicalTileID::new(0, 0, 0);
-        bucket.add_geometry(&geometry[0], &feature, &canonical, &WorldMapping::default(), &mut Tessellator::default());
+        bucket.add_geometry(&geometry, &feature, &canonical, &WorldMapping::default(), &mut Tessellator::default());
     }
     bucket
 }

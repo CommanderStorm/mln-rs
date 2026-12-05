@@ -1,5 +1,7 @@
 //! The scratch of tessellating a bucket's features.
 
+use std::cell::Cell;
+
 use mln_style::geometry::Point;
 
 use crate::layers::line::mesh::LineScratch;
@@ -14,7 +16,26 @@ pub(crate) struct Tessellator {
     pub(crate) line: LineScratch,
 }
 
+thread_local! {
+    /// The tessellator that the buckets built on this thread share, while
+    /// none of them holds it.
+    static SHARED: Cell<Option<Tessellator>> = const { Cell::new(None) };
+}
+
 impl Tessellator {
+    /// Runs `f` with this thread's shared tessellator, so that the buckets a
+    /// thread builds, of every tile it lays out, reuse its buffers rather
+    /// than growing their own. It keeps buffers as large as the largest
+    /// feature it has tessellated. While `f` holds it, a nested call gets a
+    /// new one.
+    pub(crate) fn with_shared<R>(f: impl FnOnce(&mut Tessellator) -> R) -> R {
+        let mut tessellator = SHARED.try_with(Cell::take).ok().flatten().unwrap_or_default();
+        let result = f(&mut tessellator);
+        // A thread that is exiting drops it.
+        let _ = SHARED.try_with(|shared| shared.set(Some(tessellator)));
+        result
+    }
+
     /// Triangulates `polygon`, an outer ring followed by its holes.
     ///
     /// The indices point into the polygon's rings concatenated in order. A

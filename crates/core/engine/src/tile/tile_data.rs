@@ -79,6 +79,11 @@ impl<'a> TileLayers<'a> {
         TileLayers { data, mvt }
     }
 
+    /// The data whose layers these are.
+    pub(crate) fn data(&self) -> &'a TileData {
+        self.data
+    }
+
     /// [`TileData::layer`].
     pub(crate) fn layer(&self, name: &str) -> Result<Option<TileLayer<'_>>, TileError> {
         match (self.data, &self.mvt) {

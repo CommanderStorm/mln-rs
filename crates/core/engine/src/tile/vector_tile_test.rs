@@ -81,6 +81,12 @@ pub(crate) fn bytes_field(out: &mut Vec<u8>, tag: u64, bytes: &[u8]) {
 /// A tile with one layer "l" (key "k", values "v" and "w") holding one
 /// point feature with the given packed tags.
 fn tile_with_tags(tags: &[u64]) -> Vec<u8> {
+    tile_with_keys_and_tags(&[b"k"], tags)
+}
+
+/// A tile with one layer "l" (`keys`, values "v" and "w") holding one point
+/// feature with the given packed tags.
+fn tile_with_keys_and_tags(keys: &[&[u8]], tags: &[u64]) -> Vec<u8> {
     let mut packed_tags = Vec::new();
     for &tag in tags {
         varint(&mut packed_tags, tag);
@@ -98,7 +104,9 @@ fn tile_with_tags(tags: &[u64]) -> Vec<u8> {
     varint_field(&mut layer, 15, 2); // version
     bytes_field(&mut layer, 1, b"l");
     bytes_field(&mut layer, 2, &feature);
-    bytes_field(&mut layer, 3, b"k");
+    for key in keys {
+        bytes_field(&mut layer, 3, key);
+    }
     bytes_field(&mut layer, 4, &value);
     bytes_field(&mut layer, 4, &other_value);
     varint_field(&mut layer, 5, 4096); // extent
@@ -147,6 +155,30 @@ fn repeated_key_keeps_its_first_value() {
     let first = mln_style::feature::Value::String("w".to_owned());
     assert_eq!(feature.properties().into_owned().into_iter().collect::<Vec<_>>(), [("k".to_owned(), first.clone())]);
     assert_eq!(feature.value("k"), Some(first));
+}
+
+/// A value is the first tag's whose key is the name, whatever place in a
+/// key table that repeats the name the tag points to; a name the table
+/// lacks has none.
+#[test]
+fn values_are_found_by_key_name() {
+    let value = |keys: &[&[u8]], tags: &[u64], key: &str| {
+        let data = TileData::Mvt(MvtTile::new(Arc::new(tile_with_keys_and_tags(keys, tags))));
+        let layer = data.layer("l").unwrap().unwrap();
+        layer.feature(0).unwrap().value(key)
+    };
+    let [v, w] = ["v", "w"].map(|value| Some(mln_style::feature::Value::String(value.to_owned())));
+    for (keys, tags, key, expected) in [
+        (&[&b"k"[..], b"j"][..], &[1, 0, 0, 1][..], "k", w.clone()),
+        (&[b"k", b"j"], &[1, 0, 0, 1], "j", v.clone()),
+        (&[b"k", b"j"], &[1, 0], "k", None),
+        (&[b"k", b"j"], &[1, 0], "missing", None),
+        (&[b"k", b"k"], &[1, 1, 0, 0], "k", w),
+        (&[b"k", b"k"], &[0, 0, 1, 1], "k", v),
+        (&[b"k", b"k"], &[0, 0], "missing", None),
+    ] {
+        assert_eq!(value(keys, tags, key), expected, "{keys:?} {tags:?} {key}");
+    }
 }
 
 /// The fixtures read without errors, with their layers in the order they

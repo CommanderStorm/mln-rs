@@ -37,7 +37,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::tile_layout::{Dependencies, Discovered, LayoutInput, LayoutParams, Resolved, build, discover};
 use crate::text::glyph::FontFaces;
 use crate::tile::dem_data::DEMData;
-use crate::tile::{OverscaledTileID, TileData};
+use crate::tile::{OverscaledTileID, TileData, TileLayers};
 use crate::tile_store::contents::LayoutResult;
 use crate::worker::worker_codec::fields::{SharedAvailableImages, SharedSourceStyle};
 
@@ -418,7 +418,7 @@ fn layout(
     let tile_id = tile_key.id;
     let input = LayoutInput {
         id: tile_id,
-        data: data.as_ref(),
+        layers: data.as_ref().map(TileLayers::new),
         groups: style.layer_groups(),
         global_state: style.global_state.as_ref(),
         font_faces: style.font_faces.as_ref(),

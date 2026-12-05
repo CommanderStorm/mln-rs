@@ -787,6 +787,26 @@ fn a_font_face_whose_file_fails_is_answered_without_its_shaping() {
     assert_eq!(fixture.ranges("error"), [(test_stack(), range)]);
 }
 
+/// A text is shaped once for the waits that ask for it, and again once a face
+/// it shaped without loads.
+#[test]
+fn shaped_text_is_shared_until_its_face_loads() {
+    let engine = Arc::new(DeferredEngine::default());
+    let fixture = font_face_fixture(&engine);
+    fixture.respond(fails_first_then(b"font".to_vec()));
+    engine.report(&Ok(()));
+    let shaping = |answer: &ResolvedGlyphs| Arc::clone(&answer.shaping[&test_stack()][&FONT_FACE][&FACE_TEXT.to_vec()]);
+
+    let failed = fixture.answered(font_face_dependencies());
+    assert_eq!(face_codes(&failed), Vec::<u16>::new());
+
+    // A later wait requests the face again, which loads.
+    let [loaded, again] = [(); 2].map(|()| fixture.answered(font_face_dependencies()));
+    assert_eq!(face_codes(&loaded), [5, 6]);
+    assert!(Arc::ptr_eq(&shaping(&loaded), &shaping(&again)));
+    assert_eq!(engine.loads(), 1);
+}
+
 /// A face that holds its font file, as an app's fallback faces can, loads it
 /// without a request.
 #[test]
