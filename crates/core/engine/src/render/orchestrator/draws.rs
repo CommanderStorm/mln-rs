@@ -7,6 +7,7 @@ use super::{RenderOrchestrator, SourceContents, layer_source};
 use crate::draw::context::Context;
 use crate::draw::draws::{DrawOrder, Group, depth_range_size};
 use crate::draw::resources::Resources;
+use crate::layer::render_layer::RenderLayer;
 use crate::map::MapMode;
 use crate::render::frame::Frame;
 use crate::render::paint_parameters::PaintParameters;
@@ -29,21 +30,14 @@ impl RenderOrchestrator {
         }
     }
 
-    /// The number of the frame's draw groups above those of its lowest 3D
-    /// layer that draws, which draw without a depth test; 0 without one. A
-    /// layer may have no draw group or several.
-    pub(crate) fn opaque_pass_cutoff(&self) -> u32 {
-        let mut above: Option<u32> = None;
-        for layer in &self.layers {
-            let mut groups = 0;
-            layer.visit_draw_groups(&mut |_| groups += 1);
-            match &mut above {
-                Some(above) => *above += groups,
-                None if groups > 0 && layer.volume() => above = Some(0),
-                None => {}
-            }
-        }
-        above.unwrap_or(0)
+    /// Cutoffs for the main map's draw groups: [`PassCutoffs::depth_test`]
+    /// counts groups above the lowest unrouted 3D volume layer, and
+    /// [`PassCutoffs::opaque_pass`] counts groups above the lowest unrouted
+    /// layer that draws 3D volume geometry or bypasses depth testing. Routed
+    /// layers still count their group slots in the main pass without
+    /// triggering its cutoffs.
+    pub(crate) fn pass_cutoffs(&self) -> PassCutoffs {
+        pass_cutoffs_of(self.layers.iter().map(|layer| (layer.as_ref(), !layer.is_routed())))
     }
 
     /// Uploads the GPU objects of the frame's draws: the layers' draw
@@ -143,13 +137,14 @@ impl RenderOrchestrator {
             parameters.pass,
             parameters.depth_range_size,
             parameters.current_layer,
+            parameters.depth_test_cutoff,
             parameters.opaque_pass_cutoff,
             parameters.scissor_rect,
         );
         if target_size != parameters.renderable_size {
             let sx = f64::from(target_size.width) / f64::from(parameters.renderable_size.width.max(1));
             let sy = f64::from(target_size.height) / f64::from(parameters.renderable_size.height.max(1));
-            let base = frame.4;
+            let base = frame.5;
             parameters.scissor_rect = Scissor {
                 x: (f64::from(base.x) * sx).round() as u32,
                 y: (f64::from(base.y) * sy).round() as u32,
@@ -159,7 +154,9 @@ impl RenderOrchestrator {
         }
         let stencil = parameters.begin_own_stencil();
         parameters.depth_range_size = depth_range_size(groups as usize);
-        parameters.opaque_pass_cutoff = 0;
+        let cutoffs = pass_cutoffs_of(shared.writers(target).map(|index| (&*layers[index], true)));
+        parameters.depth_test_cutoff = cutoffs.depth_test;
+        parameters.opaque_pass_cutoff = cutoffs.opaque_pass;
         parameters.pass = RenderPass::OPAQUE;
         if parameters.view.is_globe() {
             parameters.current_layer = groups.wrapping_sub(1);
@@ -182,6 +179,7 @@ impl RenderOrchestrator {
             parameters.pass,
             parameters.depth_range_size,
             parameters.current_layer,
+            parameters.depth_test_cutoff,
             parameters.opaque_pass_cutoff,
             parameters.scissor_rect,
         ) = frame;
@@ -395,4 +393,47 @@ impl RenderOrchestrator {
         self.terrain.update_draws(gpu, paint_parameters, &self.stacks, fog, (needs_depth && surface, ground));
         (prepare_needs_repaint, prepare_repaint_at)
     }
+}
+
+/// Layer-index cutoffs for a pass's draw groups.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PassCutoffs {
+    /// Draw groups above the lowest active 3D volume layer, which draw without
+    /// sublayer depth testing.
+    pub(crate) depth_test: u32,
+    /// Draw groups above the lowest active layer that draws 3D volume geometry
+    /// or bypasses depth testing (`Depth::Off`), which draw in the translucent
+    /// pass rather than ahead of it in the opaque pass.
+    pub(crate) opaque_pass: u32,
+}
+
+/// Computes [`PassCutoffs`] for `layers`, where each `(layer, active)` pair
+/// tells whether `layer` actually draws in this pass. Inactive (routed-away)
+/// layers still advance an already-triggered cutoff by their group count
+/// because `draws.skip` steps `current_layer` past their slots, but they do
+/// not trigger cutoffs for this pass.
+fn pass_cutoffs_of<'a>(layers: impl IntoIterator<Item = (&'a dyn RenderLayer, bool)>) -> PassCutoffs {
+    let mut depth_test: Option<u32> = None;
+    let mut opaque_pass: Option<u32> = None;
+    for (layer, active) in layers {
+        let mut groups = 0u32;
+        layer.visit_draw_groups(&mut |group| {
+            groups += 1;
+            match &mut opaque_pass {
+                Some(above) => *above += 1,
+                None if active && group.bypasses_depth() => opaque_pass = Some(0),
+                None => {}
+            }
+        });
+        let volume = active && layer.volume();
+        match &mut depth_test {
+            Some(above) => *above += groups,
+            None if groups > 0 && volume => depth_test = Some(0),
+            None => {}
+        }
+        if volume && groups > 0 && opaque_pass.is_none() {
+            opaque_pass = Some(0);
+        }
+    }
+    PassCutoffs { depth_test: depth_test.unwrap_or(0), opaque_pass: opaque_pass.unwrap_or(0) }
 }

@@ -146,7 +146,7 @@ impl Uniforms {
     }
 
     #[must_use]
-    pub(crate) fn contains(&self, name: &str) -> bool {
+    pub fn contains(&self, name: &str) -> bool {
         self.names[..self.len].contains(&name)
     }
 }

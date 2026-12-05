@@ -1,0 +1,95 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 96
+    }
+  },
+  "center": [20.0, 20.0],
+  "zoom": 3,
+  "sources": {
+    "polys": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "kind": "opaque" },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [13.0, 23.0],
+                  [19.0, 23.0],
+                  [19.0, 17.0],
+                  [13.0, 17.0],
+                  [13.0, 23.0]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "kind": "translucent" },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [21.0, 23.0],
+                  [27.0, 23.0],
+                  [27.0, 17.0],
+                  [21.0, 17.0],
+                  [21.0, 23.0]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#000000" }
+    },
+    {
+      "id": "under-gradient",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:operations": [
+        {
+          "type": "gradient",
+          "kind": "linear",
+          "angle": 35,
+          "center": [0, 0],
+          "length": 110
+        },
+        {
+          "type": "ramp",
+          "stops": [
+            [0.0, "#102448"],
+            [0.5, "#3a7ca5"],
+            [1.0, "#f4d35e"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "over-opaque",
+      "type": "fill",
+      "source": "polys",
+      "filter": ["==", ["get", "kind"], "opaque"],
+      "paint": { "fill-color": "#d04020", "fill-opacity": 1 }
+    },
+    {
+      "id": "over-translucent",
+      "type": "fill",
+      "source": "polys",
+      "filter": ["==", ["get", "kind"], "translucent"],
+      "paint": { "fill-color": "#ffffff", "fill-opacity": 0.5 }
+    }
+  ]
+}

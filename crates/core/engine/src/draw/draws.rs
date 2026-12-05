@@ -720,6 +720,13 @@ impl Group {
         !self.draws.is_empty()
     }
 
+    /// Whether any draw in the group skips the depth test, so layers above it
+    /// must not draw ahead of it in the opaque pass.
+    #[must_use]
+    pub(crate) fn bypasses_depth(&self) -> bool {
+        self.draws.iter().any(|draw| matches!(draw.depth, Depth::Off))
+    }
+
     /// How the draws composite onto the frame, with the id that tells them
     /// apart in the layer composite, if there are any and they composite.
     #[must_use]

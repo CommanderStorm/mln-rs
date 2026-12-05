@@ -1072,6 +1072,10 @@ pub trait RenderLayer {
     /// draw into instead of the map, or with `None` the map.
     fn set_route(&mut self, route: Option<usize>);
 
+    /// Whether the layer currently draws into a shared target instead of the
+    /// map.
+    fn is_routed(&self) -> bool;
+
     /// Whether the layer's blend with its values of the frame reads what is
     /// drawn beneath it, which a shared target's pass can't give it.
     fn reads_backdrop(&self) -> bool;
@@ -1344,6 +1348,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
 
     fn set_route(&mut self, route: Option<usize>) {
         self.base.route = route;
+    }
+
+    fn is_routed(&self) -> bool {
+        self.base.route.is_some()
     }
 
     fn reads_backdrop(&self) -> bool {

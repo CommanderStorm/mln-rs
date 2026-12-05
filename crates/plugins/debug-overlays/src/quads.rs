@@ -121,8 +121,9 @@ impl QuadMeshes {
             self.drawn = Some((variant, Quads { vertices: quads.vertices.clone() }));
         }
         let mut main = draws.main();
+        let draw = DrawOptions { depth: DepthMode::Layer { sub_layer: 0, write: false }, ..DrawOptions::default() };
         for mesh in &self.meshes {
-            main.push(mesh, DrawOptions { depth: DepthMode::Off, ..DrawOptions::default() }, &[])?;
+            main.push(mesh, draw, &[])?;
         }
         Ok(())
     }

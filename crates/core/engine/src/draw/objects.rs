@@ -769,6 +769,20 @@ impl DrawObjects {
             self.pipelines.clear();
         }
     }
+
+    /// Blends as `color_mode` says from the next draw on.
+    pub(crate) fn set_color_mode(&mut self, color_mode: ColorMode) {
+        if self.color_mode != color_mode {
+            self.color_mode = color_mode;
+            // The pipelines bake the blending in.
+            self.pipelines.clear();
+        }
+    }
+
+    /// How the objects blend.
+    pub(crate) fn color_mode(&self) -> ColorMode {
+        self.color_mode
+    }
 }
 
 /// What a mesh is made of ([`Resources::mesh`]): `vertex_count` vertices
@@ -973,6 +987,13 @@ impl Mesh {
     pub fn set_cull_face_mode(&self, res: &mut Resources<'_>, cull_face_mode: CullFaceMode) {
         if let Some(objects) = res.context.mesh_mut(self) {
             objects.set_cull_face_mode(cull_face_mode);
+        }
+    }
+
+    /// See `DrawObjects::set_color_mode`.
+    pub fn set_color_mode(&self, res: &mut Resources<'_>, color_mode: ColorMode) {
+        if let Some(objects) = res.context.mesh_mut(self) {
+            objects.set_color_mode(color_mode);
         }
     }
 }

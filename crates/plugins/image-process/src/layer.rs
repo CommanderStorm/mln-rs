@@ -18,8 +18,12 @@ use crate::program::create_program;
 /// The style layer type name for [`ImageProcessPlugin`].
 pub const LAYER_TYPE: &str = "org.maplibre.image-process";
 
-/// How a pass draws: over what it draws into, without a depth test.
-const DRAW: DrawOptions = DrawOptions { order: 0, opaque: false, depth: DepthMode::Off, clip: false };
+/// Scratch passes draw into depthless offscreen targets; the final pass draws
+/// onto the map or a shared target at the layer's depth so opaque layers above
+/// can mask it with early-Z.
+const SCRATCH_DRAW: DrawOptions = DrawOptions { order: 0, opaque: false, depth: DepthMode::Off, clip: false };
+const MAIN_DRAW: DrawOptions =
+    DrawOptions { order: 0, opaque: false, depth: DepthMode::Layer { sub_layer: 0, write: false }, clip: false };
 
 /// Layer plugin for `org.maplibre.image-process`.
 #[derive(Debug, Default)]
@@ -328,9 +332,13 @@ impl LayerInstance for ImageProcessInstance {
         }
 
         for (index, pass) in passes.iter().enumerate() {
-            let mut group = if index < scratch_count { draws.target(&self.scratch[index].0) } else { draws.main() };
+            let (mut group, draw) = if index < scratch_count {
+                (draws.target(&self.scratch[index].0), SCRATCH_DRAW)
+            } else {
+                (draws.main(), MAIN_DRAW)
+            };
             let _ = group.set_block(&self.program, "process", bytemuck::bytes_of(&pass.block));
-            let _ = group.push(&self.passes[index].mesh, DRAW, &[]);
+            let _ = group.push(&self.passes[index].mesh, draw, &[]);
         }
     }
 }

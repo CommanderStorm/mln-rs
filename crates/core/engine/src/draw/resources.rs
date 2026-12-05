@@ -471,6 +471,12 @@ impl Resources<'_> {
         mesh.storage_buffer(self.context, id)
     }
 
+    /// How `mesh` blends, if the context has it.
+    #[must_use]
+    pub fn test_color_mode(&self, mesh: &Mesh) -> Option<mln_gfx::ColorMode> {
+        self.context.mesh(mesh).map(crate::draw::objects::DrawObjects::color_mode)
+    }
+
     /// The rendering stats so far.
     #[must_use]
     pub fn test_rendering_stats(&mut self) -> RenderingStats {

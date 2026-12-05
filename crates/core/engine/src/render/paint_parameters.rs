@@ -249,9 +249,14 @@ pub struct PaintParameters<'a> {
     /// The ground that the layers that stand on terrain stand on, where the
     /// frame has terrain and such layers.
     pub(crate) ground: Option<Rc<FrameGround>>,
-    /// The number of the frame's draw groups above its lowest 3D layer's,
-    /// which draw without a depth test
-    /// ([`RenderOrchestrator::opaque_pass_cutoff`](crate::render::orchestrator::RenderOrchestrator::opaque_pass_cutoff)).
+    /// The number of draw groups above the lowest active 3D volume layer,
+    /// which draw without sublayer depth testing
+    /// ([`RenderOrchestrator::pass_cutoffs`](crate::render::orchestrator::RenderOrchestrator::pass_cutoffs)).
+    pub(crate) depth_test_cutoff: u32,
+    /// The number of draw groups above the lowest active layer that draws 3D
+    /// volume geometry or bypasses depth testing (`Depth::Off`), which draw in
+    /// the translucent pass rather than ahead of it in the opaque pass
+    /// ([`RenderOrchestrator::pass_cutoffs`](crate::render::orchestrator::RenderOrchestrator::pass_cutoffs)).
     pub(crate) opaque_pass_cutoff: u32,
     pub(crate) symbol_fade_change: f32,
 
@@ -316,6 +321,7 @@ impl<'a> PaintParameters<'a> {
             depth_range_size: 1.0,
             terrain: frame.terrain,
             ground: None,
+            depth_test_cutoff: 0,
             opaque_pass_cutoff: 0,
             symbol_fade_change: frame.symbol_fade_change,
             scissor_rect: target.scissor_rect,
@@ -372,6 +378,7 @@ impl<'a> PaintParameters<'a> {
             depth_range_size: 1.0,
             terrain: false,
             ground: None,
+            depth_test_cutoff: 0,
             opaque_pass_cutoff: 0,
             // A drape draws no symbols, and keeps no fade of theirs.
             symbol_fade_change: 1.0,
@@ -585,9 +592,18 @@ impl<'a> PaintParameters<'a> {
         self.current_layer >= self.opaque_pass_cutoff && !self.view.is_globe() && !self.terrain
     }
 
+    /// Whether the current 2D layer tests and writes the sublayer depth buffer.
+    /// Layers above a `Depth::Off` layer (with no 3D volume below) are kept out
+    /// of the opaque pass so they draw after it, while still keeping sublayer
+    /// depth testing in the translucent pass.
+    #[must_use]
+    pub(crate) fn depth_test_enabled_for_layer(&self) -> bool {
+        self.current_layer >= self.depth_test_cutoff && !self.view.is_globe() && !self.terrain
+    }
+
     #[must_use]
     pub(crate) fn depth_mode_for_sublayer(&self, n: u8, mask: DepthMaskType) -> DepthMode {
-        if !self.opaque_pass_enabled_for_layer() {
+        if !self.depth_test_enabled_for_layer() {
             return DepthMode::disabled();
         }
 

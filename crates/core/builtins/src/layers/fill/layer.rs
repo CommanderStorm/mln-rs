@@ -120,8 +120,21 @@ const OUTLINE_POS_ARC: &[VertexAttribute] =
 const OUTLINE_END_ARC: &[VertexAttribute] =
     &[VertexAttribute { name: "outline_end_arc", format: AttributeDataType::Short4, offset: 0 }];
 
-/// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
+/// Whether a fill of `paint`, with a `pattern` or not, covers what is under
+/// it: one opaque color, drawn straight onto the frame rather than through
+/// a layer composite, which a layer draws only in the translucent pass.
+fn fills_opaque(pattern: bool, paint: &FillPaintProperties::PossiblyEvaluated) -> bool {
+    !pattern
+        && paint.fill_color.constant_or(&Color::default()).alpha() >= 1.0
+        && paint.fill_opacity.constant_or(&0.0) >= 1.0
+        && Composite::of(*paint.fill_layer_opacity.uniform(), *paint.fill_layer_blend.uniform()).is_none()
+}
+
+/// How a fill blends: an opaque one replaces what is under it, which its
+/// shaders' alpha of 1 makes the same as blending it.
+fn fill_color_mode(opaque: bool) -> ColorMode {
+    if opaque { ColorMode::unblended() } else { ColorMode::alpha_blended() }
+}
 
 /// A draw the layer keeps of a tile.
 struct FillDraw {
@@ -184,11 +197,46 @@ struct FillGeometry {
 pub(crate) struct FillTile {
     /// Whether the draws fill with the layer's pattern.
     pattern: bool,
+    /// Whether the cached fill mesh reads `color` and `opacity` from the
+    /// frame's uniforms rather than per-vertex attributes.
+    uniform_paint: bool,
+    /// Whether the fill draws opaque ([`fills_opaque`]): unblended and
+    /// writing depth, in the opaque pass where its layer draws there.
+    /// [`set_opaque`](Self::set_opaque) changes it as the layer's values
+    /// do.
+    opaque: bool,
     /// The fill of the bucket's triangles, if it has any.
     fill: Option<FillDraw>,
     /// The outline of the bucket's lines, if the layer outlines and the
     /// bucket has any.
     outline: Option<FillDraw>,
+}
+
+impl FillTile {
+    /// Updates whether the fill draws opaque from the frame's `paint` values
+    /// when its cached mesh reads `color` and `opacity` from uniforms.
+    fn update_opaque(&mut self, res: &mut Resources<'_>, paint: &FillPaintProperties::PossiblyEvaluated) {
+        self.set_opaque(res, self.uniform_paint && fills_opaque(self.pattern, paint));
+    }
+
+    /// Makes the fill draw `opaque` or not from the next draw on: its mesh
+    /// blends and its draw writes depth to match.
+    fn set_opaque(&mut self, res: &mut Resources<'_>, opaque: bool) {
+        if opaque == self.opaque {
+            return;
+        }
+        self.opaque = opaque;
+        if let Some(fill) = &mut self.fill {
+            fill.mesh.set_color_mode(res, fill_color_mode(opaque));
+            fill.depth = fill_depth(opaque);
+        }
+    }
+}
+
+/// The depth mask of a fill without a pattern: only an opaque one writes
+/// depth.
+fn fill_depth(opaque: bool) -> DepthMaskType {
+    if opaque { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly }
 }
 
 /// The blocks of a draw, of the program of a fill, an outline, or either
@@ -247,9 +295,8 @@ struct TileBuilder<'a> {
     /// The triangles of the pulled outlines' quads
     /// ([`Resources::quad_indexes`]), where the layer draws them.
     pulled_indexes: Option<&'a IndexBuffer>,
-    /// The depth mask of the fills without a pattern, which the first tile
-    /// they are built for in an update sets.
-    fill_depth: &'a mut Option<DepthMaskType>,
+    /// Whether the fills draw opaque ([`fills_opaque`]).
+    opaque: bool,
 }
 
 impl TileBuilder<'_> {
@@ -287,19 +334,18 @@ impl TileBuilder<'_> {
         // The outline draws in the fill color unless it has one of its own,
         // which a pattern doesn't default to.
         let do_outline = *evaluated.fill_antialias.uniform() && (!self.pattern || self.outline_is_fill_color);
+        // The outlines fade at their edges, so they blend.
         let color_mode = ColorMode::alpha_blended();
         let fill_shader = res.shader_key(self.fill_program, uniforms, self.projection_variant);
         let outline_shader =
             do_outline.then(|| res.shader_key(self.outline_program, uniforms, self.projection_variant));
 
+        let uniform_paint = uniforms.contains("color") && uniforms.contains("opacity");
+        let opaque = self.opaque && uniform_paint;
         let (fill_depth, outline_sub_layer) = if self.pattern {
             (DepthMaskType::ReadWrite, 2)
         } else {
-            // Only opaque fills write depth.
-            let opaque = evaluated.fill_color.constant_or(&Color::default()).alpha() >= 1.0
-                && evaluated.fill_opacity.constant_or(&0.0) >= 1.0;
-            let depth = if opaque { DepthMaskType::ReadWrite } else { DepthMaskType::ReadOnly };
-            (*self.fill_depth.get_or_insert(depth), if self.outline_is_fill_color { 2 } else { 0 })
+            (fill_depth(opaque), if self.outline_is_fill_color { 2 } else { 0 })
         };
         if fill_vertex_count == 0 {
             return None;
@@ -319,7 +365,8 @@ impl TileBuilder<'_> {
                 indexes,
                 ranges: bucket.triangle_segments.iter().map(SegmentBase::range).collect(),
             };
-            FillDraw::new(res, fill_shader, color_mode, 1, fill_depth, fill_geometry, atlases.as_ref())
+            let fill_color_mode = fill_color_mode(opaque);
+            FillDraw::new(res, fill_shader, fill_color_mode, 1, fill_depth, fill_geometry, atlases.as_ref())
         });
 
         // The bucket's lines, or a quad for each vertex, from it to its
@@ -406,7 +453,13 @@ impl TileBuilder<'_> {
             }
         });
 
-        (fill.is_some() || outline.is_some()).then_some(FillTile { pattern: self.pattern, fill, outline })
+        (fill.is_some() || outline.is_some()).then_some(FillTile {
+            pattern: self.pattern,
+            uniform_paint,
+            opaque,
+            fill,
+            outline,
+        })
     }
 }
 
@@ -418,10 +471,6 @@ pub(crate) struct RenderFillLayer {
     /// ([`Resources::quad_indexes`]), from the first tile the layer builds
     /// them for.
     pulled_indexes: Option<IndexBuffer>,
-    /// The depth mask of the fills without a pattern of the tiles the layer
-    /// builds for an update's draws, which the first sets
-    /// ([`TileBuilder::fill_depth`]); none once the update made its draws.
-    fill_depth: Option<DepthMaskType>,
 }
 
 /// The layer, tile, bucket and binders shared across a tile's fill and
@@ -571,7 +620,7 @@ impl Layer for RenderFillLayer {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     fn new(_values: &LayerValues<Fill>) -> Self {
-        RenderFillLayer { outline_quad: None, pulled_indexes: None, fill_depth: None }
+        RenderFillLayer { outline_quad: None, pulled_indexes: None }
     }
 
     /// An undefined outline color is the fill color. The layer draws in the
@@ -582,9 +631,7 @@ impl Layer for RenderFillLayer {
         if cx.values.unevaluated.fill_outline_color.is_undefined() {
             evaluated.fill_outline_color = evaluated.fill_color.clone();
         }
-        let opaque = cx.values.unevaluated.fill_pattern.is_undefined()
-            && evaluated.fill_color.constant_or(&Color::default()).alpha() >= 1.0
-            && evaluated.fill_opacity.constant_or(&0.0) >= 1.0;
+        let opaque = fills_opaque(!cx.values.unevaluated.fill_pattern.is_undefined(), evaluated);
         let shows = *evaluated.fill_layer_opacity.uniform() > 0.0;
         let evaluation = if shows && opaque {
             Evaluation::OPAQUE
@@ -615,7 +662,7 @@ impl Layer for RenderFillLayer {
         _data: TileData<'_, RenderFillLayer>,
         _previous: Option<FillTile>,
     ) -> Option<FillTile> {
-        let render_data = tile.data_for_pass(RENDER_PASS)?;
+        let render_data = tile.data_for_pass(RenderPass::TRANSLUCENT)?;
         let binders = render_data.bucket.paint_property_binders.get(&cx.base.style.base().id)?;
         let pattern = !cx.values.unevaluated.fill_pattern.is_undefined();
         let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
@@ -646,7 +693,7 @@ impl Layer for RenderFillLayer {
             projection_variant: cx.base.projection_variant,
             outline_quad: self.outline_quad.as_ref().filter(|_| outlines == Outlines::Instanced),
             pulled_indexes: self.pulled_indexes.as_ref().filter(|_| outlines == Outlines::Pulled),
-            fill_depth: &mut self.fill_depth,
+            opaque: fills_opaque(pattern, &cx.values.evaluated.paint),
         };
         builder.build(&mut cx.res, render_data, binders, &render_data.layer.paint)
     }
@@ -662,7 +709,7 @@ impl Layer for RenderFillLayer {
         let layer = &*cx.values.evaluated;
         for &tile in render_tiles {
             let tile_id = tile.draw_id();
-            let Some(render_data) = tile.data_for_pass(RENDER_PASS) else {
+            let Some(render_data) = tile.data_for_pass(RenderPass::TRANSLUCENT) else {
                 continue;
             };
             let bucket = render_data.bucket;
@@ -674,6 +721,9 @@ impl Layer for RenderFillLayer {
             };
             let evaluated = &render_data.layer.paint;
             let res = &mut cx.res;
+            // The fill turns opaque or translucent with the frame's values
+            // when the mesh reads color and opacity from uniforms.
+            cached.update_opaque(res, &layer.paint);
             let geometry = render_data.geometry();
             // The vertices of the paint values, and how the draws read them.
             let refresh = |res: &mut Resources<'_>| {
@@ -720,8 +770,8 @@ impl Layer for RenderFillLayer {
                 binders,
                 pattern: cached.pattern,
             };
-            let tile_draws = [(&cached.fill, false), (&cached.outline, true)];
-            for (draw, outline) in tile_draws {
+            let tile_draws = [(&cached.fill, false, cached.opaque), (&cached.outline, true, false)];
+            for (draw, outline, opaque) in tile_draws {
                 let Some(draw) = draw else {
                     continue;
                 };
@@ -731,7 +781,7 @@ impl Layer for RenderFillLayer {
                 // The draws draw in the order their meshes were made.
                 let tile_draw = Draw {
                     order: draw.mesh.seq(),
-                    opaque: RENDER_PASS & RenderPass::OPAQUE != RenderPass::NONE,
+                    opaque,
                     depth: Depth::Layer { sub_layer: draw.sub_layer, mask: draw.depth },
                     clip: true,
                 };
@@ -748,8 +798,6 @@ impl Layer for RenderFillLayer {
             *layer.paint.fill_layer_blend.uniform(),
         ));
         group.block(&Self::props(layer));
-        // The next update's tiles set the depth mask of their fills again.
-        self.fill_depth = None;
     }
 
     // query
@@ -780,11 +828,129 @@ impl Layer for RenderFillLayer {
 
 #[cfg(test)]
 mod tests {
-    use mln_engine::draw::{VertexAttribute, VertexBinding};
-    use mln_gfx::AttributeDataType::{Float, Float2, Float4};
+    use std::sync::Arc;
 
-    use super::outline_paint_layout;
+    use mln_engine::draw::{DrawRange, RenderPass, Resources, Uniforms, VertexAttribute, VertexBinding};
+    use mln_engine::layer::EvaluatedLayer;
+    use mln_gfx::AttributeDataType::{Float, Float2, Float4};
+    use mln_gfx::projection_variant::ProjectionVariant;
+    use mln_gfx::{ColorMode, DepthMaskType, DrawMode};
+    use mln_style::StyleValue as _;
+    use mln_style::conversion::{Convertible, Error as ConversionError};
+    use mln_style::layer::{LayerStyle, convert_layer};
+    use mln_style::layers::Fill;
+    use mln_style::property::evaluation::PropertyEvaluationParameters;
+
+    use super::{
+        FillDraw, FillGeometry, FillTile, RenderFillLayer, fill_color_mode, fills_opaque, outline_paint_layout,
+    };
+    use crate::layers::fill::programs;
     use crate::layers::test_support::with_resources;
+
+    /// The values at `zoom` of a fill layer with the paint properties
+    /// `paint`, as the renderer evaluates them.
+    fn evaluate(paint: &serde_json::Value, zoom: f64) -> Arc<EvaluatedLayer<Fill>> {
+        let json = serde_json::json!({"type": "fill", "id": "fill", "source": "s", "paint": paint});
+        let mut error = ConversionError::default();
+        let layer = convert_layer(crate::registry().style(), &Convertible::from(&json), &mut error)
+            .unwrap_or_else(|| panic!("{}", error.message));
+        let style = LayerStyle::<Fill>::recover(layer.style()).expect("a fill layer");
+        mln_engine::bench::evaluate::<RenderFillLayer>(style, &PropertyEvaluationParameters::new(zoom))
+    }
+
+    /// Whether the layer `values` draws in the opaque pass and its fills
+    /// draw opaque.
+    fn opaque(values: &EvaluatedLayer<Fill>) -> (bool, bool) {
+        let pattern = !values.style.paint.fill_pattern.value.is_undefined();
+        let passes = RenderPass(values.render_passes);
+        (passes & RenderPass::OPAQUE != RenderPass::NONE, fills_opaque(pattern, &values.paint))
+    }
+
+    // Only a layer of one opaque color, drawn straight onto the frame, draws
+    // in the opaque pass: a layer composite blends a layer's draws in the
+    // translucent pass.
+    #[test]
+    fn a_fill_draws_opaque_where_it_covers_what_is_under_it() {
+        use serde_json::json;
+        for (paint, expected) in [
+            (json!({}), true),
+            (json!({"fill-color": "red"}), true),
+            (json!({"fill-color": "rgba(255, 0, 0, 0.5)"}), false),
+            (json!({"fill-opacity": 0.5}), false),
+            (json!({"fill-color": ["to-color", ["get", "c"]]}), false),
+            (json!({"fill-opacity": ["get", "o"]}), false),
+            (json!({"fill-pattern": "dots"}), false),
+            (json!({"fill-layer-opacity": 0.5}), false),
+            (json!({"fill-layer-blend": "multiply"}), false),
+            (json!({"fill-layer-opacity": 1, "fill-layer-blend": "normal"}), true),
+        ] {
+            let values = evaluate(&paint, 10.0);
+            assert_eq!(opaque(&values), (expected, expected), "{paint}");
+        }
+    }
+
+    /// A tile's fill, without a pattern, of one triangle, built `opaque` or
+    /// not, reading `color` and `opacity` from uniforms (`uniform_paint`) or
+    /// per-vertex attributes.
+    fn fill_tile(res: &mut Resources<'_>, uniform_paint: bool, opaque: bool) -> FillTile {
+        let shader = res.shader_key(&programs::FILL, Uniforms::default(), ProjectionVariant::Mercator);
+        let geometry = FillGeometry {
+            vertices: Vec::new(),
+            vertex_count: 3,
+            instances: None,
+            mode: DrawMode::Triangles(),
+            indexes: res.indexes(&[0, 1, 2]),
+            ranges: vec![DrawRange::indexes(0)],
+        };
+        let depth = super::fill_depth(opaque);
+        let fill = FillDraw::new(res, shader, fill_color_mode(opaque), 1, depth, geometry, None);
+        FillTile { pattern: false, uniform_paint, opaque, fill: Some(fill), outline: None }
+    }
+
+    // A tile's fill keeps drawing as the layer's values say from frame to
+    // frame, as a zoom carries its opacity across 1 and back, or a change
+    // of its layer opacity puts it in a layer composite. A tile whose mesh
+    // reads per-vertex paint attributes stays translucent even when the
+    // frame's uniform values are opaque.
+    #[test]
+    fn a_tile_fill_follows_the_layer_across_opaque_and_translucent() {
+        use serde_json::json;
+        let fading = json!({"fill-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 12, 1]});
+        let frames = [
+            (&fading, 10.0, false),
+            (&fading, 12.0, true),
+            (&fading, 11.0, false),
+            (&fading, 13.0, true),
+            (&json!({"fill-layer-opacity": 0.5}), 13.0, false),
+            (&json!({}), 13.0, true),
+            (&json!({"fill-layer-blend": "screen"}), 13.0, false),
+        ];
+        with_resources(|res| {
+            let mut tile = fill_tile(res, true, false);
+            for (paint, zoom, expected) in frames {
+                let values = evaluate(paint, zoom);
+                tile.update_opaque(res, &values.paint);
+                let fill = tile.fill.as_ref().expect("the fill");
+                let (color_mode, depth) = if expected {
+                    (ColorMode::unblended(), DepthMaskType::ReadWrite)
+                } else {
+                    (ColorMode::alpha_blended(), DepthMaskType::ReadOnly)
+                };
+                let drawn = (tile.opaque, res.test_color_mode(&fill.mesh), fill.depth);
+                assert_eq!(drawn, (expected, Some(color_mode), depth), "{paint} at {zoom}");
+            }
+
+            // A tile with per-vertex paint attributes stays translucent even
+            // while the frame's uniform values are opaque.
+            let mut data_driven = fill_tile(res, false, false);
+            let values = evaluate(&json!({}), 13.0);
+            data_driven.update_opaque(res, &values.paint);
+            let fill = data_driven.fill.as_ref().expect("the fill");
+            assert!(!data_driven.opaque);
+            assert_eq!(res.test_color_mode(&fill.mesh), Some(ColorMode::alpha_blended()));
+            assert_eq!(fill.depth, DepthMaskType::ReadOnly);
+        });
+    }
 
     // The pulled outlines' shader finds a vertex's paint values where the
     // paint attributes read them.

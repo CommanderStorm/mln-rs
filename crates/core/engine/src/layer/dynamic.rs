@@ -1726,6 +1726,10 @@ impl RenderLayer for DynamicHosted {
         self.base.route = route;
     }
 
+    fn is_routed(&self) -> bool {
+        self.base.route.is_some()
+    }
+
     fn reads_backdrop(&self) -> bool {
         self.base.evaluation.reads_backdrop
     }
