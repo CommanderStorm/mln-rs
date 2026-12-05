@@ -2269,6 +2269,15 @@ pub struct mln_plugin_router_registration {
     pub release_user_data: mln_user_data_release,
     pub route: mln_plugin_router_route_fn,
 }
+/// Pixel dimensions and channel precision of a declared shared render target.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_shared_target_info {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub channel_type: mln_plugin_texture_channel_type,
+}
 /// A 2D point in a coordinate reference system's planar coordinates.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -4110,6 +4119,17 @@ unsafe extern "C" {
         out_expr: *mut *mut mln_plugin_compiled_expr,
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
+    /** Compiles a JSON 2-element number array, legacy stops object, or
+ camera/zoom/global-state expression. Data expressions are rejected.
+
+ Lifetimes:
+ Release `out_expr` with mln_plugin_compiled_expr_release().*/
+    pub fn mln_plugin_expr_compile_cx_compile_vec2(
+        cx: *mut mln_plugin_expr_compile_cx,
+        json: mln_buffer_view,
+        out_expr: *mut *mut mln_plugin_compiled_expr,
+        out_diagnostic: *mut mln_diagnostic,
+    ) -> mln_status;
     /// Releases a compiled expression handle. Safe to call from any thread.
     pub fn mln_plugin_compiled_expr_release(expr: *mut mln_plugin_compiled_expr);
     /** Evaluates a compiled f32 expression against `cx`, returning `fallback` when
@@ -4126,6 +4146,13 @@ unsafe extern "C" {
         expr: *const mln_plugin_compiled_expr,
         fallback: mln_plugin_color,
     ) -> mln_plugin_color;
+    /** Evaluates a compiled vec2 expression against `cx`, returning `fallback`
+ when `cx` or `expr` is null, mismatched, or evaluates to undefined.*/
+    pub fn mln_plugin_evaluate_cx_eval_expr_vec2(
+        cx: *const mln_plugin_evaluate_cx,
+        expr: *const mln_plugin_compiled_expr,
+        fallback: mln_plugin_vec2,
+    ) -> mln_plugin_vec2;
     /** Returns the parsed value pointer of layer extension member `name` on
  `layer`, or null if unset or not registered via
  mln_registry_builder_register_member().*/
@@ -4168,11 +4195,40 @@ unsafe extern "C" {
         index: usize,
         name: mln_buffer_view,
     ) -> *const ::core::ffi::c_void;
+    /** Reads the pixel dimensions of the attachment that `draws.main()` draws into
+ inside prepare(): the routed destination shared target's size if routed, or
+ the frame's device pixel dimensions otherwise.*/
+    pub fn mln_plugin_prepare_cx_destination_size(
+        cx: *const mln_plugin_prepare_cx,
+        out_width: *mut u32,
+        out_height: *mut u32,
+    ) -> mln_status;
+    /** Reads pixel dimensions and channel precision of the declared shared target
+ `name` inside prepare(), without recording a read dependency.
+
+ Returns MLN_STATUS_NOT_FOUND if no shared target with `name` exists.*/
+    pub fn mln_plugin_prepare_cx_shared_target_info(
+        cx: *const mln_plugin_prepare_cx,
+        name: mln_buffer_view,
+        out_info: *mut mln_plugin_shared_target_info,
+    ) -> mln_status;
     /// Declares a shared render target `name` with `channel_type` on `routes`.
     pub fn mln_plugin_routes_declare_target(
         routes: *mut mln_plugin_routes,
         name: mln_buffer_view,
         channel_type: mln_plugin_texture_channel_type,
+    ) -> mln_status;
+    /** Declares a shared render target `name` with `channel_type` and an optional
+ `max_scale` cap (texels per logical pixel) on `routes`.
+
+ A `max_scale` less than or equal to 0 leaves the target uncapped at native
+ device resolution; a positive finite `max_scale` caps the target scale to
+ `min(device_pixel_ratio, max_scale)`.*/
+    pub fn mln_plugin_routes_declare_target_with_max_scale(
+        routes: *mut mln_plugin_routes,
+        name: mln_buffer_view,
+        channel_type: mln_plugin_texture_channel_type,
+        max_scale: f32,
     ) -> mln_status;
     /// Routes layer `layer_id` into shared render target `target_name`.
     pub fn mln_plugin_routes_route_layer(

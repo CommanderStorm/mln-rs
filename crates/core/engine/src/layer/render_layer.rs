@@ -10,8 +10,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mln_gfx::Size;
 use mln_gfx::gpu::Gpu;
 use mln_gfx::projection_variant::ProjectionVariant;
+use mln_gfx::types::TextureChannelDataType;
 use mln_style::color::Color;
 use mln_style::expression::Dependency;
 use mln_style::layer::{ErasedLayerStyle, LayerStyle, PaintSet, SourceKind, StyleLayerType};
@@ -523,6 +525,23 @@ impl<L: Layer> PrepareCx<'_, '_, L> {
     /// and, with a warning, for a name that the frame has no target of.
     pub fn read_target(&mut self, name: &str) -> Option<Texture> {
         self.targets.as_deref_mut()?.read(&self.base.style.base().id, name)
+    }
+
+    /// Pixel dimensions of the attachment that `draws.main()` draws into: the
+    /// routed shared target's size if routed, or the frame's renderable size.
+    #[must_use]
+    pub fn destination_size(&self) -> Size {
+        self.base
+            .route
+            .and_then(|target| self.targets.as_deref().map(|targets| targets.size(target)))
+            .unwrap_or(self.frame.renderable_size)
+    }
+
+    /// Resolved pixel dimensions and channel precision of the declared shared
+    /// target `name`, without recording a read dependency.
+    #[must_use]
+    pub fn target_info(&self, name: &str) -> Option<(Size, TextureChannelDataType)> {
+        self.targets.as_deref()?.info(name)
     }
 }
 

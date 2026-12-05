@@ -1,6 +1,6 @@
 // GPU uploads, draw-list construction, shared targets, and render passes.
 
-use mln_gfx::gpu::Gpu;
+use mln_gfx::gpu::{Gpu, Scissor};
 use mln_style::time::Instant;
 
 use super::{RenderOrchestrator, SourceContents, layer_source};
@@ -122,8 +122,15 @@ impl RenderOrchestrator {
     /// pass and then the translucent one, with a depth and stencil of the
     /// targets' own.
     fn render_shared_target(&mut self, gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>, target: usize) {
-        let began = self.shared.pass(gpu, parameters.context, target).and_then(|pass| parameters.begin_pass(gpu, pass));
-        if let Err(error) = began {
+        let pass = match self.shared.pass(gpu, parameters.context, target) {
+            Ok(pass) => pass,
+            Err(error) => {
+                parameters.context.fail(format!("Beginning a shared target's pass failed: {error}"));
+                return;
+            }
+        };
+        let target_size = pass.size;
+        if let Err(error) = parameters.begin_pass(gpu, pass) {
             parameters.context.fail(format!("Beginning a shared target's pass failed: {error}"));
             return;
         }
@@ -132,8 +139,24 @@ impl RenderOrchestrator {
         for index in shared.writers(target) {
             layers[index].visit_draw_groups(&mut |_| groups += 1);
         }
-        let frame =
-            (parameters.pass, parameters.depth_range_size, parameters.current_layer, parameters.opaque_pass_cutoff);
+        let frame = (
+            parameters.pass,
+            parameters.depth_range_size,
+            parameters.current_layer,
+            parameters.opaque_pass_cutoff,
+            parameters.scissor_rect,
+        );
+        if target_size != parameters.renderable_size {
+            let sx = f64::from(target_size.width) / f64::from(parameters.renderable_size.width.max(1));
+            let sy = f64::from(target_size.height) / f64::from(parameters.renderable_size.height.max(1));
+            let base = frame.4;
+            parameters.scissor_rect = Scissor {
+                x: (f64::from(base.x) * sx).round() as u32,
+                y: (f64::from(base.y) * sy).round() as u32,
+                width: (f64::from(base.width) * sx).round() as u32,
+                height: (f64::from(base.height) * sy).round() as u32,
+            };
+        }
         let stencil = parameters.begin_own_stencil();
         parameters.depth_range_size = depth_range_size(groups as usize);
         parameters.opaque_pass_cutoff = 0;
@@ -155,7 +178,13 @@ impl RenderOrchestrator {
             layers[index].render(gpu, parameters, DrawOrder::BottomUp, true);
         }
         parameters.end_own_stencil(stencil);
-        (parameters.pass, parameters.depth_range_size, parameters.current_layer, parameters.opaque_pass_cutoff) = frame;
+        (
+            parameters.pass,
+            parameters.depth_range_size,
+            parameters.current_layer,
+            parameters.opaque_pass_cutoff,
+            parameters.scissor_rect,
+        ) = frame;
         if let Err(error) = parameters.end_pass(gpu) {
             parameters.context.fail(format!("Ending a shared target's pass failed: {error}"));
         }
@@ -189,7 +218,8 @@ impl RenderOrchestrator {
         let mut prepare_needs_repaint = false;
         let mut prepare_repaint_at: Option<Instant> = None;
         let size = paint_parameters.renderable_size;
-        self.shared.begin_frame(&mut Resources::new(gpu, paint_parameters.context), &self.routing, size);
+        let pixel_ratio = paint_parameters.pixel_ratio;
+        self.shared.begin_frame(&mut Resources::new(gpu, paint_parameters.context), &self.routing, size, pixel_ratio);
         let routes = self.shared.is_active();
         if routes {
             for &index in &frame.layers {
@@ -227,10 +257,15 @@ impl RenderOrchestrator {
                 surface = true;
                 continue;
             }
+            let scaled_target = route
+                .map(|target| self.shared.size(target))
+                .filter(|&target_size| target_size != paint_parameters.renderable_size);
             if routes {
                 self.shared.begin_layer(index as usize, route);
             }
+            paint_parameters.shared_target_size = scaled_target;
             render_layer.update_draws(gpu, paint_parameters, layer_source, &mut self.shared, self.tile_store.images());
+            paint_parameters.shared_target_size = None;
             if continuous {
                 if render_layer.needs_repaint() {
                     prepare_needs_repaint = true;
@@ -246,6 +281,15 @@ impl RenderOrchestrator {
                     render_layer.remove_frame_draws();
                     surface = true;
                     continue;
+                }
+                if scaled_target.is_some() {
+                    render_layer.update_draws(
+                        gpu,
+                        paint_parameters,
+                        layer_source,
+                        &mut self.shared,
+                        self.tile_store.images(),
+                    );
                 }
             }
             needs_depth = needs_depth || (render_layer.volume() && !surface);

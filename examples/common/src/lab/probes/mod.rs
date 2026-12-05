@@ -2,8 +2,8 @@
 
 mod city_flights;
 mod floor_plan;
+mod image_effects;
 mod live_location;
-mod night_lines;
 mod open_now;
 mod street_names;
 mod true_width;
@@ -15,7 +15,7 @@ use crate::lab::Probe;
 pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
     vec![
         Box::new(live_location::LiveLocationProbe::default()),
-        Box::new(night_lines::NightLinesProbe::default()),
+        Box::new(image_effects::ImageEffectsProbe::default()),
         Box::new(true_width::TrueWidthProbe::default()),
         Box::new(street_names::StreetNamesProbe::default()),
         Box::new(open_now::OpenNowProbe::default()),
@@ -71,10 +71,10 @@ mod tests {
         let reg = registry();
         let style_reg = reg.style();
 
-        let mut night = night_lines::NightLinesProbe::default();
-        Style::from_json(style_reg, &night.build_style_json()).expect("night-lines neon style parses");
-        night.look = "shorelines".to_owned();
-        Style::from_json(style_reg, &night.build_style_json()).expect("night-lines shorelines style parses");
+        let mut effects = image_effects::ImageEffectsProbe::default();
+        Style::from_json(style_reg, &effects.build_style_json()).expect("image-effects neon style parses");
+        effects.look = "watercolor".to_owned();
+        Style::from_json(style_reg, &effects.build_style_json()).expect("image-effects watercolor style parses");
 
         let plan = floor_plan::FloorPlanProbe::default();
         Style::from_json(style_reg, &plan.build_style_json()).expect("floor-plan style parses");

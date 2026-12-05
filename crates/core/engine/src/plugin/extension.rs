@@ -8,7 +8,7 @@ use mln_gfx::types::TextureChannelDataType;
 use mln_plugin::backend::{CompiledExprHandle, ExprCompileCxBackend, RoutesBackend, StyleViewBackend};
 use mln_plugin::{
     Color as PluginColor, CompiledExpr, Error as PluginError, ExprCompileCx, MemberPlace, Result as PluginResult,
-    Routes as PluginRoutes, StyleMember, StyleView, TargetRouter, TextureChannelType,
+    Routes as PluginRoutes, StyleMember, StyleView, TargetRouter, TextureChannelType, Vec2 as PluginVec2,
 };
 use mln_style::color::Color;
 use mln_style::conversion::{Convertible, Error as ConversionError, value_to_json};
@@ -28,6 +28,7 @@ use crate::render::shared_targets::{Router, Routes};
 pub(crate) enum EngineCompiledExpr {
     F32(PropertyValue<f32>),
     Color(PropertyValue<Color>),
+    Vec2(PropertyValue<[f32; 2]>),
 }
 
 impl CompiledExprHandle for EngineCompiledExpr {
@@ -116,6 +117,24 @@ pub(crate) fn eval_compiled_color(
     PluginColor::rgba(r, g, b, a)
 }
 
+pub(crate) fn eval_compiled_vec2(
+    expr: &CompiledExpr<PluginVec2>,
+    parameters: &PropertyEvaluationParameters,
+    fallback: PluginVec2,
+) -> PluginVec2 {
+    if let Some(&value) = expr.constant_value() {
+        return value;
+    }
+    let Some(handle) = expr.handle() else {
+        return fallback;
+    };
+    let Some(EngineCompiledExpr::Vec2(prop)) = handle.as_any().downcast_ref::<EngineCompiledExpr>() else {
+        return fallback;
+    };
+    let [x, y] = eval_property_value(prop, parameters, [fallback.x, fallback.y]);
+    PluginVec2::new(x, y)
+}
+
 struct EngineExprCompileCx<'a> {
     functions: &'a Arc<Functions>,
     dependencies: Dependency,
@@ -140,6 +159,15 @@ impl ExprCompileCxBackend for EngineExprCompileCx<'_> {
                 Ok(CompiledExpr::constant(PluginColor::rgba(r, g, b, a)))
             }
             other => Ok(CompiledExpr::from_handle(Box::new(EngineCompiledExpr::Color(other)))),
+        }
+    }
+
+    fn compile_vec2(&mut self, json: &str) -> PluginResult<CompiledExpr<PluginVec2>> {
+        let (prop, deps) = compile_property_value::<[f32; 2]>(json, self.functions)?;
+        self.dependencies |= deps;
+        match prop {
+            PropertyValue::Constant([x, y]) => Ok(CompiledExpr::constant(PluginVec2::new(x, y))),
+            other => Ok(CompiledExpr::from_handle(Box::new(EngineCompiledExpr::Vec2(other)))),
         }
     }
 }
@@ -230,14 +258,27 @@ struct EngineRoutes<'a> {
     routes: &'a mut Routes,
 }
 
+fn to_channel_kind(channel_type: TextureChannelType) -> TextureChannelDataType {
+    match channel_type {
+        TextureChannelType::UnsignedByte => TextureChannelDataType::UnsignedByte,
+        TextureChannelType::HalfFloat => TextureChannelDataType::HalfFloat,
+        TextureChannelType::Float => TextureChannelDataType::Float,
+    }
+}
+
 impl RoutesBackend for EngineRoutes<'_> {
     fn target(&mut self, name: &str, channel_type: TextureChannelType) -> PluginResult<()> {
-        let kind = match channel_type {
-            TextureChannelType::UnsignedByte => TextureChannelDataType::UnsignedByte,
-            TextureChannelType::HalfFloat => TextureChannelDataType::HalfFloat,
-            TextureChannelType::Float => TextureChannelDataType::Float,
-        };
-        self.routes.target(name, kind);
+        self.routes.target(name, to_channel_kind(channel_type));
+        Ok(())
+    }
+
+    fn target_with_max_scale(
+        &mut self,
+        name: &str,
+        channel_type: TextureChannelType,
+        max_scale: Option<f32>,
+    ) -> PluginResult<()> {
+        self.routes.target_with_max_scale(name, to_channel_kind(channel_type), max_scale);
         Ok(())
     }
 

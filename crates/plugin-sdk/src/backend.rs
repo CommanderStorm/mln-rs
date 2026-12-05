@@ -21,7 +21,8 @@ use crate::source::TileResponse;
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
     LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState,
-    ScreenPoint, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges, TileId, TileTransform, Vec2, ViewInfo,
+    ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges, TileId,
+    TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -109,6 +110,7 @@ pub trait CompiledExprHandle: Send + Sync + Debug + Any {
 pub trait ExprCompileCxBackend {
     fn compile_f32(&mut self, json: &str) -> Result<CompiledExpr<f32>>;
     fn compile_color(&mut self, json: &str) -> Result<CompiledExpr<Color>>;
+    fn compile_vec2(&mut self, json: &str) -> Result<CompiledExpr<Vec2>>;
 }
 
 pub trait StyleViewBackend {
@@ -120,6 +122,12 @@ pub trait StyleViewBackend {
 
 pub trait RoutesBackend {
     fn target(&mut self, name: &str, channel_type: TextureChannelType) -> Result<()>;
+    fn target_with_max_scale(
+        &mut self,
+        name: &str,
+        channel_type: TextureChannelType,
+        max_scale: Option<f32>,
+    ) -> Result<()>;
     fn route(&mut self, layer_id: &str, target_name: &str) -> Result<()>;
 }
 
@@ -151,6 +159,7 @@ pub trait EvaluateCxBackend {
     fn time_point_ns(&self) -> Option<i64>;
     fn eval_expr_f32(&self, expr: &CompiledExpr<f32>, fallback: f32) -> f32;
     fn eval_expr_color(&self, expr: &CompiledExpr<Color>, fallback: Color) -> Color;
+    fn eval_expr_vec2(&self, expr: &CompiledExpr<Vec2>, fallback: Vec2) -> Vec2;
 }
 
 pub trait ViewBackend {
@@ -238,6 +247,7 @@ pub trait PrepareCxReadBackend: PaintResourcesBackend {
     fn tile_count(&self) -> usize;
     fn tile(&self, index: usize) -> Option<Tile<'_>>;
     fn picked_tiles(&self) -> Vec<TileId>;
+    fn destination_size(&self) -> (u32, u32);
     fn style_image_version(&self) -> u64;
     fn style_image_info(&self, name: &str) -> Option<StyleImageInfo>;
     fn style_image_pixels(&self, name: &str) -> Option<&[u8]>;
@@ -249,6 +259,7 @@ pub trait PrepareCxMutBackend {
     fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut dyn Any>, Resources<'_>);
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges;
     fn read_shared_target(&mut self, name: &str) -> Option<Texture>;
+    fn shared_target_info(&self, name: &str) -> Option<SharedTargetInfo>;
     fn request_repaint(&mut self);
     fn request_repaint_after_ns(&mut self, delay_ns: u64);
 }

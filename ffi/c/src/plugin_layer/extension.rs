@@ -24,7 +24,7 @@ use crate::generated::types::{
     mln_plugin_color, mln_plugin_compiled_expr, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
     mln_plugin_expr_compile_cx, mln_plugin_member_destroy_value_fn, mln_plugin_member_registration,
     mln_plugin_router_registration, mln_plugin_routes, mln_plugin_style_view, mln_plugin_texture_channel_type,
-    mln_registry_builder, mln_status, mln_user_data_release,
+    mln_plugin_vec2, mln_registry_builder, mln_status, mln_user_data_release,
 };
 use crate::plugin_layer::context::{CEvaluateCx, CEvaluatedLayer};
 use crate::plugin_layer::resources::to_channel_type;
@@ -69,6 +69,7 @@ impl Drop for OwnedUserData {
 pub(crate) enum CCompiledExpr {
     F32(PropertyValue<f32>),
     Color(PropertyValue<Color>),
+    Vec2(PropertyValue<[f32; 2]>),
 }
 
 pub(crate) struct CExprCompileCx<'a> {
@@ -165,6 +166,32 @@ pub(crate) unsafe extern "C" fn mln_plugin_expr_compile_cx_compile_color(
     })
 }
 
+/// `mln_plugin_expr_compile_cx_compile_vec2()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_expr_compile_cx_compile_vec2(
+    cx: *mut mln_plugin_expr_compile_cx,
+    json: mln_buffer_view,
+    out_expr: *mut *mut mln_plugin_compiled_expr,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg_mut::<CExprCompileCx<'_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_expr = unsafe { out(out_expr, "out_expr must not be null") }?;
+        // SAFETY: caller's contract.
+        let json_str = unsafe { buffer::text(json, "json") }?;
+        let (prop, deps) = compile_prop::<[f32; 2]>(json_str, cx.functions)?;
+        cx.dependencies |= deps;
+        out_expr.write(Box::into_raw(Box::new(CCompiledExpr::Vec2(prop))).cast());
+        Ok(())
+    })
+}
+
 /// `mln_plugin_compiled_expr_release()`.
 ///
 /// # Safety
@@ -232,6 +259,34 @@ pub(crate) unsafe extern "C" fn mln_plugin_evaluate_cx_eval_expr_color(
         };
         let c = eval_prop(prop, cx.parameters, crate::plugin_layer::to_color(fallback));
         crate::plugin_layer::from_color(c)
+    })
+}
+
+/// `mln_plugin_evaluate_cx_eval_expr_vec2()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_evaluate_cx_eval_expr_vec2(
+    cx: *const mln_plugin_evaluate_cx,
+    expr: *const mln_plugin_compiled_expr,
+    fallback: mln_plugin_vec2,
+) -> mln_plugin_vec2 {
+    value_call(fallback, || {
+        // SAFETY: caller's contract.
+        let Some(cx) = (unsafe { cx.cast::<CEvaluateCx<'_>>().as_ref() }) else {
+            return fallback;
+        };
+        // SAFETY: caller's contract.
+        let Some(expr) = (unsafe { expr.cast::<CCompiledExpr>().as_ref() }) else {
+            return fallback;
+        };
+        let CCompiledExpr::Vec2(prop) = expr else {
+            return fallback;
+        };
+        let [x, y] = eval_prop(prop, cx.parameters, [fallback.x, fallback.y]);
+        mln_plugin_vec2 { x, y }
     })
 }
 
@@ -581,6 +636,33 @@ pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target(
     })
 }
 
+/// `mln_plugin_routes_declare_target_with_max_scale()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target_with_max_scale(
+    routes: *mut mln_plugin_routes,
+    name: mln_buffer_view,
+    channel_type: mln_plugin_texture_channel_type,
+    max_scale: f32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let routes = unsafe { arg_mut::<CRoutes<'_>>(routes, "routes must not be null") }?;
+        // SAFETY: caller's contract.
+        let name = unsafe { buffer::text(name, "name") }?;
+        let kind = to_channel_type(channel_type)?;
+        if !max_scale.is_finite() {
+            return Err(Error::invalid_argument("max_scale must be finite"));
+        }
+        let max_scale = if max_scale <= 0.0 { None } else { Some(max_scale) };
+        routes.routes.target_with_max_scale(name, kind, max_scale);
+        Ok(())
+    })
+}
+
 /// `mln_plugin_routes_route_layer()`.
 ///
 /// # Safety
@@ -602,4 +684,67 @@ pub(crate) unsafe extern "C" fn mln_plugin_routes_route_layer(
         routes.routes.route(layer_id, target_name);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generated::types::{MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE, MLN_STATUS_INVALID_ARGUMENT};
+
+    #[test]
+    fn declare_target_with_max_scale_accepts_non_positive_and_positive_and_rejects_non_finite() {
+        let mut routes = Routes::default();
+        let mut c_routes = CRoutes { routes: &mut routes };
+        let ptr = (&raw mut c_routes).cast::<mln_plugin_routes>();
+        let view = |s: &str| mln_buffer_view { data: s.as_ptr().cast(), size: s.len() };
+
+        // SAFETY: `ptr` and byte views stay valid for each call.
+        unsafe {
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("device-zero"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    0.0,
+                ),
+                MLN_STATUS_OK,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("device-neg"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    -1.0,
+                ),
+                MLN_STATUS_OK,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("half"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    0.5,
+                ),
+                MLN_STATUS_OK,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("nan"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    f32::NAN,
+                ),
+                MLN_STATUS_INVALID_ARGUMENT,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("inf"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    f32::INFINITY,
+                ),
+                MLN_STATUS_INVALID_ARGUMENT,
+            );
+        }
+    }
 }

@@ -1,0 +1,49 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 96,
+      "operations": [["wait", 500]]
+    }
+  },
+  "center": [20.0, 20.0],
+  "zoom": 3,
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#0d1b2a" }
+    },
+    {
+      "id": "animated-noise",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:operations": [
+        {
+          "type": "gradient",
+          "kind": "radial",
+          "center": [0, 0],
+          "radius": 64
+        },
+        { "type": "invert" },
+        {
+          "type": "noise",
+          "size": 16,
+          "amount": 0.4,
+          "speed": 24,
+          "anchor": "viewport"
+        },
+        {
+          "type": "ramp",
+          "stops": [
+            [0.0, "rgba(13, 27, 42, 0)"],
+            [0.4, "#1b4965"],
+            [0.75, "#5fa8d3"],
+            [1.0, "#cae9ff"]
+          ]
+        }
+      ]
+    }
+  ]
+}

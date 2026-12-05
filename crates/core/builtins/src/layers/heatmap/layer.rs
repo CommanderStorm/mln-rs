@@ -288,7 +288,7 @@ impl RenderHeatmapLayer {
         let Some(draw) = texture.as_ref() else {
             return;
         };
-        let size = cx.frame.renderable_size;
+        let size = cx.destination_size();
         let m = orthographic(0.0, f64::from(size.width), f64::from(size.height), 0.0, -1.0, 1.0);
         let props = HeatmapTexturePropsUBO {
             matrix: m.as_mat4().to_cols_array(),

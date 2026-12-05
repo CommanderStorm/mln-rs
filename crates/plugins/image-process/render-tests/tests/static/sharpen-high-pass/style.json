@@ -1,0 +1,91 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 96
+    }
+  },
+  "org.maplibre:targets": [
+    {
+      "id": "shapes"
+    }
+  ],
+  "center": [20.0, 20.0],
+  "zoom": 3,
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "kind": "square" },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [16.2, 21.8],
+                  [20.4, 21.8],
+                  [20.4, 18.2],
+                  [16.2, 18.2],
+                  [16.2, 21.8]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "kind": "disc" },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [23.2, 19.8]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#ffffff" }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "org.maplibre:destination-target": "shapes",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "square"],
+      "paint": { "fill-color": "#2868b8" }
+    },
+    {
+      "id": "disc",
+      "type": "circle",
+      "org.maplibre:destination-target": "shapes",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "disc"],
+      "paint": { "circle-color": "#28a060", "circle-radius": 18 }
+    },
+    {
+      "id": "sharpened",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:source-target": "shapes",
+      "org.maplibre:operations": [
+        { "type": "blur", "size": 2 },
+        { "type": "sharpen", "size": 4, "amount": 2.5 }
+      ]
+    },
+    {
+      "id": "inner-edge",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:source-target": "shapes",
+      "org.maplibre:operations": [
+        { "type": "high-pass", "size": 5 },
+        { "type": "color", "color": "#d83020" }
+      ]
+    }
+  ]
+}

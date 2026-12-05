@@ -1,0 +1,82 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 96
+    }
+  },
+  "org.maplibre:targets": [
+    {
+      "id": "disc"
+    }
+  ],
+  "center": [20.0, 20.0],
+  "zoom": 3,
+  "sources": {
+    "center": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {},
+            "geometry": { "type": "Point", "coordinates": [20.0, 20.0] }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#000000" }
+    },
+    {
+      "id": "seed",
+      "type": "circle",
+      "org.maplibre:destination-target": "disc",
+      "source": "center",
+      "paint": { "circle-color": "#ffffff", "circle-radius": 34 }
+    },
+    {
+      "id": "linear-bg",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:operations": [
+        {
+          "type": "gradient",
+          "kind": "linear",
+          "angle": 35,
+          "center": [8, -4],
+          "length": 110
+        },
+        {
+          "type": "ramp",
+          "stops": [
+            [0.0, "#102448"],
+            [0.5, "#3a7ca5"],
+            [1.0, "#f4d35e"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "radial-mask",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:source-target": "disc",
+      "org.maplibre:operations": [
+        {
+          "type": "gradient",
+          "kind": "radial",
+          "center": [-6, 4],
+          "radius": 40
+        },
+        { "type": "invert" },
+        { "type": "combine", "target": "disc", "mode": "multiply" },
+        { "type": "color", "color": "#ff6040" }
+      ]
+    }
+  ]
+}

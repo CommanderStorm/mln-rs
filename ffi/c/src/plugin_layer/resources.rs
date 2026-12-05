@@ -372,6 +372,14 @@ pub(crate) fn to_channel_type(ty: mln_plugin_texture_channel_type) -> Result<Tex
     }
 }
 
+pub(crate) fn from_channel_type(ty: TextureChannelDataType) -> mln_plugin_texture_channel_type {
+    match ty {
+        TextureChannelDataType::UnsignedByte => MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+        TextureChannelDataType::HalfFloat => MLN_PLUGIN_TEXTURE_CHANNEL_HALF_FLOAT,
+        TextureChannelDataType::Float => MLN_PLUGIN_TEXTURE_CHANNEL_FLOAT,
+    }
+}
+
 fn to_sampler(s: mln_plugin_sampler_state) -> Result<SamplerState, Error> {
     let filter = match s.filter {
         MLN_PLUGIN_TEXTURE_FILTER_NEAREST => TextureFilterType::Nearest,

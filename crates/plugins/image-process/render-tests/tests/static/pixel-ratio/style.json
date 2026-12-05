@@ -93,11 +93,11 @@
         },
         {
           "type": "threshold",
-          "cutoff": 80
+          "cutoff": 0.31
         },
         {
           "type": "color",
-          "value": "#108880"
+          "color": "#108880"
         }
       ]
     }

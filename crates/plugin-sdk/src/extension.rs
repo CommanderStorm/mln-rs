@@ -6,7 +6,7 @@ use std::any::Any;
 use crate::backend::{CompiledExprHandle, ExprCompileCxBackend, RoutesBackend, StyleViewBackend};
 use crate::error::Result;
 use crate::layer::LayerPlugin;
-use crate::types::{Color, TextureChannelType};
+use crate::types::{Color, TextureChannelType, Vec2};
 
 /// Where a style extension member appears in style JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,14 @@ impl<'a> ExprCompileCx<'a> {
     pub fn compile_color(&mut self, json: &str) -> Result<CompiledExpr<Color>> {
         self.backend.compile_color(json)
     }
+
+    /// Compiles a JSON 2-element number array, legacy stops object, or
+    /// camera/zoom/global-state expression into a [`CompiledExpr<Vec2>`].
+    ///
+    /// Data expressions (`["get", ...]`, feature-state, etc.) are rejected.
+    pub fn compile_vec2(&mut self, json: &str) -> Result<CompiledExpr<Vec2>> {
+        self.backend.compile_vec2(json)
+    }
 }
 
 /// A namespaced style extension member (`<namespace>:<name>`) on the style root
@@ -159,9 +167,24 @@ impl<'a> Routes<'a> {
         Self { backend }
     }
 
-    /// Declares a shared render target `name` with the given channel precision.
+    /// Declares a shared render target `name` with the given channel precision
+    /// at full device resolution.
     pub fn target(&mut self, name: &str, channel_type: TextureChannelType) -> Result<()> {
         self.backend.target(name, channel_type)
+    }
+
+    /// Declares a shared render target `name` with the given channel precision
+    /// and an optional `max_scale` cap (texels per logical pixel).
+    ///
+    /// `None` leaves the target uncapped at full device resolution; `Some(cap)`
+    /// caps its effective scale to `pixel_ratio.min(cap)`.
+    pub fn target_with_max_scale(
+        &mut self,
+        name: &str,
+        channel_type: TextureChannelType,
+        max_scale: Option<f32>,
+    ) -> Result<()> {
+        self.backend.target_with_max_scale(name, channel_type, max_scale)
     }
 
     /// Routes the draws of `layer_id` into the shared target `target_name`

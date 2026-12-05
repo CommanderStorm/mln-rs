@@ -229,6 +229,9 @@ pub struct PaintParameters<'a> {
     /// The tile of the drape that the draws go into, whose mask covers the
     /// whole target; `None` for the frame.
     drape_tile: Option<UnwrappedTileID>,
+    /// Pixel size of the scaled shared target while preparing a layer routed
+    /// into one whose dimensions differ from `renderable_size`.
+    pub(crate) shared_target_size: Option<Size>,
     /// Whether the draws go into a drape whose shading the terrain's surface
     /// adds ([`SurfaceLight`](crate::render::terrain::SurfaceLight)): a hillshade
     /// draws its slopes there, unlit.
@@ -305,6 +308,7 @@ impl<'a> PaintParameters<'a> {
             tile_clipping_mask_ids: VecMap::new(),
             next_stencil_id: 1,
             drape_tile: None,
+            shared_target_size: None,
             drape_lit: false,
             stencil_clear: StencilClear::new(),
             // The renderer sets these before use.
@@ -361,6 +365,7 @@ impl<'a> PaintParameters<'a> {
             tile_clipping_mask_ids: VecMap::new(),
             next_stencil_id: 1,
             drape_tile: Some(tile),
+            shared_target_size: None,
             drape_lit: false,
             stencil_clear: StencilClear::new(),
             current_layer: 0,
@@ -417,10 +422,19 @@ impl<'a> PaintParameters<'a> {
 
     /// The paint parameters that the frame's draws read instead of the
     /// context's global ones, which the renderer writes for the map's: a
-    /// drape's own.
+    /// drape's own, or a scaled shared target's.
     #[must_use]
     pub(crate) fn own_paint_params(&self) -> Option<GlobalPaintParamsUBO> {
-        self.drape_tile.is_some().then(|| self.global_paint_params())
+        if self.drape_tile.is_some() {
+            return Some(self.global_paint_params());
+        }
+        let size = self.shared_target_size?;
+        let rel = size.height as f32 / self.renderable_size.height.max(1) as f32;
+        Some(GlobalPaintParamsUBO {
+            world_size: [size.width as f32, size.height as f32],
+            pixel_ratio: (self.pixel_ratio * rel).max(1e-6),
+            ..self.global_paint_params()
+        })
     }
 
     /// The size and formats of the attachments that draws draw into

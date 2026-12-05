@@ -511,6 +511,14 @@ pub(crate) const fn texture_channel_type_to_raw(v: TextureChannelType) -> sys::m
     }
 }
 
+pub(crate) const fn texture_channel_type_from_raw(v: sys::mln_plugin_texture_channel_type) -> TextureChannelType {
+    match v {
+        sys::MLN_PLUGIN_TEXTURE_CHANNEL_HALF_FLOAT => TextureChannelType::HalfFloat,
+        sys::MLN_PLUGIN_TEXTURE_CHANNEL_FLOAT => TextureChannelType::Float,
+        _ => TextureChannelType::UnsignedByte,
+    }
+}
+
 pub(crate) const fn sampler_state_to_raw(v: SamplerState) -> sys::mln_plugin_sampler_state {
     sys::mln_plugin_sampler_state {
         filter: match v.filter {

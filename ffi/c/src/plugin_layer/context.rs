@@ -61,13 +61,15 @@ use crate::generated::types::{
     mln_plugin_point_i16, mln_plugin_prepare_cx, mln_plugin_projected_point, mln_plugin_projection_ubo,
     mln_plugin_projection_variant, mln_plugin_raster_tile_info, mln_plugin_render_pass_flag,
     mln_plugin_render_pass_flags, mln_plugin_resource_builder, mln_plugin_resource_decode_cx, mln_plugin_resources,
-    mln_plugin_style_image_info, mln_plugin_texture, mln_plugin_tile, mln_plugin_tile_build_cx,
-    mln_plugin_tile_change_flags, mln_plugin_tile_cx, mln_plugin_tile_geometry, mln_plugin_tile_geometry_builder,
-    mln_plugin_tile_transform, mln_plugin_update_cx, mln_plugin_vec2, mln_plugin_vertex_buffer, mln_plugin_view,
-    mln_plugin_view_info, mln_plugin_weak_resource, mln_status, mln_tile_id,
+    mln_plugin_shared_target_info, mln_plugin_style_image_info, mln_plugin_texture, mln_plugin_tile,
+    mln_plugin_tile_build_cx, mln_plugin_tile_change_flags, mln_plugin_tile_cx, mln_plugin_tile_geometry,
+    mln_plugin_tile_geometry_builder, mln_plugin_tile_transform, mln_plugin_update_cx, mln_plugin_vec2,
+    mln_plugin_vertex_buffer, mln_plugin_view, mln_plugin_view_info, mln_plugin_weak_resource, mln_status, mln_tile_id,
 };
 use crate::plugin_layer::layer::CTileState;
-use crate::plugin_layer::resources::{CIndexBuffer, CPaintAttributes, CResources, CTexture, CVertexBuffer};
+use crate::plugin_layer::resources::{
+    CIndexBuffer, CPaintAttributes, CResources, CTexture, CVertexBuffer, from_channel_type,
+};
 use crate::plugin_layer::{
     arg, arg_mut, from_color, from_map_mode, from_overscaled_tile_id, from_projection_variant, instant_to_ns, out,
     overscaled_tile_id, status_call, to_translate_anchor, unwrapped_tile_id, value_call,
@@ -1259,6 +1261,62 @@ pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_read_shared_target(
             return core::ptr::null_mut();
         };
         Box::into_raw(Box::new(CTexture { inner: tex })).cast()
+    })
+}
+
+/// `mln_plugin_prepare_cx_destination_size()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_destination_size(
+    cx: *const mln_plugin_prepare_cx,
+    out_width: *mut u32,
+    out_height: *mut u32,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CPrepareCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_width = unsafe { out(out_width, "out_width must not be null") }?;
+        // SAFETY: caller's contract.
+        let out_height = unsafe { out(out_height, "out_height must not be null") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `prepare` call.
+        let size = unsafe { (*cx.raw_cx).destination_size() };
+        out_width.write(size.width);
+        out_height.write(size.height);
+        Ok(())
+    })
+}
+
+/// `mln_plugin_prepare_cx_shared_target_info()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_prepare_cx_shared_target_info(
+    cx: *const mln_plugin_prepare_cx,
+    name: mln_buffer_view,
+    out_info: *mut mln_plugin_shared_target_info,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let cx = unsafe { arg::<CPrepareCx<'_, '_, '_>>(cx, "cx must not be null") }?;
+        // SAFETY: caller's contract.
+        let name = unsafe { buffer::text(name, "name") }?;
+        // SAFETY: `cx.raw_cx` lives for the enclosing synchronous `prepare` call.
+        let (size, kind) = unsafe { (*cx.raw_cx).target_info(name) }
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("shared target '{name}' not found")))?;
+        let info = mln_plugin_shared_target_info {
+            size: 0,
+            width: size.width,
+            height: size.height,
+            channel_type: from_channel_type(kind),
+        };
+        // SAFETY: caller's contract.
+        unsafe { write_sized(out_info, &info) }
     })
 }
 

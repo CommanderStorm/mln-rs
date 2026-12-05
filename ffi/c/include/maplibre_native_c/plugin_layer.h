@@ -3736,6 +3736,21 @@ MLN_API mln_status mln_plugin_expr_compile_cx_compile_color(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
+/**
+ * Compiles a JSON 2-element number array, legacy stops object, or
+ * camera/zoom/global-state expression. Data expressions are rejected.
+ *
+ * Lifetimes:
+ * Release `out_expr` with mln_plugin_compiled_expr_release().
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_expr_compile_cx_compile_vec2(
+  mln_plugin_expr_compile_cx* cx,
+  mln_buffer_view json MLN_BINDING("encoding=json"),
+  mln_plugin_compiled_expr** out_expr MLN_BINDING("direction=out"),
+  mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
 /** Releases a compiled expression handle. Safe to call from any thread. */
 MLN_BINDING("native_only=true")
 MLN_API void mln_plugin_compiled_expr_release(
@@ -3760,6 +3775,16 @@ MLN_BINDING("native_only=true")
 MLN_API mln_plugin_color mln_plugin_evaluate_cx_eval_expr_color(
   const mln_plugin_evaluate_cx* cx, const mln_plugin_compiled_expr* expr,
   mln_plugin_color fallback
+) MLN_NOEXCEPT;
+
+/**
+ * Evaluates a compiled vec2 expression against `cx`, returning `fallback`
+ * when `cx` or `expr` is null, mismatched, or evaluates to undefined.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_plugin_vec2 mln_plugin_evaluate_cx_eval_expr_vec2(
+  const mln_plugin_evaluate_cx* cx, const mln_plugin_compiled_expr* expr,
+  mln_plugin_vec2 fallback
 ) MLN_NOEXCEPT;
 
 /**
@@ -3841,11 +3866,58 @@ MLN_API const void* mln_plugin_style_view_layer_member(
   const mln_plugin_style_view* style, size_t index, mln_buffer_view name
 ) MLN_NOEXCEPT;
 
+/** Pixel dimensions and channel precision of a declared shared render target.
+ */
+typedef struct mln_plugin_shared_target_info {
+  uint32_t size;
+  uint32_t width;
+  uint32_t height;
+  mln_plugin_texture_channel_type channel_type;
+} mln_plugin_shared_target_info MLN_BINDING("native_only=true");
+
+/**
+ * Reads the pixel dimensions of the attachment that `draws.main()` draws into
+ * inside prepare(): the routed destination shared target's size if routed, or
+ * the frame's device pixel dimensions otherwise.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_prepare_cx_destination_size(
+  const mln_plugin_prepare_cx* cx,
+  uint32_t* out_width MLN_BINDING("direction=out"),
+  uint32_t* out_height MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Reads pixel dimensions and channel precision of the declared shared target
+ * `name` inside prepare(), without recording a read dependency.
+ *
+ * Returns MLN_STATUS_NOT_FOUND if no shared target with `name` exists.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_prepare_cx_shared_target_info(
+  const mln_plugin_prepare_cx* cx, mln_buffer_view name,
+  mln_plugin_shared_target_info* out_info MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
 /** Declares a shared render target `name` with `channel_type` on `routes`. */
 MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_routes_declare_target(
   mln_plugin_routes* routes, mln_buffer_view name,
   mln_plugin_texture_channel_type channel_type
+) MLN_NOEXCEPT;
+
+/**
+ * Declares a shared render target `name` with `channel_type` and an optional
+ * `max_scale` cap (texels per logical pixel) on `routes`.
+ *
+ * A `max_scale` less than or equal to 0 leaves the target uncapped at native
+ * device resolution; a positive finite `max_scale` caps the target scale to
+ * `min(device_pixel_ratio, max_scale)`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_routes_declare_target_with_max_scale(
+  mln_plugin_routes* routes, mln_buffer_view name,
+  mln_plugin_texture_channel_type channel_type, float max_scale
 ) MLN_NOEXCEPT;
 
 /** Routes layer `layer_id` into shared render target `target_name`. */

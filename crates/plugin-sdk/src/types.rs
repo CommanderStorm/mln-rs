@@ -344,6 +344,14 @@ pub struct StyleImageInfo {
     pub sdf: bool,
 }
 
+/// Pixel dimensions and channel precision of a declared shared render target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedTargetInfo {
+    pub width: u32,
+    pub height: u32,
+    pub channel_type: TextureChannelType,
+}
+
 /// Render pass bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderPasses(pub u32);

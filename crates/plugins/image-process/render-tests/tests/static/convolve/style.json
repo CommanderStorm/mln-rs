@@ -1,0 +1,84 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 96
+    }
+  },
+  "org.maplibre:targets": [
+    {
+      "id": "shapes"
+    }
+  ],
+  "center": [20.0, 20.0],
+  "zoom": 3,
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "kind": "square" },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [16.2, 21.8],
+                  [20.4, 21.8],
+                  [20.4, 18.2],
+                  [16.2, 18.2],
+                  [16.2, 21.8]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "kind": "disc" },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [23.2, 19.6]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#e8e8e8" }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "org.maplibre:destination-target": "shapes",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "square"],
+      "paint": { "fill-color": "#6080b0", "fill-antialias": false }
+    },
+    {
+      "id": "disc",
+      "type": "circle",
+      "org.maplibre:destination-target": "shapes",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "disc"],
+      "paint": { "circle-color": "#b07040", "circle-radius": 18 }
+    },
+    {
+      "id": "emboss",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:source-target": "shapes",
+      "org.maplibre:operations": [
+        {
+          "type": "convolve",
+          "kernel": [-2, -1, 0, -1, 1, 1, 0, 1, 2]
+        }
+      ]
+    }
+  ]
+}

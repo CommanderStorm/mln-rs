@@ -1,0 +1,91 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 96
+    }
+  },
+  "org.maplibre:targets": [
+    {
+      "id": "shapes"
+    }
+  ],
+  "center": [20.0, 20.0],
+  "zoom": 3,
+  "sources": {
+    "shapes": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": { "kind": "square" },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [16.2, 21.8],
+                  [20.2, 21.8],
+                  [20.2, 18.2],
+                  [16.2, 18.2],
+                  [16.2, 21.8]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": { "kind": "disc" },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [23.2, 19.8]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#ffffff" }
+    },
+    {
+      "id": "fill",
+      "type": "fill",
+      "org.maplibre:destination-target": "shapes",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "square"],
+      "paint": { "fill-color": "#3070c0" }
+    },
+    {
+      "id": "disc",
+      "type": "circle",
+      "org.maplibre:destination-target": "shapes",
+      "source": "shapes",
+      "filter": ["==", ["get", "kind"], "disc"],
+      "paint": { "circle-color": "#3070c0", "circle-radius": 16 }
+    },
+    {
+      "id": "dilated-halo",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:source-target": "shapes",
+      "org.maplibre:operations": [
+        { "type": "dilate", "size": 5 },
+        { "type": "color", "color": "#1c2838" }
+      ]
+    },
+    {
+      "id": "eroded-core",
+      "type": "org.maplibre.image-process",
+      "org.maplibre:source-target": "shapes",
+      "org.maplibre:operations": [
+        { "type": "erode", "size": 4 },
+        { "type": "color", "color": "#f0c030" }
+      ]
+    }
+  ]
+}

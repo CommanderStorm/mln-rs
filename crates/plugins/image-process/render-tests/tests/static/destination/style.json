@@ -83,11 +83,11 @@
       "org.maplibre:operations": [
         {
           "type": "threshold",
-          "cutoff": 40
+          "cutoff": 0.16
         },
         {
           "type": "color",
-          "value": "#202020"
+          "color": "#202020"
         },
         {
           "type": "combine",

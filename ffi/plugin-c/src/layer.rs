@@ -23,10 +23,10 @@ use mln_plugin::{
     LayerInstance, LayerPlugin, LayoutResource, LendAt, LendParameters, LightInfo, LoadedFeatureInfo, LoadedResource,
     MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx, Program,
     ProgramDesc, ProjectedPoint, ProjectionUbo, PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses,
-    ResourceBuilder, ResourceDecodeCx, ResourceId, Resources, Result, SamplerState, ScreenPoint, StyleImageInfo,
-    Target, Texture, TextureChannelType, TextureFormat, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry,
-    TileGeometryBuilder, TileId, TileTransform, UpdateCx, Vec2, VertexBinding, VertexBuffer, View, ViewInfo,
-    WeakResource,
+    ResourceBuilder, ResourceDecodeCx, ResourceId, Resources, Result, SamplerState, ScreenPoint, SharedTargetInfo,
+    StyleImageInfo, Target, Texture, TextureChannelType, TextureFormat, Tile, TileBuildCx, TileChanges, TileCx,
+    TileGeometry, TileGeometryBuilder, TileId, TileTransform, UpdateCx, Vec2, VertexBinding, VertexBuffer, View,
+    ViewInfo, WeakResource,
 };
 
 use crate::convert::{
@@ -37,8 +37,8 @@ use crate::convert::{
     lend_stage_from_raw, light_info_from_raw, map_mode_from_raw, new_diagnostic, placement_params_to_raw,
     projected_point_from_raw, projection_ubo_from_raw, projection_ubo_to_raw, projection_variant_from_raw,
     projection_variant_to_raw, property_scope_to_raw, sampler_state_to_raw, status_to_raw, terrain_mode_to_raw,
-    texture_channel_type_to_raw, texture_format_to_raw, tile_id_from_raw, tile_id_to_raw, tile_order_to_raw,
-    tile_transform_to_raw, vec2_from_raw, vec2_to_raw, view_info_from_raw,
+    texture_channel_type_from_raw, texture_channel_type_to_raw, texture_format_to_raw, tile_id_from_raw,
+    tile_id_to_raw, tile_order_to_raw, tile_transform_to_raw, vec2_from_raw, vec2_to_raw, view_info_from_raw,
 };
 use crate::program::{CProgram, create_program};
 use crate::sys;
@@ -750,6 +750,12 @@ impl EvaluateCxBackend for CEvaluateCx {
         let raw = crate::extension::downcast_compiled_expr(expr);
         // SAFETY: `self.ptr` is valid; `raw` is null or valid.
         color_from_raw(unsafe { sys::mln_plugin_evaluate_cx_eval_expr_color(self.ptr, raw, color_to_raw(fallback)) })
+    }
+
+    fn eval_expr_vec2(&self, expr: &mln_plugin::CompiledExpr<Vec2>, fallback: Vec2) -> Vec2 {
+        let raw = crate::extension::downcast_compiled_expr(expr);
+        // SAFETY: `self.ptr` is valid; `raw` is null or valid.
+        vec2_from_raw(unsafe { sys::mln_plugin_evaluate_cx_eval_expr_vec2(self.ptr, raw, vec2_to_raw(fallback)) })
     }
 }
 
@@ -1770,6 +1776,14 @@ impl PrepareCxReadBackend for CPrepareCxRo {
         out
     }
 
+    fn destination_size(&self) -> (u32, u32) {
+        let mut width = 0u32;
+        let mut height = 0u32;
+        // SAFETY: `self.ptr` is valid.
+        let _ = unsafe { sys::mln_plugin_prepare_cx_destination_size(self.ptr, &raw mut width, &raw mut height) };
+        (width, height)
+    }
+
     fn style_image_version(&self) -> u64 {
         // SAFETY: `self.ptr` is valid.
         unsafe { sys::mln_plugin_prepare_cx_style_image_version(self.ptr) }
@@ -1856,6 +1870,31 @@ impl PrepareCxMutBackend for CPrepareCxRw {
         let ptr =
             unsafe { sys::mln_plugin_prepare_cx_read_shared_target(self.ptr, sys::mln_buffer_view::from_str(name)) };
         if ptr.is_null() { None } else { Some(Texture::from_handle(Box::new(CTexture { raw: ptr }))) }
+    }
+
+    fn shared_target_info(&self, name: &str) -> Option<SharedTargetInfo> {
+        let mut raw = sys::mln_plugin_shared_target_info {
+            size: size_of::<sys::mln_plugin_shared_target_info>() as u32,
+            width: 0,
+            height: 0,
+            channel_type: sys::MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+        };
+        // SAFETY: `self.ptr` is valid.
+        let status = unsafe {
+            sys::mln_plugin_prepare_cx_shared_target_info(
+                self.ptr.cast_const(),
+                sys::mln_buffer_view::from_str(name),
+                &raw mut raw,
+            )
+        };
+        if status != sys::MLN_STATUS_OK {
+            return None;
+        }
+        Some(SharedTargetInfo {
+            width: raw.width,
+            height: raw.height,
+            channel_type: texture_channel_type_from_raw(raw.channel_type),
+        })
     }
 
     fn request_repaint(&mut self) {

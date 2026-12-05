@@ -10,37 +10,58 @@ use mln_plugin::{
 
 use crate::{glsl, msl, wgsl};
 
-/// A pass's block: how it samples its input, and the operations it then
-/// applies, in order.
+/// A pass's block: how it samples its input through a kernel, and the
+/// pointwise operations it then applies, in order.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub(crate) struct ImageProcessUBO {
-    /// xy: a texel of what the pass draws, in uv; z: how many operations
-    /// it applies.
-    pub texel: [f32; 4],
-    /// xy: a texel of the input along the blur's axis, in uv; z: the
-    /// blur's taps each side, none for a copy; w: the weight of the
-    /// texel at the center.
-    pub blur: [f32; 4],
-    /// The blur's taps, each its offset in texels and its weight, two
-    /// to a vector.
-    pub taps: [[f32; 4]; 16],
-    /// The operations, two vectors each: the kind (1 threshold, 2 color,
-    /// 3 opacity, 4 combine) and its parameter (a threshold's cutoff,
-    /// from 0 to 1, an opacity, or the combine's mode), then a color's
-    /// premultiplied value.
-    pub ops: [[f32; 4]; 16],
+    /// xy: 1 / `output_size` (a texel of what the pass draws, in uv);
+    /// z: how many pointwise operations follow (0..=8);
+    /// w: how many ramp stops are loaded (0..=8).
+    pub pass_info: [f32; 4],
+    /// xy: half the viewport size in logical pixels;
+    /// z: minimum half-width of a threshold's antialiased edge, in coverage;
+    /// w: unused.
+    pub view_info: [f32; 4],
+    /// x: filter kernel kind (0 copy, 1 blur, 2 convolve, 3 morph, 4 offset);
+    /// y: blur linear taps each side (0..=31), convolve side (3/5/7), or morph
+    ///    reach in steps (1..=64);
+    /// z: blur combine (0 blur, 1 sharpen, 2 high-pass), or morph erode (1);
+    /// w: sharpen amount.
+    pub kernel_info: [f32; 4],
+    /// xy: blur step, convolve logical-pixel step, or morph step, in uv;
+    /// zw: offset sample delta in top-down uv (-dx / `logical_w`, -dy / `logical_h`).
+    pub step: [f32; 4],
+    /// Kernel payload (64 floats = 16 vec4s):
+    /// - blur: [0] center weight, [1+2i] tap offset, [2+2i] tap weight;
+    /// - convolve: row-major kernel weights (9, 25, or 49 floats).
+    pub weights: [[f32; 4]; 16],
+    /// Pointwise operations, 3 vec4s each (up to 8 ops).
+    pub ops: [[f32; 4]; 24],
+    /// Homography rows mapping NDC (`ndc_x`, `ndc_y`, 1) to camera-relative
+    /// logical pixels (dx, dy, w) on the z = 0 ground plane.
+    pub unproject: [[f32; 4]; 3],
+    /// Ramp stop coverages (up to 8 stops packed across 2 vec4s).
+    pub ramp_at: [[f32; 4]; 2],
+    /// Ramp stop premultiplied RGBA colors (up to 8 stops).
+    pub ramp_colors: [[f32; 4]; 8],
 }
 
 /// Creates the shader program that draws a pass over the whole of what it
-/// draws into, from its input `image` and, for a combine, the shared target
-/// `other`, sampled at the fragment's place in what it draws.
+/// draws into, from its input `image`, an optional shared target `other`
+/// (for `combine`), and an optional pre-blur input `original` (for `sharpen`
+/// and `high-pass`).
 pub(crate) fn create_program(host: &Host<'_>) -> Result<Program> {
     let members = [
-        BlockMember::new("texel", BlockMemberType::Vec4, offset_of!(ImageProcessUBO, texel) as u32),
-        BlockMember::new("blur", BlockMemberType::Vec4, offset_of!(ImageProcessUBO, blur) as u32),
-        BlockMember::new("taps", BlockMemberType::Vec4Array(16), offset_of!(ImageProcessUBO, taps) as u32),
-        BlockMember::new("ops", BlockMemberType::Vec4Array(16), offset_of!(ImageProcessUBO, ops) as u32),
+        BlockMember::new("pass_info", BlockMemberType::Vec4, offset_of!(ImageProcessUBO, pass_info) as u32),
+        BlockMember::new("view_info", BlockMemberType::Vec4, offset_of!(ImageProcessUBO, view_info) as u32),
+        BlockMember::new("kernel_info", BlockMemberType::Vec4, offset_of!(ImageProcessUBO, kernel_info) as u32),
+        BlockMember::new("step", BlockMemberType::Vec4, offset_of!(ImageProcessUBO, step) as u32),
+        BlockMember::new("weights", BlockMemberType::Vec4Array(16), offset_of!(ImageProcessUBO, weights) as u32),
+        BlockMember::new("ops", BlockMemberType::Vec4Array(24), offset_of!(ImageProcessUBO, ops) as u32),
+        BlockMember::new("unproject", BlockMemberType::Vec4Array(3), offset_of!(ImageProcessUBO, unproject) as u32),
+        BlockMember::new("ramp_at", BlockMemberType::Vec4Array(2), offset_of!(ImageProcessUBO, ramp_at) as u32),
+        BlockMember::new("ramp_colors", BlockMemberType::Vec4Array(8), offset_of!(ImageProcessUBO, ramp_colors) as u32),
     ];
     let buffers = [BufferDesc {
         name: "process",
@@ -65,6 +86,12 @@ pub(crate) fn create_program(host: &Host<'_>) -> Result<Program> {
         },
         TextureDesc {
             name: "other",
+            read: TextureRead::Filtered,
+            stages: ShaderStages::Fragment,
+            variants: Variants::All,
+        },
+        TextureDesc {
+            name: "original",
             read: TextureRead::Filtered,
             stages: ShaderStages::Fragment,
             variants: Variants::All,

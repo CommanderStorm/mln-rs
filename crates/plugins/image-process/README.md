@@ -3,9 +3,10 @@
 The `org.maplibre.image-process` layer type for
 [mln-rs](https://crates.io/crates/mln-rs), and the style members that feed it: a
 style declares shared targets at its root and draws layers of any type into one
-instead of the map, and an image-process layer reads a target through blurs,
-thresholds, colors and combinations with other targets, and draws the result
-over the map in its place, or into a target of its own.
+instead of the map, and an image-process layer reads a target through spatial
+filters, color/coverage operations, procedural gradients/noise, and combinations
+with other targets, and draws the result over the map in its place, or into a
+target of its own.
 
 An app adds it to the registry it starts its runtime with
 (`mln_rs::Runtime::with_registry`):
@@ -36,7 +37,7 @@ and a style draws a glow under its roads:
       "org.maplibre:source-target": "roads",
       "org.maplibre:operations": [
         { "type": "blur", "size": 5 },
-        { "type": "color", "value": "#ffd040" }
+        { "type": "color", "color": "#ffd040" }
       ]
     }
   ]
@@ -45,12 +46,12 @@ and a style draws a glow under its roads:
 
 ## Members
 
-| member                            | where                  | value                                                                                                                       |
-| --------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `org.maplibre:targets`            | the style's root       | `[{"id": <name>, "precision": "standard" \| "high"}, ...]`: targets as large as the map, of 8 bits a channel or half floats |
-| `org.maplibre:destination-target` | any layer              | the target it draws into instead of the map                                                                                 |
-| `org.maplibre:source-target`      | an image-process layer | the target it reads                                                                                                         |
-| `org.maplibre:operations`         | an image-process layer | what it does to what it reads, in order                                                                                     |
+| member                            | where                  | value                                                                                                                                                                                                                                                      |
+| --------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org.maplibre:targets`            | the style's root       | `[{"id": <name>, "precision": "standard" \| "high", "max-scale": <number >= 0.125>}, ...]`: offscreen targets (default `standard` 8-bit, uncapped at native device resolution; `max-scale` caps texels per logical pixel to `min(pixel_ratio, max-scale)`) |
+| `org.maplibre:destination-target` | any layer              | the target it draws into instead of the map                                                                                                                                                                                                                |
+| `org.maplibre:source-target`      | an image-process layer | the target it reads (optional when `org.maplibre:operations` begins with `gradient`)                                                                                                                                                                       |
+| `org.maplibre:operations`         | an image-process layer | what it does to what it reads, in order                                                                                                                                                                                                                    |
 
 A target holds what the layers drawn into it draw in the frame, wherever they
 are among the layers. A layer of 3D geometry, one whose blend reads what is
@@ -61,17 +62,41 @@ can't draw into half floats.
 
 ## Operations
 
-Each is an object of its `type` and its parameters, which may follow the zoom.
-They act on premultiplied colors, whose alpha is their coverage, and their sizes
-are logical pixels. What lies past the map's edges is what is at them.
+Each operation is an object with a `type` and its parameters. Numeric, color,
+and 2D vector (`[x, y]`) parameters accept camera/zoom/global-state expressions
+(evaluated once per frame). Operations act on premultiplied colors whose alpha
+is their coverage; coverage and factor parameters are in `0–1`, and sizes and
+offsets are in logical pixels. Pixels outside the viewport clamp to its edges.
 
-| type        | parameters                           |                                                                                                                                                                                                                               |
-| ----------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `blur`      | `size`, 0 to 64                      | a Gaussian blur, `size` its standard deviation                                                                                                                                                                                |
-| `threshold` | `cutoff`, 0 to 255, default 128      | coverage above the cutoff made whole and below it none, antialiased over an edge centered on the cutoff                                                                                                                       |
-| `color`     | `value`                              | every pixel painted the color, its coverage kept                                                                                                                                                                              |
-| `opacity`   | `value`, 0 to 1                      | coverage scaled                                                                                                                                                                                                               |
-| `combine`   | `target`, `mode`, default `multiply` | the image with another target's: `multiply` keeps it where the other covers, `subtract` where it doesn't, `max` and `min` take each channel's more and less of the two, `over` draws the other over it and `under` beneath it |
+### Spatial filters
+
+| type        | parameters                      | effect                                                                                                          |
+| ----------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `blur`      | `size` (0–512)                  | separable Gaussian blur with standard deviation `size`; wide blurs halve iteratively with variance compensation |
+| `sharpen`   | `size`, `amount` (default `1`)  | unsharp mask pushing each pixel `amount` away from its Gaussian blur of standard deviation `size`               |
+| `high-pass` | `size`                          | coverage beyond a Gaussian blur of standard deviation `size` (inner edge highlight)                             |
+| `convolve`  | `kernel` (9, 25, or 49 numbers) | 3×3, 5×5, or 7×7 row-major convolution in logical pixel steps                                                   |
+| `dilate`    | `size` (0–64)                   | separable square morphological dilation growing shapes by `size`                                                |
+| `erode`     | `size` (0–64)                   | separable square morphological erosion shrinking shapes by `size`                                               |
+| `offset`    | `translate` (`[x, y]`)          | shifts the image by `[x, y]` right and down                                                                     |
+
+### Pointwise operations
+
+Consecutive pointwise operations fuse into a single GPU pass (up to 8 per pass,
+with at most one `ramp` and one `combine` target per pass).
+
+| type        | parameters                                                                                                                                                       | effect                                                                                                                                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `threshold` | `cutoff` (0–1, default `0.5`)                                                                                                                                    | coverage above `cutoff` made whole and below it none, antialiased over an edge centered on `cutoff`                                                                                                             |
+| `invert`    | —                                                                                                                                                                | replaces coverage with `1 - a`                                                                                                                                                                                  |
+| `color`     | `color` (color)                                                                                                                                                  | paints every pixel `color`, keeping its coverage                                                                                                                                                                |
+| `opacity`   | `value` (0–1)                                                                                                                                                    | scales coverage by `value`                                                                                                                                                                                      |
+| `luminance` | —                                                                                                                                                                | sets coverage from Rec.709 luminance, painted white                                                                                                                                                             |
+| `ramp`      | `stops` (1–8 `[coverage, color]` pairs)                                                                                                                          | maps coverage through ordered premultiplied color stops                                                                                                                                                         |
+| `bands`     | `count`, `width` (0–1, default `0.5`)                                                                                                                            | turns coverage into `count` antialiased contour stripes of duty cycle `width`                                                                                                                                   |
+| `gradient`  | `kind` (`"linear"` \| `"radial"`, default `"linear"`), `center` (`[x, y]`, default `[0, 0]`), `angle` / `length` (linear), `radius` (radial)                     | replaces coverage with a viewport-space linear or radial gradient; when `gradient` is the first operation, `org.maplibre:source-target` may be omitted (starting from solid white)                              |
+| `noise`     | `size`, `amount` (0–1), `speed` (default `0`), `anchor` (`"adaptive"` \| `"map"` \| `"viewport"`, default `"adaptive"`), `reference-zoom` (required for `"map"`) | perturbs coverage with gradient noise anchored to the map (`adaptive` cross-fading octaves across zooms, or `map` fixed at `reference-zoom`) or `viewport`; positive `speed` animates via the map's frame clock |
+| `combine`   | `target`, `mode` (default `"multiply"`)                                                                                                                          | combines with another shared target: `multiply`, `subtract`, `max`, `min`, `over`, or `under`                                                                                                                   |
 
 Without operations, a layer draws its source target as it is.
 
