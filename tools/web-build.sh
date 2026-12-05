@@ -8,10 +8,18 @@
 #
 # - c-webgpu or c-gl: the C library's browser package for that backend, and
 #   the font-face shaper (ffi/web-shaper);
-# - demo: the browser demo (examples/web) with WebGPU, and the shaper;
-# - demo-webgl: the browser demo with WebGL2, for browsers without WebGPU.
+# - demo: the browser demo (examples/web) with WebGPU;
+# - demo-webgl: the browser demo with WebGL2 and the shared font-face shaper,
+#   for browsers without WebGPU.
 #
-# A release build is made small: opt-level "s", then wasm-opt when it's bound.
+# WebGPU builds (`c-webgpu`, `demo`) enable wasm's 128-bit SIMD (`simd128`),
+# which every browser with WebGPU supports, shrinking the module and offsetting
+# `HOT_CRATES`'s size cost. WebGL2 fallback builds (`c-gl`, `demo-webgl`, and
+# the demo's shared shaper) leave `simd128` off so older WebGL2 browsers such
+# as Safari 15.0–16.3 can still instantiate them. A release build is made
+# small, opt-level "s", except for the leaf crates whose hot loops decode,
+# decompress and triangulate tiles (`HOT_CRATES`), which take opt-level 3;
+# then wasm-opt when it's bound.
 #
 # `web_bind <target dir> <profile> <crate> <out dir> [flag]...` makes
 # wasm-bindgen's output for a crate's module into the out directory. In a
@@ -20,15 +28,29 @@
 # made the module bigger after brotli and slower to start. The flags go to
 # wasm-opt: `--strip-debug` to ship, or `-g` to keep the function names.
 
+# Leaf crates whose inner loops decompress, decode, and triangulate tile
+# geometry; small enough for opt-level 3 while larger engine crates stay at
+# opt-level "s".
+HOT_CRATES=(earcut fast-mvt zlib-rs)
+
 web_build() {
-    local checkout="$1" target="$2" profile="$3" build="$4" packages
+    local checkout="$1" target="$2" profile="$3" build="$4" packages config=() crate simd=false
     shift 4
     case "$build" in
-        c-webgpu | c-gl)
-            packages=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features "mln-rs-c/${build#c-}")
+        c-webgpu)
+            packages=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features mln-rs-c/webgpu)
+            simd=true
             ;;
-        demo) packages=(-p mln-rs-web -p mln-rs-web-shaper) ;;
-        demo-webgl) packages=(-p mln-rs-web --no-default-features --features webgl) ;;
+        c-gl)
+            packages=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features mln-rs-c/gl)
+            ;;
+        demo)
+            packages=(-p mln-rs-web)
+            simd=true
+            ;;
+        demo-webgl)
+            packages=(-p mln-rs-web -p mln-rs-web-shaper --no-default-features --features webgl)
+            ;;
         *)
             echo "error: unknown browser build $build" >&2
             return 1
@@ -41,8 +63,17 @@ web_build() {
         # For these builds only: the wasm32 target has its own directory, so
         # native release builds keep theirs.
         local -x CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+        for crate in "${HOT_CRATES[@]}"; do
+            config+=(--config "profile.release.package.\"$crate\".opt-level=3")
+        done
     fi
-    cargo build --profile "$profile" --target wasm32-unknown-unknown "${packages[@]}" "$@" \
+    # With --target, RUSTFLAGS reach only the wasm32 code, not build scripts
+    # and proc macros.
+    local -x RUSTFLAGS="${RUSTFLAGS:-}"
+    if [[ "$simd" == true ]]; then
+        RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+simd128"
+    fi
+    cargo build --profile "$profile" --target wasm32-unknown-unknown "${packages[@]}" ${config[@]+"${config[@]}"} "$@" \
         --manifest-path "$checkout/Cargo.toml" --target-dir "$target"
 }
 

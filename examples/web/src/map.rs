@@ -10,7 +10,10 @@
 //! slices of `mln_runtime::web`'s pump: a command or a frame demand runs in a
 //! later task, never inside the call that sends it. The page's animation
 //! frames step the gestures and demand a frame when the map has something
-//! new to draw, and the session renders it in a task of its own.
+//! new to draw, and the session renders it in a task of its own. The page
+//! asks for animation frames only while the map has work for them
+//! (`WebMap::next_frame`), and again when the map wakes it
+//! (`WebMap::set_wake`).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +23,9 @@ use mln_engine::camera::{
     AnimationOptions, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
 };
 use mln_engine::geo::ScreenCoordinate;
-use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
+use mln_engine::gestures::{
+    DragAction, GestureEvent, GestureRecognizer, Input, Modes, NextTick, PointerFlags, PointerKind,
+};
 use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
 use mln_engine::query::RenderedQueryOptions;
 use mln_example_common::lab::{
@@ -63,6 +68,10 @@ thread_local! {
     /// thread.
     #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback on single-threaded wasm32")]
     static ON_FRAME: std::cell::RefCell<HashMap<u64, js_sys::Function>> = std::cell::RefCell::default();
+    /// The `wake` of each of this Web Worker's maps that has one, by the
+    /// map's `on_frame` key (`WebMap::set_wake`).
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback on single-threaded wasm32")]
+    static ON_WAKE: std::cell::RefCell<HashMap<u64, js_sys::Function>> = std::cell::RefCell::default();
     /// The `on_frame` key of the last map made.
     static ON_FRAME_KEYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -153,6 +162,8 @@ pub struct WebMap {
     force: bool,
     /// The map's last command sent before the last demand.
     demanded: u64,
+    /// Demands whose results `drain_frames` hasn't taken yet.
+    awaiting: u32,
     /// Frames rendered since the last animation frame.
     rendered: u32,
     /// CSS pixels, and device pixels per CSS pixel.
@@ -240,9 +251,16 @@ impl WebMap {
         };
         let (registry, handles) = mln_example_common::registry_with_handles();
         let runtime = Runtime::with_registry(&options, registry).map_err(js_error)?;
+        let on_frame_key = ON_FRAME_KEYS.with(|keys| {
+            keys.set(keys.get() + 1);
+            keys.get()
+        });
         let reports = Arc::new(Mutex::new(Reports::default()));
         let handler_reports = Arc::clone(&reports);
-        sent(runtime.set_event_handler(move |events| handler_reports.lock().handle(events)));
+        sent(runtime.set_event_handler(move |events| {
+            handler_reports.lock().handle(events);
+            wake_host(on_frame_key);
+        }));
 
         let size = Size::new(width.max(1), height.max(1));
         let options = MapOptions {
@@ -263,10 +281,6 @@ impl WebMap {
 
         let redraw = Arc::new(AtomicBool::new(true));
         let redraw_wake = Arc::clone(&redraw);
-        let on_frame_key = ON_FRAME_KEYS.with(|keys| {
-            keys.set(keys.get() + 1);
-            keys.get()
-        });
         ON_FRAME.with(|maps| maps.borrow_mut().insert(on_frame_key, on_frame));
         let options = AttachOptions {
             frame_wake: Some(Arc::new(move || {
@@ -275,7 +289,10 @@ impl WebMap {
                     let _ = on_frame.call0(&JsValue::NULL);
                 }
             })),
-            redraw_wake: Some(Arc::new(move || redraw_wake.store(true, Ordering::SeqCst))),
+            redraw_wake: Some(Arc::new(move || {
+                redraw_wake.store(true, Ordering::SeqCst);
+                wake_host(on_frame_key);
+            })),
             ..Default::default()
         };
         let surface = Surface::web_canvas(canvas.into(), None).map_err(js_error)?;
@@ -294,6 +311,7 @@ impl WebMap {
             redraw,
             force: false,
             demanded: 0,
+            awaiting: 0,
             rendered: 0,
             size,
             pixel_ratio,
@@ -426,13 +444,20 @@ impl WebMap {
             (attributions, style.name().to_owned())
         });
         let reports = Arc::clone(&self.reports);
+        let key = self.on_frame_key;
         match read {
             Ok(read) => read.on_complete(move |result| {
                 let mut reports = reports.lock();
                 reports.querying = false;
-                if let Ok((attributions, name)) = result {
+                if let Ok((attributions, name)) = result
+                    && (reports.attributions != attributions || reports.style_name != name)
+                {
                     reports.attributions = attributions;
                     reports.style_name = name;
+                    drop(reports);
+                    // For a report to show them; an unchanged read wakes
+                    // nothing, so reports don't read forever.
+                    wake_host(key);
                 }
             }),
             Err(error) => {
@@ -495,8 +520,8 @@ impl WebMap {
         // The pool tasks that the pump ran since the last frame: with no
         // tile workers, the tiles' parsing and layout among them.
         self.tasks += pump::take_pool_time().as_secs_f64() * 1000.0;
-        // The page runs an animation frame always, so it ticks the recognizer
-        // on each rather than at its deadlines.
+        // Ticked in each animation frame, which the page asks for by
+        // `next_frame`, the recognizer's deadlines among the rest.
         self.gestures.tick(now);
         self.answer_events();
         let gesture_changes = std::mem::take(&mut self.reports.lock().gesture_changes);
@@ -531,7 +556,9 @@ impl WebMap {
         if self.redraw.swap(false, Ordering::SeqCst) || self.force || sent_sequence != self.demanded {
             let mode = if std::mem::take(&mut self.force) { DemandMode::Force } else { DemandMode::IfChanged };
             self.demanded = sent_sequence;
-            sent(self.session.demand_frame(FrameDemand::new(mode, 0)));
+            if sent(self.session.demand_frame(FrameDemand::new(mode, 0))).is_some() {
+                self.awaiting += 1;
+            }
         }
         let drew = std::mem::take(&mut self.rendered) > 0;
         if drew {
@@ -539,6 +566,40 @@ impl WebMap {
             self.phases = [rendering, submitting, std::mem::take(&mut self.tasks)];
         }
         drew
+    }
+
+    /// When the page should next run [`frame`](Self::frame): `0` for its
+    /// next animation frame, a time on `frame`'s clock for the gesture
+    /// recognizer's next timed tick, or undefined while the map waits only
+    /// for what [`set_wake`](Self::set_wake)'s `wake` announces.
+    #[must_use]
+    pub fn next_frame(&self) -> Option<f64> {
+        let due = {
+            let reports = self.reports.lock();
+            reports.style_loaded || !reports.gesture_changes.is_empty()
+        } || self.redraw.load(Ordering::SeqCst)
+            || self.force
+            || self.awaiting > 0
+            || self.rendered > 0
+            || self.map.sent_sequence() != self.demanded
+            || self.lab.needs_tick()
+            || !self.pending_queries.lock().is_empty();
+        if due {
+            return Some(0.0);
+        }
+        match self.gestures.next_tick()? {
+            NextTick::Frame => Some(0.0),
+            NextTick::At(time) => Some(time),
+        }
+    }
+
+    /// Calls `wake()` when the map has new work for [`frame`](Self::frame)
+    /// that [`next_frame`](Self::next_frame) didn't foresee: something new
+    /// to draw, one of the runtime's events, a query's result. It runs on
+    /// this thread, possibly inside a call into the map, so it must not call
+    /// into the map itself, only ask for an animation frame.
+    pub fn set_wake(&self, wake: js_sys::Function) {
+        ON_WAKE.with(|wakes| wakes.borrow_mut().insert(self.on_frame_key, wake));
     }
 
     /// Takes the session's frame results, which `on_frame` announced;
@@ -554,6 +615,8 @@ impl WebMap {
                 failure => js_error(failure.map_or_else(|| "the render session failed".to_owned(), |e| e.to_string())),
             });
         }
+        let answered = results.iter().filter(|result| result.token.is_some()).count() as u32;
+        self.awaiting = self.awaiting.saturating_sub(answered);
         let rendered = results.iter().filter(|result| result.disposition == FrameDisposition::Rendered).count() as u32;
         self.rendered += rendered;
         Ok(rendered)
@@ -837,6 +900,7 @@ impl Drop for WebMap {
     fn drop(&mut self) {
         // A thread that is ending has dropped the maps' `on_frame`s already.
         let _ = ON_FRAME.try_with(|maps| maps.borrow_mut().remove(&self.on_frame_key));
+        let _ = ON_WAKE.try_with(|wakes| wakes.borrow_mut().remove(&self.on_frame_key));
     }
 }
 
@@ -863,6 +927,16 @@ fn camera_options(latitude: f64, longitude: f64, zoom: f64, bearing: f64, pitch:
         bearing: Some(bearing),
         pitch: Some(pitch),
         ..Default::default()
+    }
+}
+
+/// Calls the `wake` that `WebMap::set_wake` gave the map with this
+/// `on_frame` key, if any. Off this thread, or while the wakes change, it
+/// does nothing.
+fn wake_host(key: u64) {
+    let wake = ON_WAKE.try_with(|wakes| wakes.try_borrow().ok()?.get(&key).cloned()).ok().flatten();
+    if let Some(wake) = wake {
+        let _ = wake.call0(&JsValue::NULL);
     }
 }
 
@@ -974,6 +1048,7 @@ impl WebMap {
                 }
                 LabEffect::QueryRenderedFeatures { screen, layers } => {
                     let pending = Arc::clone(&self.pending_queries);
+                    let key = self.on_frame_key;
                     let options = RenderedQueryOptions::new(layers, None);
                     if let Some(done) =
                         sent(self.session.query_rendered_features(RenderedQueryGeometry::Point(screen), options))
@@ -982,6 +1057,7 @@ impl WebMap {
                             if let Ok(features) = result {
                                 let hits = features.iter().map(QueryHit::from_feature).collect();
                                 pending.lock().push((screen, hits));
+                                wake_host(key);
                             }
                         });
                     }

@@ -100,6 +100,10 @@ type Handle = (message: ToMap) => void;
 
 // Frames without a camera change after which the map has stopped moving.
 const IDLE_FRAMES = 10;
+// How often a map that hasn't loaded yet looks again whether it has, and how
+// long a status report waits after the last one.
+const LOADING_POLL_MS = 100;
+const REPORT_MS = 250;
 
 let start: Promise<Handle | undefined> | null = null;
 const early: ToMap[] = []; // messages before the map exists
@@ -381,6 +385,7 @@ async function run({
           pendingClockAcks--;
           if (pendingClockAcks === 0) {
             guard(() => clockMap?.lab_clock_synced());
+            requestFrame();
           }
         }
       } else {
@@ -404,12 +409,39 @@ async function run({
     await shaper.default();
     return shaper;
   };
+  // Animation frames run only while the map has work for them: the map
+  // says when it next needs one after each (`next_frame`), and asks for one
+  // when work arrives between them (`set_wake`), as the page's messages and
+  // rendered frames do.
+  let frameRequest: number | null = null;
+  let frameTimer: { at: number; id: ReturnType<typeof setTimeout> } | null =
+    null;
+  function requestFrame() {
+    if (stopped || frameRequest !== null || rendering === undefined) return;
+    frameRequest = requestAnimationFrame(frame);
+  }
+  // Asks for an animation frame at `time`, on performance.now()'s clock.
+  function requestFrameAt(time: number) {
+    const delay = time - performance.now();
+    if (delay <= 0) return requestFrame();
+    if (stopped || (frameTimer !== null && frameTimer.at <= time)) return;
+    if (frameTimer !== null) clearTimeout(frameTimer.id);
+    frameTimer = {
+      at: time,
+      id: setTimeout(() => {
+        frameTimer = null;
+        requestFrame();
+      }, delay),
+    };
+  }
   // In the task that rendered a frame, while the canvas has it.
   let rendering: WebMap | undefined;
-  const onFrame = () =>
+  const onFrame = () => {
     guard(() => {
       if (rendering) framesRendered(rendering);
     });
+    requestFrame();
+  };
   let map: WebMap;
   try {
     map = await WebMap.create(
@@ -428,6 +460,7 @@ async function run({
   }
   rendering = map;
   clockMap = map;
+  map.set_wake(requestFrame);
   let publishedLabRev = -1n;
   const syncLab = () => {
     const effectsJson = map.lab_take_host_effects_json();
@@ -490,10 +523,25 @@ async function run({
   let styleName = "";
   // Whether the page shows its debug overlay.
   let debug = false;
+  // A report put off by `report`'s pace, for when its time comes.
+  let reportTimer: ReturnType<typeof setTimeout> | null = null;
+  const reportLater = (delay: number) => {
+    if (reportTimer !== null || stopped) return;
+    reportTimer = setTimeout(() => {
+      reportTimer = null;
+      guard(() => report(true));
+    }, delay);
+  };
   const report = (force: boolean) => {
     const now = performance.now();
-    if (!force && now - reported < 250) return;
+    if (!force && now - reported < REPORT_MS) {
+      // The last of a burst of frames still reports, idle or not.
+      reportLater(REPORT_MS - (now - reported));
+      return;
+    }
     reported = now;
+    // The debug strip's requests finish without the map's frames.
+    if (debug && pending > 0) reportLater(REPORT_MS);
     post({
       type: "status",
       text:
@@ -532,8 +580,35 @@ async function run({
     }
   };
   function frame(time: number) {
-    guard(() => drawFrame(time));
-    if (!stopped) requestAnimationFrame(frame);
+    frameRequest = null;
+    guard(() => {
+      drawFrame(time);
+      scheduleFrame();
+    });
+  }
+  // Asks for the next animation frame if the map or the page's requests
+  // need one, or for one at the time the map waits for.
+  function scheduleFrame() {
+    const next = map.next_frame();
+    const now = performance.now();
+    // `idle` counts still frames, and the others answer with a frame.
+    if (
+      idle > 0 ||
+      nextFrames > 0 ||
+      gpuChecks > 0 ||
+      readPixels > 0 ||
+      (next !== undefined && next <= now)
+    ) {
+      requestFrame();
+      return;
+    }
+    if (next !== undefined) requestFrameAt(next);
+    // Loading ends with an event that wakes the map, but `is_fully_loaded`
+    // reads the map's snapshot, which may lag it.
+    if (loaded === null) requestFrameAt(now + LOADING_POLL_MS);
+    // Frames to come start a new run: the time since this one isn't a
+    // frame interval.
+    if (frameRequest === null) lastDrawn = null;
   }
   let shownCamera = "";
   // When the last animation frame that found a frame drawn began, for the
@@ -610,10 +685,14 @@ async function run({
     );
     if (readPixels > 0) map.request_pixels();
   }
-  requestAnimationFrame(frame);
+  requestFrame();
 
   let box: Box | null = null;
-  const handle = (data: ToMap) =>
+  const handle = (data: ToMap) => {
+    handleMessage(data);
+    requestFrame();
+  };
+  const handleMessage = (data: ToMap) =>
     guard(() => {
       switch (data.type) {
         case "readPixels":
