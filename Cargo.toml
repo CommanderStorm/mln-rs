@@ -64,6 +64,7 @@ mln_engine = { package = "mln-rs-engine", path = "crates/core/engine", version =
 mln_gfx = { package = "mln-rs-gfx", path = "crates/core/gfx", version = "=0.0.23" }
 mln_gl = { package = "mln-rs-gl", path = "crates/backends/gl", version = "=0.0.23" }
 mln_glsl = { package = "mln-rs-glsl", path = "crates/backends/glsl", version = "=0.0.23" }
+mln_gltf = { package = "mln-rs-gltf", path = "crates/plugins/gltf", version = "=0.0.23" }
 mln_image_process = { package = "mln-rs-image-process", path = "crates/plugins/image-process", version = "=0.0.23" }
 mln_location_puck = { package = "mln-rs-location-puck", path = "crates/plugins/location-puck", version = "=0.0.23" }
 mln_mtl = { package = "mln-rs-mtl", path = "crates/backends/metal", version = "=0.0.23" }

@@ -1,0 +1,82 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16,
+  "pitch": 50,
+  "sources": {
+    "models": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "url": "local://models/arrow.glb",
+              "scale": 40
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0, 0.0]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "url": "",
+              "scale": 40
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-0.0005, 0.0]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "url": "local://models/arrow.glb",
+              "scale": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0005, 0.0]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8eef5"
+      }
+    },
+    {
+      "id": "models",
+      "type": "org.maplibre.gltf",
+      "source": "models",
+      "layout": {
+        "model-url": [
+          "match",
+          ["get", "url"],
+          "local://models/arrow.glb",
+          "local://models/arrow.glb",
+          ""
+        ]
+      },
+      "paint": {
+        "model-scale": ["get", "scale"]
+      }
+    }
+  ]
+}

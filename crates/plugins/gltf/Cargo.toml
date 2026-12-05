@@ -1,0 +1,38 @@
+# The `org.maplibre.gltf` layer plugin, written on `mln_plugin`. Its render
+# tests (render-tests/) run through tools/render-test's runner
+# (tests/render_tests.rs).
+[package]
+name = "mln-rs-gltf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A layer plugin for mln-rs that renders 3D glTF/GLB models at points of a geometry source"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+include.workspace = true
+
+[lib]
+name = "mln_gltf"
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+mln_plugin.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+approx.workspace = true
+glam = { workspace = true, features = ["approx-05"] }
+mln_builtins.workspace = true
+mln_engine.workspace = true
+mln_style.workspace = true
+render_test.workspace = true
+
+[target.'cfg(not(any(all(target_vendor = "apple", not(target_os = "macos")), target_family = "wasm")))'.dev-dependencies]
+mln_gfx.workspace = true
+mln_glsl.workspace = true
+
+[lints]
+workspace = true

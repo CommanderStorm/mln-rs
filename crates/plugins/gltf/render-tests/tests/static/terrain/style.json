@@ -1,0 +1,108 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 192,
+      "allowed": 0.003
+    }
+  },
+  "center": [2.8125, 1.4114],
+  "zoom": 6.5,
+  "pitch": 70,
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/hill.terrain.png"],
+      "maxzoom": 6,
+      "tileSize": 256
+    },
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 0,
+              "alt": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [2.5125, 2.8114]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 90,
+              "alt": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [2.9125, 3.5114]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 180,
+              "alt": 4000
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [1.9125, 1.5114]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 270,
+              "alt": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [3.7125, 1.5114]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "terrain": {
+    "source": "dem",
+    "exaggeration": 1
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#eef2f7"
+      }
+    },
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem",
+      "paint": {
+        "hillshade-exaggeration": 0.3
+      }
+    },
+    {
+      "id": "terrain-models",
+      "type": "org.maplibre.gltf",
+      "source": "points",
+      "layout": {
+        "model-url": "local://models/arrow.glb"
+      },
+      "paint": {
+        "model-heading": ["get", "h"],
+        "model-altitude": ["get", "alt"],
+        "model-scale-mode": "viewport",
+        "model-scale": 16
+      }
+    }
+  ]
+}

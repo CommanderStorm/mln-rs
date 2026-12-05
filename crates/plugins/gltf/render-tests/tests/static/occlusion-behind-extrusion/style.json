@@ -1,0 +1,97 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16,
+  "pitch": 60,
+  "bearing": 0,
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {
+          "h": 75
+        },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [-0.00055, -0.0003],
+              [0.00055, -0.0003],
+              [0.00055, -5e-5],
+              [-0.00055, -5e-5],
+              [-0.00055, -0.0003]
+            ]
+          ]
+        }
+      }
+    },
+    "models": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 90
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0, 0.00025]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 180
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0008, -0.0001]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8eef5"
+      }
+    },
+    {
+      "id": "building",
+      "type": "fill-extrusion",
+      "source": "buildings",
+      "paint": {
+        "fill-extrusion-color": "#7b8fa6",
+        "fill-extrusion-height": ["get", "h"],
+        "fill-extrusion-base": 0
+      }
+    },
+    {
+      "id": "models",
+      "type": "org.maplibre.gltf",
+      "source": "models",
+      "layout": {
+        "model-url": "local://models/arrow.glb"
+      },
+      "paint": {
+        "model-heading": ["get", "h"],
+        "model-scale": 55,
+        "model-occlusion": true
+      }
+    }
+  ]
+}

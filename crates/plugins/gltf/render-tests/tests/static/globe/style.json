@@ -1,0 +1,97 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.003
+    }
+  },
+  "center": [0, 20],
+  "zoom": 1.2,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0, 20]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 90
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [35, 35]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 180
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-35, 35]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 270
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [20, -10]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 45
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-20, -10]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#cfe3f5"
+      }
+    },
+    {
+      "id": "globe-models",
+      "type": "org.maplibre.gltf",
+      "source": "points",
+      "layout": {
+        "model-url": "local://models/arrow.glb"
+      },
+      "paint": {
+        "model-heading": ["get", "h"],
+        "model-scale-mode": "viewport",
+        "model-scale": 18
+      }
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16,
+  "pitch": 45,
+  "bearing": 0,
+  "sources": {
+    "arrows": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 0,
+              "p": 0,
+              "r": 0,
+              "c": "#ffffff"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0, 0.00055]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 90,
+              "p": 0,
+              "r": 0,
+              "c": "#ffffff"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.00055, 0.0]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 180,
+              "p": 0,
+              "r": 0,
+              "c": "#ffffff"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0, -0.00055]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 270,
+              "p": 0,
+              "r": 0,
+              "c": "#ffffff"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-0.00055, 0.0]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "h": 45,
+              "p": 25,
+              "r": 20,
+              "c": "#a8ffcf"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0, 0.0]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8eef5"
+      }
+    },
+    {
+      "id": "arrows",
+      "type": "org.maplibre.gltf",
+      "source": "arrows",
+      "layout": {
+        "model-url": "local://models/arrow.glb"
+      },
+      "paint": {
+        "model-heading": ["get", "h"],
+        "model-pitch": ["get", "p"],
+        "model-roll": ["get", "r"],
+        "model-color": ["get", "c"],
+        "model-scale": 24
+      }
+    }
+  ]
+}

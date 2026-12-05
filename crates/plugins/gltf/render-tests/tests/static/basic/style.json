@@ -1,0 +1,89 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16,
+  "pitch": 55,
+  "bearing": 20,
+  "light": {
+    "anchor": "map",
+    "position": [1.5, 45, 55],
+    "intensity": 0.6
+  },
+  "sources": {
+    "models": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "arrow",
+              "scale": 34
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-0.00045, 0.0001]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "arrow",
+              "scale": 26
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.00045, 0.0002]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "pyramid",
+              "scale": 32
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.0, -0.00035]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8eef5"
+      }
+    },
+    {
+      "id": "gltf-models",
+      "type": "org.maplibre.gltf",
+      "source": "models",
+      "layout": {
+        "model-url": [
+          "match",
+          ["get", "kind"],
+          "arrow",
+          "local://models/arrow.glb",
+          "local://models/quantized-pyramid.glb"
+        ]
+      },
+      "paint": {
+        "model-scale": ["get", "scale"],
+        "model-scale-mode": "meters"
+      }
+    }
+  ]
+}

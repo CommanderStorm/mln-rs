@@ -1,0 +1,52 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16,
+  "pitch": 50,
+  "bearing": 35,
+  "light": {
+    "anchor": "map",
+    "position": [1.5, 60, 50],
+    "intensity": 0.55
+  },
+  "sources": {
+    "cube": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "Point",
+          "coordinates": [0.0, 0.0]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8eef5"
+      }
+    },
+    {
+      "id": "textured-cube",
+      "type": "org.maplibre.gltf",
+      "source": "cube",
+      "layout": {
+        "model-url": "local://models/textured-cube.glb"
+      },
+      "paint": {
+        "model-scale": 48
+      }
+    }
+  ]
+}

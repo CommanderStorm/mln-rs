@@ -1584,10 +1584,10 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             vertices.push(convert_vertex_binding(program, binding)?);
         }
 
-        let instances = if desc.instance_bindings.is_empty() {
+        let mut instances = if desc.instance_bindings.is_empty() {
             None
         } else {
-            let mut inst = Vec::with_capacity(desc.instance_bindings.len());
+            let mut inst = Vec::with_capacity(desc.instance_bindings.len() + 1);
             for binding in desc.instance_bindings {
                 inst.push(convert_vertex_binding(program, binding)?);
             }
@@ -1599,7 +1599,11 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             let paint = downcast_paint_attributes(paint)?;
             uniforms = paint.uniforms;
             if let Some(ref paint_binding) = paint.vertices {
-                vertices.push(paint_binding.clone());
+                if let Some(ref mut inst) = instances {
+                    inst.push(paint_binding.clone());
+                } else {
+                    vertices.push(paint_binding.clone());
+                }
             }
         }
 
@@ -1704,7 +1708,9 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             centers.iter().map(|c| tile_ground.height(GlamVec2::new(f32::from(c.x), f32::from(c.y)))).collect();
         if let Some(vb) = heights.write(self.inner, ground, &sampled) {
             let binding = height_binding(&vb, static_attr);
-            mesh.bind_vertices(self.inner, &binding);
+            // `set_paint` binds into `instance_attributes` on instanced meshes
+            // and `vertex_attributes` otherwise, matching `fill_extrusion`.
+            mesh.set_paint(self.inner, &binding);
         }
         Ok(())
     }

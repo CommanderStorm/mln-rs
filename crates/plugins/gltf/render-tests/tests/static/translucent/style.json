@@ -1,0 +1,98 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16,
+  "pitch": 55,
+  "bearing": 15,
+  "sources": {
+    "pad": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [-0.0007, -0.0005],
+              [0.0007, -0.0005],
+              [0.0007, 0.0005],
+              [-0.0007, 0.0005],
+              [-0.0007, -0.0005]
+            ]
+          ]
+        }
+      }
+    },
+    "models": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "m": "arrow"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [-0.00035, 0.0]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "m": "cube"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [0.00035, 0.0]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8eef5"
+      }
+    },
+    {
+      "id": "ground-pad",
+      "type": "fill",
+      "source": "pad",
+      "paint": {
+        "fill-color": "#c9d6e4"
+      }
+    },
+    {
+      "id": "translucent-models",
+      "type": "org.maplibre.gltf",
+      "source": "models",
+      "layout": {
+        "model-url": [
+          "match",
+          ["get", "m"],
+          "arrow",
+          "local://models/arrow.glb",
+          "local://models/textured-cube.glb"
+        ]
+      },
+      "paint": {
+        "model-scale": 38,
+        "model-opacity": 0.5
+      }
+    }
+  ]
+}

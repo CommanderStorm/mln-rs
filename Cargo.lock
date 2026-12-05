@@ -2969,6 +2969,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-gltf"
+version = "0.0.23"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "glam",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-gfx",
+ "mln-rs-glsl",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+ "mln-rs-style",
+ "serde_json",
+]
+
+[[package]]
 name = "mln-rs-image-diff"
 version = "0.0.23"
 dependencies = [
@@ -3064,6 +3081,7 @@ dependencies = [
  "bytemuck",
  "mln-rs-c",
  "mln-rs-debug-overlays",
+ "mln-rs-gltf",
  "mln-rs-image-process",
  "mln-rs-location-puck",
  "mln-rs-ngon",

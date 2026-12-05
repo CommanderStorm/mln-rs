@@ -883,7 +883,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_mesh(
         }
 
         // Build optional instance bindings.
-        let instances = if desc.instance_binding_count == 0 {
+        let mut instances = if desc.instance_binding_count == 0 {
             None
         } else {
             if desc.instance_bindings.is_null() {
@@ -891,7 +891,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_mesh(
             }
             // SAFETY: non-null and caller's contract.
             let raw_ib = unsafe { core::slice::from_raw_parts(desc.instance_bindings, desc.instance_binding_count) };
-            let mut inst = Vec::with_capacity(raw_ib.len());
+            let mut inst = Vec::with_capacity(raw_ib.len() + 1);
             for b in raw_ib {
                 // SAFETY: caller's contract.
                 inst.push(unsafe { convert_vertex_binding(program, b) }?);
@@ -899,12 +899,16 @@ pub(crate) unsafe extern "C" fn mln_plugin_resources_create_mesh(
             Some(inst)
         };
 
-        // Merge optional paint attributes (both uniforms and vertex binding).
+        // Merge optional paint attributes (both uniforms and vertex/instance binding).
         let mut uniforms = Uniforms::default();
         if let Some(paint) = unsafe { desc.paint_attributes.cast::<CPaintAttributes>().as_ref() } {
             uniforms = paint.inner.uniforms;
             if let Some(ref paint_binding) = paint.inner.vertices {
-                vertices.push(paint_binding.clone());
+                if let Some(ref mut inst) = instances {
+                    inst.push(paint_binding.clone());
+                } else {
+                    vertices.push(paint_binding.clone());
+                }
             }
         }
 
@@ -1283,7 +1287,7 @@ pub(crate) unsafe extern "C" fn mln_plugin_ground_heights_apply(
         res.with_result(|r| {
             if let Some(vb) = heights.inner.write(r, ground, &sampled) {
                 let binding = height_binding(&vb, static_attr);
-                mesh.inner.bind_vertices(r, &binding);
+                mesh.inner.set_paint(r, &binding);
             }
             Ok(())
         })

@@ -55,6 +55,7 @@ changelog_include = [
   "mln-rs-gfx",
   "mln-rs-gl",
   "mln-rs-glsl",
+  "mln-rs-gltf",
   "mln-rs-image-process",
   "mln-rs-location-puck",
   "mln-rs-mtl",
