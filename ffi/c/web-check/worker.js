@@ -51,6 +51,10 @@ function text(string) {
   view().setUint32(pointer + 4, bytes.length, true);
   return pointer;
 }
+// wasm32 layout of mln_runtime_options (align 8):
+// size @ 0, asset_path @ 4, cache_path @ 12, registry @ 24, user_agent @ 32.
+const MLN_RUNTIME_OPTIONS_SIZE = 40;
+const MLN_RUNTIME_OPTIONS_REGISTRY_OFFSET = 24;
 // A mln_diagnostic for each call, whose message a failure reports.
 const DIAGNOSTIC_SIZE = 4 + 4096;
 const diagnostic = alloc(DIAGNOSTIC_SIZE, 4);
@@ -1110,9 +1114,13 @@ async function showPluginSourceAndLayer() {
   const registry = view().getBigUint64(outHandle, true);
   wasm.mln_registry_builder_release(builder);
 
-  const runtimeOpts = alloc(32, 8);
-  view().setUint32(runtimeOpts + 0, 32, true);
-  view().setBigUint64(runtimeOpts + 24, registry, true);
+  const runtimeOpts = alloc(MLN_RUNTIME_OPTIONS_SIZE, 8);
+  view().setUint32(runtimeOpts + 0, MLN_RUNTIME_OPTIONS_SIZE, true);
+  view().setBigUint64(
+    runtimeOpts + MLN_RUNTIME_OPTIONS_REGISTRY_OFFSET,
+    registry,
+    true,
+  );
   view().setBigUint64(outHandle, 0n, true);
   check(
     wasm.mln_runtime_create(runtimeOpts, outHandle, prepare()),
@@ -1548,9 +1556,13 @@ async function showWebGlLend() {
   const registry = view().getBigUint64(outHandle, true);
   wasm.mln_registry_builder_release(builder);
 
-  const runtimeOpts = alloc(32, 8);
-  view().setUint32(runtimeOpts + 0, 32, true);
-  view().setBigUint64(runtimeOpts + 24, registry, true);
+  const runtimeOpts = alloc(MLN_RUNTIME_OPTIONS_SIZE, 8);
+  view().setUint32(runtimeOpts + 0, MLN_RUNTIME_OPTIONS_SIZE, true);
+  view().setBigUint64(
+    runtimeOpts + MLN_RUNTIME_OPTIONS_REGISTRY_OFFSET,
+    registry,
+    true,
+  );
   view().setBigUint64(outHandle, 0n, true);
   check(
     wasm.mln_runtime_create(runtimeOpts, outHandle, prepare()),
