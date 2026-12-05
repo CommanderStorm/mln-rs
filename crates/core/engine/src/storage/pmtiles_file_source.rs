@@ -584,6 +584,12 @@ impl State {
 
         let (this, r, url2) = (Arc::downgrade(self), r.clone(), url.clone());
         let task = Arc::clone(req);
+        let prior_caching = resource.prior_caching;
+        let prior_modified = resource.prior_modified;
+        let prior_etag = resource.prior_etag.clone();
+        let minimum_update_interval = resource.minimum_update_interval;
+        let priority = resource.priority;
+        let order = resource.order.clone();
         self.fetch_header(
             &url,
             req,
@@ -627,7 +633,14 @@ impl State {
                     answer(&r, cache_only, response);
                     return;
                 };
-                let (this2, r, url, tile_task) = (Arc::downgrade(&this), r.clone(), url2.clone(), Arc::clone(&task));
+                let (this2, r, url, tile_task, prior_etag, order) = (
+                    Arc::downgrade(&this),
+                    r.clone(),
+                    url2.clone(),
+                    Arc::clone(&task),
+                    prior_etag.clone(),
+                    order.clone(),
+                );
                 this.find_tile_address(
                     &url2,
                     &task,
@@ -662,6 +675,12 @@ impl State {
                         let mut tile_resource = Resource::new(Kind::Source, url.clone());
                         tile_resource.loading_method = loading_method(cache_only);
                         tile_resource.data_range = Some(range);
+                        tile_resource.prior_caching = prior_caching;
+                        tile_resource.prior_modified = prior_modified;
+                        tile_resource.prior_etag = prior_etag.clone();
+                        tile_resource.minimum_update_interval = minimum_update_interval;
+                        tile_resource.priority = priority;
+                        tile_resource.order = order.clone();
 
                         let (r, header) = (r.clone(), Arc::clone(&header));
                         this2.request(&tile_task, &tile_resource, move |tile_response: Response| {
@@ -678,6 +697,12 @@ impl State {
                             }
 
                             if tile_response.not_modified {
+                                response.no_content = false;
+                                response.not_modified = true;
+                                response.modified = tile_response.modified;
+                                response.caching = tile_response.caching;
+                                response.etag = tile_response.etag;
+                                answer(&r, cache_only, response);
                                 return;
                             }
 
@@ -693,7 +718,7 @@ impl State {
                             response.data = Some(Arc::clone(data));
                             response.no_content = false;
                             response.modified = tile_response.modified;
-                            response.caching.expires = tile_response.caching.expires;
+                            response.caching = tile_response.caching;
                             response.etag = tile_response.etag.clone();
 
                             if header.tile_compression == Compression::Gzip {
@@ -912,5 +937,58 @@ mod tests {
         let directories = cache.get_mut("archive").unwrap();
         assert!(directories.get("archive|1|1").is_none(), "the least recently used went");
         assert!(directories.get("archive|0|1").is_some(), "used since, it stays");
+    }
+
+    /// A tile request forwards its caching validators, update interval, and
+    /// priority to the archive's byte-range request, and forwards full caching
+    /// metadata and 304 responses back to the caller.
+    #[test]
+    fn a_tile_forwards_caching_validators_and_not_modified() {
+        use std::time::Duration;
+
+        use crate::storage::chrono::Timestamp;
+        use crate::storage::resource::Priority;
+        use crate::storage::response::Caching;
+
+        let (held, archive) = source();
+        let url = format!("{PMTILES_PROTOCOL}{FILE_PROTOCOL}{}", path().display());
+        let answers = Answers::default();
+        let saved = Arc::clone(&answers);
+        let (_request, responder) = Request::new(move |response| saved.lock().push(response));
+        let task = Task::default();
+
+        let prior_caching = Caching { expires: Some(Timestamp::from_secs(2000)), must_revalidate: true };
+        let prior_modified = Some(Timestamp::from_secs(1000));
+        let mut resource = Resource::tile(&url, 1.0, 0, 0, 1, Scheme::Xyz, TileFormat::Image, LoadingMethod::NETWORK);
+        resource.prior_caching = prior_caching;
+        resource.prior_modified = prior_modified;
+        resource.prior_etag = Some("\"v1\"".to_owned());
+        resource.minimum_update_interval = Duration::from_secs(60);
+        resource.priority = Priority::Low;
+
+        archive.state.request_tile(&task, &resource, &responder);
+        // Header + root directory read first (does not carry tile validators).
+        held.answer(None);
+
+        let (tile_resource, tile_responder) = held.0.lock().pop().unwrap();
+        assert_eq!(tile_resource.prior_caching, prior_caching);
+        assert_eq!(tile_resource.prior_modified, prior_modified);
+        assert_eq!(tile_resource.prior_etag.as_deref(), Some("\"v1\""));
+        assert_eq!(tile_resource.minimum_update_interval, Duration::from_secs(60));
+        assert_eq!(tile_resource.priority, Priority::Low);
+
+        let renewed = Caching { expires: Some(Timestamp::from_secs(3000)), must_revalidate: true };
+        let mut not_modified = Response::new();
+        not_modified.not_modified = true;
+        not_modified.caching = renewed;
+        not_modified.etag = Some("\"v1\"".to_owned());
+        tile_responder.send(not_modified);
+
+        let answers = answers.lock();
+        assert_eq!(answers.len(), 1);
+        assert!(answers[0].not_modified);
+        assert!(!answers[0].no_content);
+        assert_eq!(answers[0].caching, renewed);
+        assert_eq!(answers[0].etag.as_deref(), Some("\"v1\""));
     }
 }
