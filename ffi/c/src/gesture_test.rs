@@ -6,8 +6,9 @@ use mln_runtime::Completion;
 use super::*;
 use crate::diagnostic::tests::{diagnostic, message};
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_gesture_delta, mln_gesture_delta_end, mln_gesture_drag_decision,
-    mln_gesture_fling, mln_gesture_input_data, mln_gesture_pointer, mln_gesture_pointer_down, mln_screen_point,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, mln_gesture_confirm_tap, mln_gesture_delta, mln_gesture_delta_end,
+    mln_gesture_drag_decision, mln_gesture_fling, mln_gesture_input_data, mln_gesture_pointer,
+    mln_gesture_pointer_down, mln_screen_point,
 };
 use crate::map::tests::{create_map, options as map_options, release_map};
 use crate::runtime::tests::{create, release};
@@ -473,6 +474,48 @@ fn pinch_waits_for_touch_slop_and_reports_pointer_gesture_active() {
     release(runtime);
 }
 
+fn confirm_tap(id: u32) -> mln_gesture_input {
+    input(MLN_GESTURE_INPUT_CONFIRM_TAP, mln_gesture_input_data { confirm_tap: mln_gesture_confirm_tap { id } })
+}
+
+#[test]
+fn confirm_tap_reports_single_tap_immediately_and_blocks_double_tap() {
+    let runtime = create();
+    let map = create_map(runtime, &map_options(1.0));
+    let mut opts = options();
+    opts.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_NOTCHES;
+    let recognizer = create_recognizer(map, Some(&opts)).unwrap();
+
+    handle(recognizer, &down(1, 20.0, 24.0, MLN_GESTURE_DRAG_PAN, 0), 0.0);
+    let (status, lifted) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 20.0, 24.0), 50.0);
+    assert_eq!((status, lifted.event_count, lifted.next_tick), (MLN_STATUS_OK, 1, MLN_GESTURE_NEXT_TICK_AT));
+    assert_eq!(lifted.events[0].type_, MLN_GESTURE_EVENT_TAP);
+
+    let (status, confirmed) = handle(recognizer, &confirm_tap(1), 60.0);
+    assert_eq!(
+        (status, confirmed.handled, confirmed.event_count, confirmed.next_tick),
+        (MLN_STATUS_OK, true, 1, MLN_GESTURE_NEXT_TICK_NONE)
+    );
+    assert_eq!(confirmed.events[0].type_, MLN_GESTURE_EVENT_SINGLE_TAP);
+    // SAFETY: a single tap event carries its `single_tap` member.
+    let tap = unsafe { confirmed.events[0].data.single_tap };
+    assert_eq!((tap.id, tap.position.x, tap.position.y), (1, 20.0, 24.0));
+
+    // A quick second tap at the same point is not paired as a double tap.
+    handle(recognizer, &down(2, 20.0, 24.0, MLN_GESTURE_DRAG_PAN, 0), 100.0);
+    let (status, second) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 20.0, 24.0), 150.0);
+    assert_eq!((status, second.event_count), (MLN_STATUS_OK, 1));
+    assert_eq!(second.events[0].type_, MLN_GESTURE_EVENT_TAP);
+
+    // Wrong or stale id is ignored without error.
+    let (status, ignored) = handle(recognizer, &confirm_tap(1), 160.0);
+    assert_eq!((status, ignored.handled, ignored.event_count), (MLN_STATUS_OK, false, 0));
+
+    mln_gesture_recognizer_release(recognizer);
+    release_map(map);
+    release(runtime);
+}
+
 #[test]
 fn invalid_inputs_fail() {
     let runtime = create();
@@ -482,7 +525,7 @@ fn invalid_inputs_fail() {
     let nan_anchor_delta = mln_gesture_delta { has_anchor: true, anchor: point(f64::NAN, 0.0), ..zeroed() };
     let nan_fling = mln_gesture_delta_end { has_fling: true, fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() } };
     for invalid in [
-        input(10, zeroed()),
+        input(11, zeroed()),
         input(MLN_GESTURE_INPUT_MODES, mln_gesture_input_data { modes: 8 }),
         input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_delta }),
         input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_anchor_delta }),

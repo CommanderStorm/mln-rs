@@ -4,8 +4,8 @@
 //! [`StyleLayerType`](crate::layer::StyleLayerType) at compile time. A dynamic
 //! layer type ([`DynamicStyleLayerType`]) implements
 //! [`ErasedStyleLayerType`] directly from a validated runtime property schema
-//! ([`DynamicLayerDesc`]), reusing [`PropertyValue`], [`Transitionable`],
-//! [`Transitioning`], and [`Evaluated`] so transitions, global state, and
+//! ([`DynamicLayerDesc`]), reusing [`PropertyValue`], [`TransitionableValue`],
+//! [`TransitioningValue`], and [`Evaluated`] so transitions, global state, and
 //! [`Wire`] serialization match static layer types.
 
 use std::any::Any;
@@ -25,7 +25,7 @@ use crate::layer::{
 };
 use crate::property::evaluated::Evaluated;
 use crate::property::evaluation::PropertyEvaluationParameters;
-use crate::property::set::{Transitionable, Transitioning};
+use crate::property::set::{TransitionableValue, TransitioningValue};
 use crate::property::table::{Kind, PropertyInfo, SetPropertyError, StyleProperty};
 use crate::property::transition::{PropertyTransition, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
@@ -148,14 +148,14 @@ impl DynamicDefault {
     #[must_use]
     pub fn undefined_transitionable(&self) -> DynamicTransitionable {
         match self {
-            DynamicDefault::Float(_) => DynamicTransitionable::Float(Transitionable::default()),
-            DynamicDefault::Bool(_) => DynamicTransitionable::Bool(Transitionable::default()),
-            DynamicDefault::Color(_) => DynamicTransitionable::Color(Transitionable::default()),
-            DynamicDefault::Vec2(_) => DynamicTransitionable::Vec2(Transitionable::default()),
-            DynamicDefault::LatLng(_) => DynamicTransitionable::LatLng(Transitionable::default()),
-            DynamicDefault::Rotation(_) => DynamicTransitionable::Rotation(Transitionable::default()),
-            DynamicDefault::String(_) => DynamicTransitionable::String(Transitionable::default()),
-            DynamicDefault::Enum { .. } => DynamicTransitionable::Enum(Transitionable::default()),
+            DynamicDefault::Float(_) => DynamicTransitionable::Float(TransitionableValue::default()),
+            DynamicDefault::Bool(_) => DynamicTransitionable::Bool(TransitionableValue::default()),
+            DynamicDefault::Color(_) => DynamicTransitionable::Color(TransitionableValue::default()),
+            DynamicDefault::Vec2(_) => DynamicTransitionable::Vec2(TransitionableValue::default()),
+            DynamicDefault::LatLng(_) => DynamicTransitionable::LatLng(TransitionableValue::default()),
+            DynamicDefault::Rotation(_) => DynamicTransitionable::Rotation(TransitionableValue::default()),
+            DynamicDefault::String(_) => DynamicTransitionable::String(TransitionableValue::default()),
+            DynamicDefault::Enum { .. } => DynamicTransitionable::Enum(TransitionableValue::default()),
         }
     }
 
@@ -728,14 +728,14 @@ impl DynamicPropertyValue {
 /// One dynamic paint property's value and transition options.
 #[derive(Clone, Debug, PartialEq, mln_wire::Wire)]
 pub enum DynamicTransitionable {
-    Float(Transitionable<PropertyValue<f32>>),
-    Bool(Transitionable<PropertyValue<bool>>),
-    Color(Transitionable<PropertyValue<Color>>),
-    Vec2(Transitionable<PropertyValue<[f32; 2]>>),
-    LatLng(Transitionable<PropertyValue<LatLng>>),
-    Rotation(Transitionable<PropertyValue<Rotation>>),
-    String(Transitionable<PropertyValue<String>>),
-    Enum(Transitionable<PropertyValue<String>>),
+    Float(TransitionableValue<PropertyValue<f32>>),
+    Bool(TransitionableValue<PropertyValue<bool>>),
+    Color(TransitionableValue<PropertyValue<Color>>),
+    Vec2(TransitionableValue<PropertyValue<[f32; 2]>>),
+    LatLng(TransitionableValue<PropertyValue<LatLng>>),
+    Rotation(TransitionableValue<PropertyValue<Rotation>>),
+    String(TransitionableValue<PropertyValue<String>>),
+    Enum(TransitionableValue<PropertyValue<String>>),
 }
 
 impl DynamicTransitionable {
@@ -792,14 +792,14 @@ impl DynamicTransitionable {
     #[must_use]
     pub fn untransitioned(&self) -> DynamicTransitioning {
         match self {
-            Self::Float(v) => DynamicTransitioning::Float(Transitioning::new(v.value.clone())),
-            Self::Bool(v) => DynamicTransitioning::Bool(Transitioning::new(v.value.clone())),
-            Self::Color(v) => DynamicTransitioning::Color(Transitioning::new(v.value.clone())),
-            Self::Vec2(v) => DynamicTransitioning::Vec2(Transitioning::new(v.value.clone())),
-            Self::LatLng(v) => DynamicTransitioning::LatLng(Transitioning::new(v.value.clone())),
-            Self::Rotation(v) => DynamicTransitioning::Rotation(Transitioning::new(v.value.clone())),
-            Self::String(v) => DynamicTransitioning::String(Transitioning::new(v.value.clone())),
-            Self::Enum(v) => DynamicTransitioning::Enum(Transitioning::new(v.value.clone())),
+            Self::Float(v) => DynamicTransitioning::Float(TransitioningValue::new(v.value.clone())),
+            Self::Bool(v) => DynamicTransitioning::Bool(TransitioningValue::new(v.value.clone())),
+            Self::Color(v) => DynamicTransitioning::Color(TransitioningValue::new(v.value.clone())),
+            Self::Vec2(v) => DynamicTransitioning::Vec2(TransitioningValue::new(v.value.clone())),
+            Self::LatLng(v) => DynamicTransitioning::LatLng(TransitioningValue::new(v.value.clone())),
+            Self::Rotation(v) => DynamicTransitioning::Rotation(TransitioningValue::new(v.value.clone())),
+            Self::String(v) => DynamicTransitioning::String(TransitioningValue::new(v.value.clone())),
+            Self::Enum(v) => DynamicTransitioning::Enum(TransitioningValue::new(v.value.clone())),
         }
     }
 
@@ -832,14 +832,14 @@ impl DynamicTransitionable {
 /// One dynamic paint property in transition.
 #[derive(Clone, Debug)]
 pub enum DynamicTransitioning {
-    Float(Transitioning<PropertyValue<f32>>),
-    Bool(Transitioning<PropertyValue<bool>>),
-    Color(Transitioning<PropertyValue<Color>>),
-    Vec2(Transitioning<PropertyValue<[f32; 2]>>),
-    LatLng(Transitioning<PropertyValue<LatLng>>),
-    Rotation(Transitioning<PropertyValue<Rotation>>),
-    String(Transitioning<PropertyValue<String>>),
-    Enum(Transitioning<PropertyValue<String>>),
+    Float(TransitioningValue<PropertyValue<f32>>),
+    Bool(TransitioningValue<PropertyValue<bool>>),
+    Color(TransitioningValue<PropertyValue<Color>>),
+    Vec2(TransitioningValue<PropertyValue<[f32; 2]>>),
+    LatLng(TransitioningValue<PropertyValue<LatLng>>),
+    Rotation(TransitioningValue<PropertyValue<Rotation>>),
+    String(TransitioningValue<PropertyValue<String>>),
+    Enum(TransitioningValue<PropertyValue<String>>),
 }
 
 impl DynamicTransitioning {
@@ -1494,7 +1494,7 @@ impl ErasedStyleLayerType for DynamicStyleLayerType {
         &self,
         style: &mut Arc<dyn ErasedLayerStyle>,
         name: &str,
-        _scope: Option<PropertyScope>,
+        scope: Option<PropertyScope>,
         value: &Convertible<'_>,
         functions: &Arc<Functions>,
     ) -> Result<(), SetPropertyError> {
@@ -1504,11 +1504,14 @@ impl ErasedStyleLayerType for DynamicStyleLayerType {
         if !std::ptr::eq(current.layer_type, self.static_ref()) {
             return Err(SetPropertyError::Unknown);
         }
-        let Some((scope, slot, transition)) = self.resolve(name) else {
+        let Some((prop_scope, slot, transition)) = self.resolve(name) else {
             return Err(SetPropertyError::Unknown);
         };
+        if scope.is_some_and(|expected| expected != prop_scope) {
+            return Err(SetPropertyError::Unknown);
+        }
 
-        match scope {
+        match prop_scope {
             PropertyScope::Paint => {
                 let Some(desc) = self.paint_properties.get(slot) else {
                     return Err(SetPropertyError::Unknown);
@@ -1959,6 +1962,38 @@ mod tests {
             dd_updated.set_property("p-float", &Convertible::from(&serde_json::json!(["get", "r"])), None).is_none()
         );
         assert!(dyn_style.layout_difference(dd_updated.style().as_ref()));
+
+        // Scope mismatches are rejected for dynamic layer properties too.
+        let mut scoped = layer.clone();
+        assert!(
+            scoped
+                .set_property("p-bool", &Convertible::from(&serde_json::json!(false)), Some(PropertyScope::Layout))
+                .is_some()
+        );
+        assert!(
+            scoped
+                .set_property(
+                    "p-float-transition",
+                    &Convertible::from(&serde_json::json!({"duration": 100})),
+                    Some(PropertyScope::Layout),
+                )
+                .is_some()
+        );
+        assert!(
+            scoped
+                .set_property("l-size", &Convertible::from(&serde_json::json!(12.0)), Some(PropertyScope::Paint))
+                .is_some()
+        );
+        assert!(
+            scoped
+                .set_property("p-bool", &Convertible::from(&serde_json::json!(false)), Some(PropertyScope::Paint))
+                .is_none()
+        );
+        assert!(
+            scoped
+                .set_property("l-size", &Convertible::from(&serde_json::json!(12.0)), Some(PropertyScope::Layout))
+                .is_none()
+        );
     }
 
     fn eval_params(now: Instant) -> PropertyEvaluationParameters {
@@ -2005,7 +2040,7 @@ mod tests {
         let pitched = style_of(r#"["case", [">", ["pitch"], 30], "car.glb", "truck.glb"]"#);
         assert_eq!(
             pitched.paint[0],
-            DynamicTransitionable::String(Transitionable::default()),
+            DynamicTransitionable::String(TransitionableValue::default()),
             "camera URLs are refused"
         );
     }

@@ -1,0 +1,5 @@
+error: a paint set's stage parameter needs a default: `<S: Stage = Transitionable>`
+ --> tests/property_set_derive/fail/missing_stage_default.rs:5:18
+  |
+5 | pub struct Paint<S: Stage> {
+  |                  ^^^^^^^^

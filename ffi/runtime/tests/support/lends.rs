@@ -13,7 +13,6 @@ use mln_engine::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, N
 use mln_engine::{Registry, RegistryBuilder};
 use mln_runtime::{Applied, Completion, Error, Map, RuntimeOptions};
 use mln_style::layer::{Layer as StyleLayer, LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
-use mln_style::property::table::{PropertyTable, PropertyVisitor};
 
 use super::TestRuntime;
 
@@ -83,19 +82,12 @@ pub(crate) fn add_layer(map: &Map, id: &str, host: impl LendingHost) -> Result<C
 
 struct Lends;
 
-static PROPERTIES: PropertyTable = PropertyTable::new(&[], &[]);
-
 impl StyleLayerType for Lends {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "lends", source: SourceKind::None, from_json: false };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
     type LayoutProperties = NoProperties;
     type PaintProperties = NoProperties;
     type Extra = Option<Arc<dyn LendingHost>>;
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-        None
-    }
 }
 
 struct Lending {

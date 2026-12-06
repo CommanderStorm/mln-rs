@@ -24,13 +24,19 @@ fn a_joined_table_finds_a_layout_property_in_its_slot_after_the_paint_ones() {
 }
 
 #[test]
-fn a_lookup_in_the_layout_scope_finds_a_paint_property() {
+fn a_lookup_with_a_scope_searches_only_that_scope() {
     const PAINT: &[PropertyInfo] = &[PropertyInfo::paint("fill-color")];
     const LAYOUT: &[PropertyInfo] = &[PropertyInfo::layout("fill-sort-key")];
 
     let table = PropertyTable::joined(&SetTable::new(PAINT, &[0]), &SetTable::new(LAYOUT, &[0]));
 
-    assert_eq!(table.find("fill-color", Some(PropertyScope::Layout)), Some(0));
+    assert_eq!(table.find("fill-color", Some(PropertyScope::Paint)), Some(0));
+    assert_eq!(table.find("fill-color", Some(PropertyScope::Layout)), None);
+    assert_eq!(table.find("fill-sort-key", Some(PropertyScope::Layout)), Some(1));
+    assert_eq!(table.find("fill-sort-key", Some(PropertyScope::Paint)), None);
+    assert_eq!(table.resolve("fill-color-transition", Some(PropertyScope::Paint)), Some((0, true)));
+    assert_eq!(table.resolve("fill-color-transition", Some(PropertyScope::Layout)), None);
+    assert_eq!(table.resolve("fill-color-transition", None), Some((0, true)));
 }
 
 #[test]
@@ -72,6 +78,15 @@ fn the_empty_set_table_has_no_properties() {
 fn joining_a_paint_and_a_layout_property_of_the_same_name_panics() {
     const PAINT: &[PropertyInfo] = &[PropertyInfo::paint("fill-color")];
     const LAYOUT: &[PropertyInfo] = &[PropertyInfo::layout("fill-color")];
+
+    let _ = PropertyTable::joined(&SetTable::new(PAINT, &[0]), &SetTable::new(LAYOUT, &[0]));
+}
+
+#[test]
+#[should_panic(expected = "a layout property collides with a paint property's transition")]
+fn joining_a_layout_property_named_as_a_paint_transition_panics() {
+    const PAINT: &[PropertyInfo] = &[PropertyInfo::paint("fill-color")];
+    const LAYOUT: &[PropertyInfo] = &[PropertyInfo::layout("fill-color-transition")];
 
     let _ = PropertyTable::joined(&SetTable::new(PAINT, &[0]), &SetTable::new(LAYOUT, &[0]));
 }

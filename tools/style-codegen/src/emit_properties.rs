@@ -205,7 +205,8 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
 
 pub(crate) fn emit_spec_tables(layers: &[LayerSpec]) -> String {
     let mut imports = vec![
-        "crate::layer::StyleLayerType".to_owned(),
+        "crate::layer::LayerStyle".to_owned(),
+        "crate::property::table::Properties".to_owned(),
         "crate::property::table::PropertyInfo".to_owned(),
         "crate::property::table::PropertyTable".to_owned(),
     ];
@@ -217,7 +218,7 @@ pub(crate) fn emit_spec_tables(layers: &[LayerSpec]) -> String {
             let (kind, t) = (&layer.kind, format_ident!("{t}"));
             let infos = layer_entries(&layer.paint_properties, &layer.layout_properties);
             let infos = infos.iter().map(Entry::info);
-            quote! { (#kind, #t::PROPERTIES, &[#(#infos),*]) }
+            quote! { (#kind, <LayerStyle<#t> as Properties>::TABLE, &[#(#infos),*]) }
         })
         .collect();
     let count = Literal::usize_unsuffixed(rows.len());

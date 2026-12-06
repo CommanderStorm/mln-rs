@@ -272,10 +272,55 @@ static void deferred_drag_waits_for_a_decision(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static void confirm_tap_reports_single_tap_immediately(void) {
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_gesture_options options = {.size = sizeof(mln_gesture_options)};
+  options.axes.bearing.fields = MLN_GESTURE_AXIS_OPTION_NOTCHES;
+  mln_gesture_recognizer recognizer = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_gesture_recognizer_create(map, &options, &recognizer, NULL));
+
+  handle(recognizer, pointer_down(1, 20, 20), 0);
+  mln_gesture_result lifted = handle(
+    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 20, 20), 50
+  );
+  TEST_ASSERT_EQUAL_size_t(1, lifted.event_count);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_TAP, lifted.events[0].type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_NEXT_TICK_AT, lifted.next_tick);
+
+  mln_gesture_input confirm = {
+    .size = sizeof(mln_gesture_input),
+    .type = MLN_GESTURE_INPUT_CONFIRM_TAP,
+  };
+  confirm.data.confirm_tap = (mln_gesture_confirm_tap){.id = 1};
+  mln_gesture_result confirmed = handle(recognizer, confirm, 60);
+  TEST_ASSERT_TRUE(confirmed.handled);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_NEXT_TICK_NONE, confirmed.next_tick);
+  TEST_ASSERT_EQUAL_size_t(1, confirmed.event_count);
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_GESTURE_EVENT_SINGLE_TAP, confirmed.events[0].type
+  );
+  TEST_ASSERT_EQUAL_UINT32(1, confirmed.events[0].data.single_tap.id);
+  TEST_ASSERT_EQUAL_DOUBLE(20.0, confirmed.events[0].data.single_tap.position.x);
+
+  // A quick second tap does not pair with the confirmed tap.
+  handle(recognizer, pointer_down(2, 20, 20), 100);
+  mln_gesture_result second = handle(
+    recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 20, 20), 150
+  );
+  TEST_ASSERT_EQUAL_size_t(1, second.event_count);
+  TEST_ASSERT_EQUAL_UINT32(MLN_GESTURE_EVENT_TAP, second.events[0].type);
+
+  mln_gesture_recognizer_release(recognizer);
+  mln_test_destroy_map(map);
+  mln_test_destroy_runtime(runtime);
+}
+
 MLN_TEST_GROUP {
   RUN_TEST(taps_and_box_zooms_come_back_in_results);
   RUN_TEST(a_drag_reports_that_it_pans);
   RUN_TEST(deltas_end_with_a_fling_or_a_cancel);
   RUN_TEST(options_out_of_range_are_rejected);
   RUN_TEST(deferred_drag_waits_for_a_decision);
+  RUN_TEST(confirm_tap_reports_single_tap_immediately);
 }

@@ -32,7 +32,6 @@ pub use mln_style::expression::functions::RegisterError;
 pub use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
 pub use mln_style::member::Member;
 pub use mln_style::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
-pub use mln_style::property::table::{PropertyTable, PropertyVisitor};
 
 /// A layer type's programs: their attributes, blocks, textures and text in
 /// each shading language, and the projection variants they're built for.

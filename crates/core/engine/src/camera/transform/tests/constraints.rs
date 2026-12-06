@@ -168,7 +168,11 @@ fn bounds_are_refused_when_empty_and_hold_a_single_location() {
 
 /// Bounds keep the center inside them, from wherever a jump asks for it, on
 /// either side of the antimeridian and across it: each case jumps to the
-/// first location of its bounds, then to the requested one.
+/// first location of its bounds, then to the requested one. Bounds narrower
+/// than a full turn take a longitude in whichever copy, a whole turn east or
+/// west, is nearest them, so one inside them stays and one outside goes to
+/// the nearer edge; bounds a full turn wide keep the center in one world
+/// copy.
 #[test]
 fn bounds_keep_the_center_inside() {
     let san_francisco = ll(37.7749, -122.4194);
@@ -178,9 +182,9 @@ fn bounds_keep_the_center_inside() {
         ((ll(-90.0, -180.0), ll(0.0, 180.0)), ll(-45.0, 0.0), ll(0.0, -200.0), (0.0, -180.0)),
         ((ll(-90.0, -180.0), ll(0.0, 180.0)), ll(-45.0, 0.0), ll(0.0, 200.0), (0.0, -180.0)),
         // The eastern half.
-        ((ll(-90.0, 0.0), ll(90.0, 180.0)), ll(0.0, 90.0), san_francisco, (37.7749, 0.0)),
+        ((ll(-90.0, 0.0), ll(90.0, 180.0)), ll(0.0, 90.0), san_francisco, (37.7749, -180.0)),
         // The south-eastern quarter.
-        ((ll(-90.0, 0.0), ll(0.0, 180.0)), ll(-45.0, 90.0), san_francisco, (0.0, 0.0)),
+        ((ll(-90.0, 0.0), ll(0.0, 180.0)), ll(-45.0, 90.0), san_francisco, (0.0, -180.0)),
         // North, across the antimeridian from 120 E to 120 W.
         ((ll(0.0, 120.0), ll(90.0, 240.0)), ll(45.0, 150.0), ll(45.0, 150.0), (45.0, 150.0)),
         ((ll(0.0, 120.0), ll(90.0, 240.0)), ll(45.0, 150.0), ll(0.0, 140.0), (0.0, 140.0)),
@@ -189,6 +193,8 @@ fn bounds_keep_the_center_inside() {
         ((ll(0.0, 120.0), ll(90.0, 240.0)), ll(45.0, 150.0), ll(45.0, 250.0), (45.0, -120.0)),
         ((ll(0.0, 120.0), ll(90.0, 240.0)), ll(45.0, 150.0), ll(45.0, 119.0), (45.0, 120.0)),
         ((ll(0.0, 120.0), ll(90.0, 240.0)), ll(45.0, 150.0), ll(45.0, 241.0), (45.0, -120.0)),
+        ((ll(0.0, 120.0), ll(90.0, 240.0)), ll(45.0, 150.0), ll(45.0, -150.0), (45.0, -150.0)),
+        ((ll(0.0, 120.0), ll(90.0, 240.0)), ll(45.0, 150.0), ll(45.0, -10.0), (45.0, -120.0)),
         // South, across the antimeridian from 120 E to 120 W, west of it.
         ((ll(-90.0, -240.0), ll(0.0, -120.0)), ll(-45.0, -150.0), ll(-45.0, -150.0), (-45.0, -150.0)),
         ((ll(-90.0, -240.0), ll(0.0, -120.0)), ll(-45.0, -150.0), ll(0.0, -160.0), (0.0, -160.0)),
@@ -197,6 +203,8 @@ fn bounds_keep_the_center_inside() {
         ((ll(-90.0, -240.0), ll(0.0, -120.0)), ll(-45.0, -150.0), ll(-45.0, -250.0), (-45.0, 120.0)),
         ((ll(-90.0, -240.0), ll(0.0, -120.0)), ll(-45.0, -150.0), ll(-45.0, -119.0), (-45.0, -120.0)),
         ((ll(-90.0, -240.0), ll(0.0, -120.0)), ll(-45.0, -150.0), ll(-45.0, -241.0), (-45.0, 120.0)),
+        ((ll(-90.0, -240.0), ll(0.0, -120.0)), ll(-45.0, -150.0), ll(-45.0, 150.0), (-45.0, 150.0)),
+        ((ll(-90.0, -240.0), ll(0.0, -120.0)), ll(-45.0, -150.0), ll(-45.0, 10.0), (-45.0, 120.0)),
     ];
     for ((southwest, northeast), start, requested, (latitude, longitude)) in cases {
         let mut transform = sized(1000, 1000);
@@ -207,6 +215,49 @@ fn bounds_keep_the_center_inside() {
         let case = format!("{requested:?} in {southwest:?} to {northeast:?}");
         assert_abs_diff_eq!(latitude, center(&transform).latitude(), epsilon = 1e-8);
         assert!((longitude - center(&transform).longitude()).abs() < 1e-8, "{case}: {:?}", center(&transform));
+    }
+}
+
+/// A wrapped center, as the map reports it, inside bounds across the
+/// antimeridian stays where it was asked for, whether the bounds hold the
+/// center or the whole screen: a jump lands on it, an ease heads straight
+/// for it, and a flight stays inside the bounds on its way there.
+#[test]
+fn a_wrapped_center_inside_bounds_across_the_antimeridian_stays() {
+    let bounds = LatLngBounds::hull(ll(-40.0, 170.0), ll(40.0, 210.0));
+    let target = CameraOptions { center: Some(ll(0.0, -165.0)), zoom: Some(4.0), ..Default::default() };
+    for mode in [ConstrainMode::HeightOnly, ConstrainMode::Screen] {
+        let start = || {
+            let mut transform = sized(512, 512);
+            transform.set_constrain_mode(mode);
+            limit(&mut transform, |limits| limits.bounds = bounds).unwrap();
+            transform.jump_to(&CameraOptions { center: Some(ll(0.0, 185.0)), zoom: Some(4.0), ..Default::default() });
+            transform
+        };
+
+        let mut jumped = start();
+        jumped.jump_to(&target);
+        assert_abs_diff_eq!(195.0, unwrapped_center(&jumped).longitude(), epsilon = 1e-9);
+
+        let mut eased = start();
+        let clock = start_clock(&mut eased);
+        eased.ease_to(&target, &linear_second());
+        for eighth in 0..=8 {
+            let k = f64::from(eighth) / 8.0;
+            run_to(&mut eased, clock, k);
+            let longitude = unwrapped_center(&eased).longitude();
+            assert_abs_diff_eq!(185.0 + 10.0 * k, longitude, epsilon = 1e-3);
+        }
+
+        let mut flown = start();
+        let clock = start_clock(&mut flown);
+        flown.fly_to(&target, &AnimationOptions::new(Duration::from_secs(1)), false);
+        for eighth in 0..=8 {
+            run_to(&mut flown, clock, f64::from(eighth) / 8.0);
+            let longitude = unwrapped_center(&flown).longitude();
+            assert!((170.0..=210.0).contains(&longitude), "{mode:?} flight at {eighth}/8: {longitude}");
+        }
+        assert_abs_diff_eq!(195.0, unwrapped_center(&flown).longitude(), epsilon = 1e-9);
     }
 }
 

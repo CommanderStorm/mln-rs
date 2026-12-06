@@ -1349,26 +1349,18 @@ mod tests {
 
         use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
         use mln_style::property::evaluation::PropertyEvaluationParameters;
-        use mln_style::property::table::{PropertyTable, PropertyVisitor};
         use mln_style::time::Instant;
 
         use crate::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, PrepareCx};
         use crate::registry::RegistryBuilder;
 
-        static PROPS: PropertyTable = PropertyTable::new(&[], &[]);
-
         struct ScheduledStyle;
         impl StyleLayerType for ScheduledStyle {
             const INFO: LayerTypeInfo =
                 LayerTypeInfo { name: "test.drape-scheduled", source: SourceKind::None, from_json: false };
-            const PROPERTIES: &'static PropertyTable = &PROPS;
             type LayoutProperties = NoProperties;
             type PaintProperties = NoProperties;
             type Extra = Arc<AtomicBool>;
-
-            fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-                None
-            }
         }
 
         struct ScheduledLayer(Arc<AtomicBool>);

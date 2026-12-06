@@ -16,7 +16,7 @@ use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::Functions;
 use crate::feature::{Value, ValueObject};
 use crate::layer::PropertyScope;
-use crate::property::set::Transitionable;
+use crate::property::set::TransitionableValue;
 use crate::property::transition::PropertyTransition;
 use crate::property::value::StyleValue;
 
@@ -123,6 +123,30 @@ const fn compare(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Whether `name` is `"{base}-transition"`, in a constant.
+const fn is_transition_of(name: &str, base: &str) -> bool {
+    const SUFFIX: &[u8] = b"-transition";
+    let (name, base) = (name.as_bytes(), base.as_bytes());
+    if name.len() != base.len() + SUFFIX.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < base.len() {
+        if name[i] != base[i] {
+            return false;
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    while j < SUFFIX.len() {
+        if name[base.len() + j] != SUFFIX[j] {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
 /// The properties of one property set, with their slots in name order.
 #[derive(Clone, Copy, Debug)]
 pub struct SetTable {
@@ -184,16 +208,31 @@ impl PropertyTable {
     ///
     /// # Panics
     ///
-    /// If a paint and a layout property have the same name. In a constant
-    /// this fails the build.
+    /// If a property has the wrong scope, a paint and a layout property have
+    /// the same name, or a layout property collides with a paint property's
+    /// `<name>-transition`. In a constant this fails the build.
     #[must_use]
     pub const fn joined(paint: &SetTable, layout: &SetTable) -> Self {
+        let mut i = 0;
+        while i < paint.properties.len() {
+            assert!(matches!(paint.properties[i].scope, PropertyScope::Paint), "a paint table has a layout property");
+            i += 1;
+        }
+        let mut j = 0;
+        while j < layout.properties.len() {
+            assert!(matches!(layout.properties[j].scope, PropertyScope::Layout), "a layout table has a paint property");
+            j += 1;
+        }
         let mut i = 0;
         while i < paint.properties.len() {
             let mut j = 0;
             while j < layout.properties.len() {
                 let order = compare(paint.properties[i].name, layout.properties[j].name);
                 assert!(!matches!(order, Ordering::Equal), "a paint and a layout property have the same name");
+                assert!(
+                    !is_transition_of(layout.properties[j].name, paint.properties[i].name),
+                    "a layout property collides with a paint property's transition"
+                );
                 j += 1;
             }
             i += 1;
@@ -213,13 +252,14 @@ impl PropertyTable {
         self.paint.properties.iter().chain(self.layout.properties)
     }
 
-    /// The slot of the property named `name`. A `scope` says which half to
-    /// search first.
+    /// The slot of the property named `name`, restricted to `scope` when given.
     pub(crate) fn find(&self, name: &str, scope: Option<PropertyScope>) -> Option<usize> {
         let paint = self.paint.len();
-        let in_paint = || self.paint.find(name);
-        let in_layout = || self.layout.find(name).map(|slot| slot + paint);
-        if scope == Some(PropertyScope::Layout) { in_layout().or_else(in_paint) } else { in_paint().or_else(in_layout) }
+        match scope {
+            Some(PropertyScope::Paint) => self.paint.find(name),
+            Some(PropertyScope::Layout) => self.layout.find(name).map(|slot| slot + paint),
+            None => self.paint.find(name).or_else(|| self.layout.find(name).map(|slot| slot + paint)),
+        }
     }
 
     /// The property that `name` sets: a property, or with `transition` true a
@@ -227,6 +267,9 @@ impl PropertyTable {
     fn resolve(&self, name: &str, scope: Option<PropertyScope>) -> Option<(usize, bool)> {
         if let Some(slot) = self.find(name, scope) {
             return Some((slot, false));
+        }
+        if scope == Some(PropertyScope::Layout) {
+            return None;
         }
         let slot = self.paint.find(name.strip_suffix("-transition")?)?;
         (self.paint.info(slot).scope == PropertyScope::Paint).then_some((slot, true))
@@ -240,8 +283,8 @@ pub trait PropertyVisitor<S> {
 
     fn paint<V: StyleValue>(
         self,
-        get: fn(&S) -> &Transitionable<V>,
-        get_mut: fn(&mut S) -> &mut Transitionable<V>,
+        get: fn(&S) -> &TransitionableValue<V>,
+        get_mut: fn(&mut S) -> &mut TransitionableValue<V>,
     ) -> Self::Output;
 
     fn layout<V: StyleValue>(self, get: fn(&S) -> &V, get_mut: fn(&mut S) -> &mut V) -> Self::Output;
@@ -285,8 +328,8 @@ fn style_property<S: Properties>(owner: &S, slot: usize, transition: bool) -> St
 
         fn paint<V: StyleValue>(
             self,
-            get: fn(&S) -> &Transitionable<V>,
-            _: fn(&mut S) -> &mut Transitionable<V>,
+            get: fn(&S) -> &TransitionableValue<V>,
+            _: fn(&mut S) -> &mut TransitionableValue<V>,
         ) -> StyleProperty {
             paint_style_property(get(self.owner), self.transition)
         }
@@ -306,7 +349,7 @@ fn style_property<S: Properties>(owner: &S, slot: usize, transition: bool) -> St
 // pair rather than once per property.
 
 #[inline(never)]
-fn paint_style_property<V: StyleValue>(property: &Transitionable<V>, transition: bool) -> StyleProperty {
+fn paint_style_property<V: StyleValue>(property: &TransitionableValue<V>, transition: bool) -> StyleProperty {
     if transition { make_transition_style_property(&property.options) } else { property.value.style_property() }
 }
 
@@ -373,8 +416,8 @@ pub(crate) fn set_property<S: Properties, O: OwnerSlot<S>>(
         #[inline(never)]
         fn paint<V: StyleValue>(
             self,
-            get: fn(&S) -> &Transitionable<V>,
-            get_mut: fn(&mut S) -> &mut Transitionable<V>,
+            get: fn(&S) -> &TransitionableValue<V>,
+            get_mut: fn(&mut S) -> &mut TransitionableValue<V>,
         ) {
             let mut change = PaintChange::None;
             let Some(current) = self.owner.get() else { return };
@@ -449,7 +492,7 @@ enum PaintChange<V> {
 /// it changes anything. Sets `error` if `value` doesn't convert.
 #[inline(never)]
 fn paint_change<V: StyleValue>(
-    current: &Transitionable<V>,
+    current: &TransitionableValue<V>,
     value: &Convertible<'_>,
     functions: &Arc<Functions>,
     info: &PropertyInfo,
@@ -475,7 +518,7 @@ fn paint_change<V: StyleValue>(
 }
 
 #[inline(never)]
-fn apply_paint_change<V>(property: &mut Transitionable<V>, change: &mut PaintChange<V>) {
+fn apply_paint_change<V>(property: &mut TransitionableValue<V>, change: &mut PaintChange<V>) {
     match std::mem::replace(change, PaintChange::None) {
         PaintChange::None => {}
         PaintChange::Value(value) => property.value = value,
@@ -514,8 +557,8 @@ pub(crate) fn layout_properties_differ<S: Properties>(a: &S, b: &S, section_over
 
         fn paint<V: StyleValue>(
             self,
-            get: fn(&S) -> &Transitionable<V>,
-            _: fn(&mut S) -> &mut Transitionable<V>,
+            get: fn(&S) -> &TransitionableValue<V>,
+            _: fn(&mut S) -> &mut TransitionableValue<V>,
         ) -> bool {
             values_differ(&get(self.a).value, &get(self.b).value, self.checks)
         }

@@ -311,7 +311,11 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         let style = view.style.clone();
         view.load_style(style);
         if let Some(probe_id) = initial_probe {
-            let effects = view.lab.select_probe(Some(&probe_id), &view.map);
+            let mut effects = view.lab.select_probe(Some(&probe_id), &view.map);
+            // A camera given on the command line outranks the showcase's opening view.
+            if args.places_camera() {
+                effects.retain(|effect| !matches!(effect, LabEffect::Camera(_) | LabEffect::FitBounds { .. }));
+            }
             view.run_lab_effects(effects);
         }
     }

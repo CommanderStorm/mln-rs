@@ -236,12 +236,31 @@ impl LatLngBounds {
         )
     }
 
+    /// The copy of `point`, whole turns east or west of it, nearest the
+    /// bounds' center: the copy inside the bounds when one is. A point half
+    /// a turn from the center takes the copy east of it, so the copy of a
+    /// copy is the same. Bounds a full turn wide or wider hold every
+    /// meridian, so they limit which world copy a point is in, and they
+    /// return `point`, as infinite bounds do.
+    #[must_use]
+    pub fn nearest_copy(&self, point: &LatLng) -> LatLng {
+        if !self.bounded || self.east() - self.west() >= constants::DEGREES_MAX {
+            return *point;
+        }
+        let turns = ((self.center().longitude() - point.longitude()) / constants::DEGREES_MAX + 0.5).floor();
+        LatLng::saturating(point.latitude(), point.longitude() + turns * constants::DEGREES_MAX, WrapMode::Unwrapped)
+    }
+
+    /// The location inside the bounds nearest `p`, east or west: its
+    /// [nearest copy](Self::nearest_copy), clamped to the bounds. Infinite
+    /// bounds return `p`.
     #[must_use]
     pub fn constrain(&self, p: &LatLng) -> LatLng {
         if !self.bounded {
             return *p;
         }
 
+        let p = self.nearest_copy(p);
         let mut lat = p.latitude();
         let mut lng = p.longitude();
 
@@ -444,6 +463,30 @@ mod tests {
         ] {
             assert_eq!(bounds.contains(&point), unwrapped, "{bounds:?} {point:?}");
             assert_eq!(bounds.contains_with_mode(&point, WrapMode::Wrapped), wrapped, "{bounds:?} {point:?} wrapped");
+        }
+    }
+
+    /// A longitude takes its copy nearest bounds narrower than a full turn,
+    /// the one east of the center at half a turn, and the copy of that copy
+    /// is itself. Bounds a full turn wide or wider keep the longitude.
+    #[test]
+    fn nearest_copy_is_the_one_nearest_the_center() {
+        let narrow = LatLngBounds::hull(ll(-10.0, -10.0), ll(10.0, 10.0));
+        let world = LatLngBounds::world();
+        let wide = LatLngBounds::hull(ll(-10.0, -900.0), ll(10.0, 900.0));
+        for (bounds, longitude, copy) in [
+            (narrow, 0.0, 0.0),
+            (narrow, 350.0, -10.0),
+            (narrow, -190.0, 170.0),
+            (narrow, 180.0, 180.0),
+            (narrow, -180.0, 180.0),
+            (narrow, 540.0, 180.0),
+            (world, 200.0, 200.0),
+            (wide, 380.0, 380.0),
+        ] {
+            let nearest = bounds.nearest_copy(&ll(5.0, longitude));
+            assert_eq!(ll(5.0, copy), nearest, "{longitude} near {bounds:?}");
+            assert_eq!(nearest, bounds.nearest_copy(&nearest), "{longitude} again near {bounds:?}");
         }
     }
 

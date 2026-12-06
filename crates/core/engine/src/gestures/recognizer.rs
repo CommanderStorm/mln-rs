@@ -687,6 +687,20 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         }
     }
 
+    /// Resolves a pending tap by pointer `id` immediately as a
+    /// [`GestureEvent::SingleTap`] so later presses do not pair with it.
+    fn confirm_tap(&mut self, id: u32) -> bool {
+        if let Some(tap) = self.last_tap
+            && tap.id == id
+            && tap.confirm_at.is_some()
+        {
+            self.last_tap = None;
+            self.events.push(GestureEvent::SingleTap { id: tap.id, position: to_screen(tap.position) });
+            return true;
+        }
+        false
+    }
+
     /// Reports a press held still for the long-press time, once.
     fn long_press(&mut self, now: f64) {
         if self.awaits_long_press()
@@ -789,6 +803,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             Input::DeltaEnd { fling } => self.delta_end(fling, now),
             Input::DeltaCancel => self.delta_cancel(now),
             Input::DragDecision { id, drag_action } => self.drag_decision(id, drag_action),
+            Input::ConfirmTap { id } => self.confirm_tap(id),
         }
     }
 

@@ -10,7 +10,6 @@ use mln_style::conversion::Error;
 use mln_style::expression::functions::{RegisterError, register_builtin_functions};
 use mln_style::layer::{Layer as StyleLayer, LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
 use mln_style::member::Member;
-use mln_style::property::table::{PropertyTable, PropertyVisitor};
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
@@ -40,19 +39,12 @@ struct Seen {
 
 struct Seeing;
 
-static PROPERTIES: PropertyTable = PropertyTable::new(&[], &[]);
-
 impl StyleLayerType for Seeing {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "test.seen", source: SourceKind::None, from_json: false };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
     type LayoutProperties = NoProperties;
     type PaintProperties = NoProperties;
     type Extra = Arc<Seen>;
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-        None
-    }
 }
 
 struct SeeingLayer(Arc<Seen>);

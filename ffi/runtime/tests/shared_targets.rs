@@ -28,9 +28,8 @@ use mln_runtime::{
 use mln_style::Style;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, Error};
-use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
+use mln_style::layer::{LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
 use mln_style::member::Member;
-use mln_style::property::table::{PropertyTable, PropertyVisitor};
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
@@ -79,19 +78,12 @@ static ROUTER: TestRouter = TestRouter;
 /// `test:source` target as it is.
 struct Copy;
 
-static PROPERTIES: PropertyTable = PropertyTable::new(&[], &[]);
-
 impl StyleLayerType for Copy {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "test.copy", source: SourceKind::None, from_json: true };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
     type LayoutProperties = NoProperties;
     type PaintProperties = NoProperties;
     type Extra = ();
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-        None
-    }
 }
 
 /// The render half, which draws the target over the frame with the
@@ -156,15 +148,10 @@ impl<const DRAPES: bool> StyleLayerType for Probe<DRAPES> {
         source: SourceKind::None,
         from_json: true,
     };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
     type LayoutProperties = NoProperties;
     type PaintProperties = NoProperties;
     type Extra = ();
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-        None
-    }
 }
 
 /// What a probe saw as it made its draws.

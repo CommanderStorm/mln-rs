@@ -2998,3 +2998,166 @@ fn pointer_gesture_active_tracks_claimed_gestures_and_ignores_disabled_moves() {
     assert!(!rig.input.pointer_gesture_active());
     rig.up(1, 260.0, 200.0);
 }
+
+#[test]
+fn confirm_tap_emits_single_tap_early_and_prevents_double_tap_or_tap_drag() {
+    let mut options = GestureOptions::default();
+    options.metrics.double_tap_interval = Duration::from_millis(300);
+    options.axes.bearing.notches.clear();
+    let mut rig = Rig::with(&options);
+    let pos = p(200.0, 200.0);
+
+    // Confirming a pending tap emits SingleTap immediately, clears the confirmation
+    // tick, and stops a quick follow-up tap from pairing as DoubleTap or zooming.
+    let before_zoom = rig.zoom();
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    assert_eq!(rig.input.take_events(), [GestureEvent::Tap { id: 1, position: pos }]);
+    assert_eq!(rig.input.next_tick(), Some(NextTick::At(rig.now + 300.0)));
+
+    rig.now += 10.0;
+    assert!(rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
+    assert_eq!(rig.input.take_events(), [GestureEvent::SingleTap { id: 1, position: pos }]);
+    assert_eq!(rig.input.next_tick(), None);
+
+    // A duplicate ConfirmTap is ignored.
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+
+    // A second tap at the same point within double_tap_interval starts a fresh tap,
+    // not a DoubleTap, and does not zoom.
+    rig.now += 100.0;
+    rig.down(2, PointerKind::Touch, pos.x, pos.y);
+    rig.up(2, pos.x, pos.y);
+    assert_eq!(rig.input.take_events(), [GestureEvent::Tap { id: 2, position: pos }]);
+    rig.now += 300.0;
+    rig.input.tick(rig.now);
+    assert_eq!(rig.input.take_events(), [GestureEvent::SingleTap { id: 2, position: pos }]);
+    assert_abs_diff_eq!(rig.zoom(), before_zoom, epsilon = 1e-9);
+
+    // Confirming also prevents a quick follow-up press-and-drag from starting TapDrag:
+    // the second press pans instead of zooming.
+    rig.now += 500.0;
+    let before_zoom = rig.zoom();
+    let before_center = rig.center();
+    rig.down(3, PointerKind::Touch, pos.x, pos.y);
+    rig.up(3, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 10.0;
+    assert!(rig.input.handle(Input::ConfirmTap { id: 3 }, rig.now));
+    rig.input.take_events();
+    rig.now += 80.0;
+    rig.down(4, PointerKind::Touch, pos.x, pos.y);
+    rig.now += 16.0;
+    rig.to(4, pos.x, pos.y + 64.0);
+    rig.up(4, pos.x, pos.y + 64.0);
+    rig.settle();
+    assert_abs_diff_eq!(rig.zoom(), before_zoom, epsilon = 1e-9);
+    assert_ne!(rig.center(), before_center);
+}
+
+#[test]
+fn confirm_tap_ignores_stale_paired_or_already_confirmed_taps() {
+    let mut options = GestureOptions::default();
+    options.metrics.double_tap_interval = Duration::from_millis(300);
+    options.axes.bearing.notches.clear();
+    let mut rig = Rig::with(&options);
+    let pos = p(200.0, 200.0);
+
+    // No pending tap.
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+
+    // Wrong pointer id leaves the pending tap intact.
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 10.0;
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 99 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+    assert!(rig.input.next_tick().is_some());
+
+    // ConfirmTap arriving past confirm_at before tick(now) still confirms once, and
+    // a subsequent tick emits nothing.
+    rig.now += 350.0;
+    assert!(rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
+    assert_eq!(rig.input.take_events(), [GestureEvent::SingleTap { id: 1, position: pos }]);
+    assert_eq!(rig.input.tick(rig.now), None);
+    assert_eq!(rig.input.take_events(), []);
+
+    // Already confirmed via tick.
+    rig.now += 500.0;
+    rig.down(2, PointerKind::Touch, pos.x, pos.y);
+    rig.up(2, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 300.0;
+    rig.input.tick(rig.now);
+    assert_eq!(rig.input.take_events(), [GestureEvent::SingleTap { id: 2, position: pos }]);
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 2 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+
+    // Already confirmed via a far-away second press.
+    rig.now += 500.0;
+    rig.down(3, PointerKind::Touch, pos.x, pos.y);
+    rig.up(3, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 50.0;
+    rig.down(4, PointerKind::Touch, 500.0, 500.0);
+    assert_eq!(rig.input.take_events(), [GestureEvent::SingleTap { id: 3, position: pos }]);
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 3 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+    rig.up(4, 500.0, 500.0);
+    rig.input.take_events();
+    rig.now += 500.0;
+    rig.input.tick(rig.now);
+    rig.input.take_events();
+
+    // Ignored once a pairing second press is already down (confirm_at is None),
+    // leaving both TapDrag and DoubleTap working.
+    let before_zoom = rig.zoom();
+    rig.down(5, PointerKind::Touch, pos.x, pos.y);
+    rig.up(5, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 50.0;
+    rig.down(6, PointerKind::Touch, pos.x, pos.y);
+    rig.now += 10.0;
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 5 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+    rig.up(6, pos.x, pos.y);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::Tap { id: 6, position: pos }, GestureEvent::DoubleTap { id: 6, position: pos }]
+    );
+    rig.settle();
+    assert!(rig.zoom() > before_zoom);
+
+    // Same for a pairing mouse second press (Mode::Pressed with confirm_at = None).
+    rig.now += 500.0;
+    rig.down(7, PointerKind::Mouse, pos.x, pos.y);
+    rig.up(7, pos.x, pos.y);
+    rig.input.take_events();
+    rig.now += 50.0;
+    rig.down(8, PointerKind::Mouse, pos.x, pos.y);
+    rig.now += 10.0;
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 7 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+    rig.up(8, pos.x, pos.y);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::Tap { id: 8, position: pos }, GestureEvent::DoubleTap { id: 8, position: pos }]
+    );
+
+    // Zero double_tap_interval confirms immediately on lift; a subsequent ConfirmTap is ignored.
+    let mut zero_interval = GestureOptions::default();
+    zero_interval.metrics.double_tap_interval = Duration::ZERO;
+    zero_interval.axes.bearing.notches.clear();
+    let mut rig = Rig::with(&zero_interval);
+    rig.down(1, PointerKind::Touch, pos.x, pos.y);
+    rig.up(1, pos.x, pos.y);
+    assert_eq!(
+        rig.input.take_events(),
+        [GestureEvent::Tap { id: 1, position: pos }, GestureEvent::SingleTap { id: 1, position: pos }]
+    );
+    assert!(!rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
+    assert_eq!(rig.input.take_events(), []);
+}
