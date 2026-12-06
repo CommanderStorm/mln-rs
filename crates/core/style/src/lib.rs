@@ -41,7 +41,7 @@
 //! - Each layer type is a marker type that implements
 //!   `layer::StyleLayerType`, such as `layers::Background`, with
 //!   property sets such as
-//!   `layers::BackgroundPaintProperties::{Transitionable, Unevaluated, PossiblyEvaluated, Evaluated}`.
+//!   `layers::BackgroundPaint<S>`, one struct generic over its `property::stage`.
 //! - Each layer type, the light and the sky have a property table, which
 //!   `property::table` reads to get, set and serialize properties by name.
 //!   `layers/<type>_layer_properties.rs`, `light_properties.rs` and
@@ -112,13 +112,11 @@ pub use style::edit::{Edit, SourceUpdate};
 pub use style::parse::{Parser, parse_fallback_font_faces};
 pub use style::{Style, StyleCamera, StyleLoadError, diff};
 
-/// What the expansions of [`properties!`] and [`layer_properties!`] name,
-/// so that a crate that invokes them needn't depend on it.
+/// What `derive(PropertySet)` names, so that a crate that uses it needn't
+/// depend on it.
 #[doc(hidden)]
 pub mod __private {
     pub use mln_wire;
-
-    pub use crate::property::table::{property_name, slots_by_name};
 }
 
 /// The `tracing` targets of this crate's events. Each names the event that

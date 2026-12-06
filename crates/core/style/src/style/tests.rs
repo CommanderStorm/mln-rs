@@ -425,7 +425,7 @@ fn the_sky_loads_and_is_replaced_whole() {
     style.load_json(r#"{"sky":{"sky-color":"blue","atmosphere-blend":0.4}}"#);
     let sky = style.sky().expect("sky");
     assert_eq!(Color::blue(), *sky.properties.sky_color.value.as_constant().unwrap());
-    assert_ulps_eq!(0.4, *sky.properties.sky_atmosphere_blend.value.as_constant().unwrap());
+    assert_ulps_eq!(0.4, *sky.properties.atmosphere_blend.value.as_constant().unwrap());
 
     let mut replacement = Sky::new();
     assert!(
@@ -436,8 +436,8 @@ fn the_sky_loads_and_is_replaced_whole() {
     edit(&mut style, Edit::SetSky(Some(replacement)));
     let sky = style.sky().expect("sky");
     assert!(sky.properties.sky_color.value.is_undefined());
-    assert!(sky.properties.sky_atmosphere_blend.value.is_undefined());
-    assert_eq!(Color::red(), *sky.properties.sky_fog_color.value.as_constant().unwrap());
+    assert!(sky.properties.atmosphere_blend.value.is_undefined());
+    assert_eq!(Color::red(), *sky.properties.fog_color.value.as_constant().unwrap());
 
     edit(&mut style, Edit::SetSky(None));
     assert!(style.sky().is_none());

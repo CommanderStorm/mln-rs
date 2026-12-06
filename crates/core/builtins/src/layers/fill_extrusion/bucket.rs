@@ -315,13 +315,13 @@ impl FillExtrusionBucket {
 
     #[must_use]
     pub(crate) fn light_color(light: &EvaluatedLight) -> [f32; 3] {
-        let [r, g, b, _] = light.light_color.uniform().to_premultiplied();
+        let [r, g, b, _] = light.color.uniform().to_premultiplied();
         [r, g, b]
     }
 
     pub(crate) fn light_position(light: &EvaluatedLight, state: &View) -> [f32; 3] {
-        let light_pos = glam::Vec3::from_array(light.light_position.uniform().cartesian());
-        if *light.light_anchor.uniform() == LightAnchorType::Viewport {
+        let light_pos = glam::Vec3::from_array(light.position.uniform().cartesian());
+        if *light.anchor.uniform() == LightAnchorType::Viewport {
             // A viewport-anchored light turns with the map.
             (glam::Mat3::from_rotation_z(-state.angle() as f32) * light_pos).to_array()
         } else {
@@ -346,7 +346,7 @@ impl FillExtrusionBucket {
 
     #[must_use]
     pub(crate) fn light_intensity(light: &EvaluatedLight) -> f32 {
-        *light.light_intensity.uniform()
+        *light.intensity.uniform()
     }
 }
 

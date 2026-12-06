@@ -415,7 +415,7 @@ pub trait ValueConverter: Sized {
     fn from_expression_value(value: &Value) -> Option<Self>;
 
     /// Whether values of this type can interpolate between stops, used as the
-    /// default for properties declared by [`crate::layer_properties!`].
+    /// default for properties declared with `derive(PropertySet)`.
     const INTERPOLATED: bool = false;
 
     /// Evaluates `expression`, of this type, to a `Self`: `None` when it

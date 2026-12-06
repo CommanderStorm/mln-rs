@@ -611,15 +611,15 @@ pub(crate) fn frame_info(handle: u64) -> Result<HostReply, Error> {
         placement_fade: f.placement_fade,
     };
     let light = f.light;
-    let anchor = match *light.light_anchor.uniform() {
+    let anchor = match *light.anchor.uniform() {
         LightAnchorType::Map => WireLightAnchor::Map,
         LightAnchorType::Viewport => WireLightAnchor::Viewport,
     };
     let light_info = WireLightInfo {
         anchor,
-        position: light.light_position.uniform().cartesian(),
-        color: from_color(*light.light_color.uniform()),
-        intensity: *light.light_intensity.uniform(),
+        position: light.position.uniform().cartesian(),
+        color: from_color(*light.color.uniform()),
+        intensity: *light.intensity.uniform(),
     };
     let view_handle = push_borrowed(BorrowedEntry::View(core::ptr::from_ref(f.view)))?;
     HostReply::wire(&FrameMetaReply { info, view_handle, light: light_info })

@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use mln_style::Style;
 use mln_style::expression::functions::{DynamicEvaluator, DynamicOverload, Params, register_builtin_functions};
 use mln_style::expression::{Dependency, EvaluationContext, EvaluationResult, Expr, Type, Value};
-use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
-use mln_style::property::table::{PropertyTable, PropertyVisitor};
+use mln_style::layer::{LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
+use mln_style::property::stage::{PropertySet, Stage, Transitionable};
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
@@ -21,26 +21,21 @@ use crate::layer::{EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTile
 use crate::map::MapMode;
 use crate::render::update_parameters::{HostExpressionEpochs, UpdateParameters};
 
-mln_style::layer_properties!(
-    #[expect(non_snake_case, reason = "matches layer property set naming")]
-    mod ProbePaint: paint {
-        probe_value: constant f32 = 0.0_f32,
-    }
-);
+#[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+#[property_set(paint)]
+struct ProbePaint<S: Stage = Transitionable> {
+    #[property(default = 0.0_f32)]
+    probe_value: S::Of<f32>,
+}
 
 struct ProbeStyle;
 
 impl StyleLayerType for ProbeStyle {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "test.expr-probe", source: SourceKind::None, from_json: true };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
     type LayoutProperties = NoProperties;
-    type PaintProperties = ProbePaint::Transitionable;
+    type PaintProperties = ProbePaint;
     type Extra = ();
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output> {
-        visit(slot, visitor)
-    }
 }
 
 #[derive(Default)]

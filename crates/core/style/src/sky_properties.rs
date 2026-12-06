@@ -31,29 +31,29 @@ impl Properties for Sky {
                 1 => {
                     visitor
                         .paint(
-                            |s| &s.properties.sky_horizon_color,
-                            |s| &mut s.properties.sky_horizon_color,
+                            |s| &s.properties.horizon_color,
+                            |s| &mut s.properties.horizon_color,
                         )
                 }
                 2 => {
                     visitor
                         .paint(
-                            |s| &s.properties.sky_fog_color,
-                            |s| &mut s.properties.sky_fog_color,
+                            |s| &s.properties.fog_color,
+                            |s| &mut s.properties.fog_color,
                         )
                 }
                 3 => {
                     visitor
                         .paint(
-                            |s| &s.properties.sky_fog_ground_blend,
-                            |s| &mut s.properties.sky_fog_ground_blend,
+                            |s| &s.properties.fog_ground_blend,
+                            |s| &mut s.properties.fog_ground_blend,
                         )
                 }
                 4 => {
                     visitor
                         .paint(
-                            |s| &s.properties.sky_horizon_fog_blend,
-                            |s| &mut s.properties.sky_horizon_fog_blend,
+                            |s| &s.properties.horizon_fog_blend,
+                            |s| &mut s.properties.horizon_fog_blend,
                         )
                 }
                 5 => {
@@ -66,8 +66,8 @@ impl Properties for Sky {
                 6 => {
                     visitor
                         .paint(
-                            |s| &s.properties.sky_atmosphere_blend,
-                            |s| &mut s.properties.sky_atmosphere_blend,
+                            |s| &s.properties.atmosphere_blend,
+                            |s| &mut s.properties.atmosphere_blend,
                         )
                 }
                 _ => return None,

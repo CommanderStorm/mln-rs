@@ -53,10 +53,10 @@ fn fullscreen_draw(
 /// viewport-anchored light is fixed to the view, so it goes back through the
 /// globe's rotation into the view, inverted.
 fn sun_position(light: &EvaluatedLight, state: &View, blend: f32) -> [f32; 4] {
-    let position = light.light_position.uniform().cartesian();
+    let position = light.position.uniform().cartesian();
     let mut sun = -DVec3::new(f64::from(position[0]), f64::from(position[1]), f64::from(position[2]));
 
-    if *light.light_anchor.uniform() == LightAnchorType::Viewport {
+    if *light.anchor.uniform() == LightAnchorType::Viewport {
         let center = state.center(WrapMode::Unwrapped);
         let view_to_globe = DMat3::from_rotation_y(center.longitude() * PI / 180.0)
             * DMat3::from_rotation_x(-center.latitude() * PI / 180.0)
@@ -119,7 +119,7 @@ impl SkyPass {
 
         let projection_transition = state.projection_transition().clamp(0.0, 1.0);
         let globe_camera = state.is_globe().then(|| state.globe_camera_position());
-        let atmosphere_blend = *evaluated.sky_atmosphere_blend.uniform()
+        let atmosphere_blend = *evaluated.atmosphere_blend.uniform()
             * globe_camera.map_or(0.0, |camera| atmosphere_altitude_blend(camera.length() - 1.0)) as f32;
 
         let sky = self.sky.get_or_insert_with(|| {
@@ -146,7 +146,7 @@ impl SkyPass {
         };
         let props = SkyPropsUBO {
             sky_color: color_components(evaluated.sky_color.uniform()),
-            horizon_color: color_components(evaluated.sky_horizon_color.uniform()),
+            horizon_color: color_components(evaluated.horizon_color.uniform()),
             horizon,
             horizon_normal: normal,
             viewport_size: [viewport_size.width as f32, viewport_size.height as f32],
@@ -217,8 +217,8 @@ mod tests {
     #[test]
     fn a_viewport_light_turns_with_the_north_orientation() {
         let light = EvaluatedLight {
-            light_anchor: Evaluated::Constant(LightAnchorType::Viewport),
-            light_position: Evaluated::Constant(Position::new([1.5, 90.0, 90.0])),
+            anchor: Evaluated::Constant(LightAnchorType::Viewport),
+            position: Evaluated::Constant(Position::new([1.5, 90.0, 90.0])),
             ..EvaluatedLight::default()
         };
         let mut state = TransformState::default();

@@ -1,24 +1,30 @@
 use std::sync::Arc;
 
+use crate::color::Color;
 use crate::conversion::{Convertible, Error};
 use crate::expression::Functions;
+use crate::property::stage::{PropertySet, Stage, Transitionable};
 use crate::property::table::{self, InPlace, OwnerSlot, SetPropertyError, StyleProperty};
+use crate::types::{LightAnchorType, Position};
 
-crate::properties!(
-    #[expect(non_snake_case, reason = "named like the layers' property sets")]
-    pub mod LightProperties: paint {
-        light_anchor: constant LightAnchorType = LightAnchorType::Viewport,
-        light_position: constant Position = Position::new([1.15_f32, 210.0_f32, 30.0_f32]),
-        light_color: constant Color = Color::white(),
-        light_intensity: constant f32 = 0.5_f32,
-    }
-    use crate::types::LightAnchorType, crate::types::Position, crate::color::Color;
-);
+/// The light's properties.
+#[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+#[property_set(paint, crate = crate)]
+pub struct LightProperties<S: Stage = Transitionable> {
+    #[property(default = LightAnchorType::Viewport)]
+    pub anchor: S::Of<LightAnchorType>,
+    #[property(default = Position::new([1.15_f32, 210.0_f32, 30.0_f32]))]
+    pub position: S::Of<Position>,
+    #[property(default = Color::white())]
+    pub color: S::Of<Color>,
+    #[property(default = 0.5_f32)]
+    pub intensity: S::Of<f32>,
+}
 
 /// The style's light.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Light {
-    pub properties: LightProperties::Transitionable,
+    pub properties: LightProperties,
 }
 
 impl Light {
@@ -76,10 +82,8 @@ pub fn convert_light(value: &Convertible<'_>, functions: &Arc<Functions>, error:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::Color;
     use crate::property::value::StyleValue as _;
     use crate::tests::util::parse_json;
-    use crate::types::Position;
 
     fn convert(json: &str) -> Result<Light, String> {
         let mut error = Error::default();
@@ -95,17 +99,17 @@ mod tests {
         )
         .unwrap();
         let properties = &light.properties;
-        assert!(properties.light_anchor.value.is_undefined());
-        assert_eq!(Some(&0.3), properties.light_intensity.value.as_constant());
-        assert_eq!(Some(std::time::Duration::from_millis(1000)), properties.light_intensity.options.duration);
-        assert_eq!(None, properties.light_intensity.options.delay);
-        assert!(!properties.light_color.value.as_expression().unwrap().is_zoom_constant());
-        assert_eq!(Some(&Position::new([3.0, 90.0, 90.0])), properties.light_position.value.as_constant());
+        assert!(properties.anchor.value.is_undefined());
+        assert_eq!(Some(&0.3), properties.intensity.value.as_constant());
+        assert_eq!(Some(std::time::Duration::from_millis(1000)), properties.intensity.options.duration);
+        assert_eq!(None, properties.intensity.options.delay);
+        assert!(!properties.color.value.as_expression().unwrap().is_zoom_constant());
+        assert_eq!(Some(&Position::new([3.0, 90.0, 90.0])), properties.position.value.as_constant());
 
         let mut light = convert("{}").unwrap();
         let blue = serde_json::json!("blue");
         assert!(light.set_property("color", &Convertible::from(&blue), &Functions::with_builtins()).is_none());
-        assert_eq!(Some(&Color::blue()), light.properties.light_color.value.as_constant());
+        assert_eq!(Some(&Color::blue()), light.properties.color.value.as_constant());
         let error = light.set_property("colour", &Convertible::from(&blue), &Functions::with_builtins());
         assert_eq!(Some("light doesn't support this property"), error.as_ref().map(|error| error.message.as_str()));
     }

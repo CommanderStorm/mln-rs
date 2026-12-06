@@ -20,11 +20,11 @@ error[E0283]: type annotations needed
   |
   = note: the type must implement `Stage`
   = help: the following types implement trait `Stage`:
+            PossiblyEvaluated
+            Unevaluated
             mln_style::property::stage::Evaluated
-            mln_style::property::stage::PossiblyEvaluated
             mln_style::property::stage::Transitionable
             mln_style::property::stage::Transitioning
-            mln_style::property::stage::Unevaluated
 note: required by a bound in `Paint`
  --> tests/property_set_derive/fail/no_properties.rs:5:21
   |
@@ -39,11 +39,11 @@ error[E0283]: type annotations needed
   |
   = note: the type must implement `Stage`
   = help: the following types implement trait `Stage`:
+            PossiblyEvaluated
+            Unevaluated
             mln_style::property::stage::Evaluated
-            mln_style::property::stage::PossiblyEvaluated
             mln_style::property::stage::Transitionable
             mln_style::property::stage::Transitioning
-            mln_style::property::stage::Unevaluated
 note: required by a bound in `Paint`
  --> tests/property_set_derive/fail/no_properties.rs:5:21
   |

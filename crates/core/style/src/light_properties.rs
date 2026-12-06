@@ -19,31 +19,21 @@ impl Properties for Light {
         Some(
             match slot {
                 0 => {
-                    visitor
-                        .paint(
-                            |s| &s.properties.light_anchor,
-                            |s| &mut s.properties.light_anchor,
-                        )
+                    visitor.paint(|s| &s.properties.anchor, |s| &mut s.properties.anchor)
                 }
                 1 => {
                     visitor
                         .paint(
-                            |s| &s.properties.light_position,
-                            |s| &mut s.properties.light_position,
+                            |s| &s.properties.position,
+                            |s| &mut s.properties.position,
                         )
                 }
-                2 => {
-                    visitor
-                        .paint(
-                            |s| &s.properties.light_color,
-                            |s| &mut s.properties.light_color,
-                        )
-                }
+                2 => visitor.paint(|s| &s.properties.color, |s| &mut s.properties.color),
                 3 => {
                     visitor
                         .paint(
-                            |s| &s.properties.light_intensity,
-                            |s| &mut s.properties.light_intensity,
+                            |s| &s.properties.intensity,
+                            |s| &mut s.properties.intensity,
                         )
                 }
                 _ => return None,

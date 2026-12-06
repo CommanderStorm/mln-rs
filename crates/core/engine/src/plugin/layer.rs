@@ -1165,15 +1165,15 @@ impl FrameBackend for EngineFrame<'_, '_> {
 
     fn light(&self) -> LightInfo {
         let light = self.inner.light;
-        let anchor = match *light.light_anchor.uniform() {
+        let anchor = match *light.anchor.uniform() {
             LightAnchorType::Map => LightAnchor::Map,
             LightAnchorType::Viewport => LightAnchor::Viewport,
         };
         LightInfo {
             anchor,
-            position: light.light_position.uniform().cartesian(),
-            color: from_color(*light.light_color.uniform()),
-            intensity: *light.light_intensity.uniform(),
+            position: light.position.uniform().cartesian(),
+            color: from_color(*light.color.uniform()),
+            intensity: *light.intensity.uniform(),
         }
     }
 

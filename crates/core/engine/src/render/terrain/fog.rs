@@ -24,11 +24,11 @@ pub(crate) fn terrain_fog(sky: Option<&EvaluatedSky>, view: &View) -> TerrainFog
     }
     let opacity = opacity as f32;
     TerrainFog {
-        fog_color: linear(sky.sky_fog_color.uniform(), opacity),
-        horizon_color: linear(sky.sky_horizon_color.uniform(), opacity),
+        fog_color: linear(sky.fog_color.uniform(), opacity),
+        horizon_color: linear(sky.horizon_color.uniform(), opacity),
         depth_range: [view.camera_to_sea_level_distance() as f32, view.far_z() as f32],
-        ground_blend: sky.sky_fog_ground_blend.uniform().clamp(0.0, 1.0),
-        horizon_blend: sky.sky_horizon_fog_blend.uniform().clamp(0.0, 1.0),
+        ground_blend: sky.fog_ground_blend.uniform().clamp(0.0, 1.0),
+        horizon_blend: sky.horizon_fog_blend.uniform().clamp(0.0, 1.0),
     }
 }
 
@@ -58,10 +58,10 @@ mod tests {
     /// depth, toward a blue horizon from 0.8.
     fn sky() -> EvaluatedSky {
         EvaluatedSky {
-            sky_fog_color: Evaluated::Constant(Color::rgba(1.0, 0.5, 0.0, 0.5)),
-            sky_horizon_color: Evaluated::Constant(Color::rgba(0.0, 0.0, 1.0, 1.0)),
-            sky_fog_ground_blend: Evaluated::Constant(0.5),
-            sky_horizon_fog_blend: Evaluated::Constant(0.8),
+            fog_color: Evaluated::Constant(Color::rgba(1.0, 0.5, 0.0, 0.5)),
+            horizon_color: Evaluated::Constant(Color::rgba(0.0, 0.0, 1.0, 1.0)),
+            fog_ground_blend: Evaluated::Constant(0.5),
+            horizon_fog_blend: Evaluated::Constant(0.8),
             ..EvaluatedSky::default()
         }
     }
@@ -107,7 +107,7 @@ mod tests {
     /// unpremultiplying it.
     #[test]
     fn a_transparent_fog_color_has_no_color() {
-        let sky = EvaluatedSky { sky_fog_color: Evaluated::Constant(Color::default()), ..sky() };
+        let sky = EvaluatedSky { fog_color: Evaluated::Constant(Color::default()), ..sky() };
         assert_eq!([0.0; 4], terrain_fog(Some(&sky), pitched(75.0).view()).fog_color);
     }
 
@@ -116,8 +116,8 @@ mod tests {
     #[test]
     fn the_blends_are_clamped_to_0_and_1() {
         let sky = EvaluatedSky {
-            sky_fog_ground_blend: Evaluated::Constant(-0.5),
-            sky_horizon_fog_blend: Evaluated::Constant(1.5),
+            fog_ground_blend: Evaluated::Constant(-0.5),
+            horizon_fog_blend: Evaluated::Constant(1.5),
             ..sky()
         };
         let fog = terrain_fog(Some(&sky), pitched(75.0).view());

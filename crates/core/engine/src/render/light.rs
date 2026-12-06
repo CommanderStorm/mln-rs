@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use mln_style::expression::Dependency;
 use mln_style::light::{Light, LightProperties};
+use mln_style::property::stage::{PossiblyEvaluated, Transitioning};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 
-pub(crate) type TransitioningLight = LightProperties::Unevaluated;
+pub(crate) type TransitioningLight = LightProperties<Transitioning>;
 /// The style's light, evaluated for the frame.
-pub type EvaluatedLight = LightProperties::PossiblyEvaluated;
+pub type EvaluatedLight = LightProperties<PossiblyEvaluated>;
 
 pub(crate) struct RenderLight {
     pub(crate) light: Arc<Light>,

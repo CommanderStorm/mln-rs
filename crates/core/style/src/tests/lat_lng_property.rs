@@ -11,31 +11,24 @@ use crate::feature::Value;
 use crate::geo::LatLng;
 use crate::property::convert::convert_property_value;
 use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
-use crate::property::set::Transitionable;
+use crate::property::stage::{PropertySet, Stage};
 use crate::property::transition::{PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
+use crate::property::{set, stage};
 
-crate::properties!(
-    #[expect(
-        non_snake_case,
-        dead_code,
-        unreachable_pub,
-        reason = "a set named like the layers', whose API the test uses only in part"
-    )]
-    mod PositionProperties: paint {
-        position: constant LatLng = LatLng::default(),
-    }
-    use crate::geo::LatLng;
-);
+#[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+#[property_set(paint, crate = crate)]
+struct PositionProperties<S: Stage = stage::Transitionable> {
+    #[property(default = LatLng::default())]
+    position: S::Of<LatLng>,
+}
 
 fn lat_lng(lat: f64, lon: f64) -> LatLng {
     LatLng::new(lat, lon).unwrap()
 }
 
-fn set(position: LatLng, options: PropertyTransition) -> PositionProperties::Transitionable {
-    PositionProperties::Transitionable {
-        position: Transitionable { value: PropertyValue::Constant(position), options },
-    }
+fn set(position: LatLng, options: PropertyTransition) -> PositionProperties {
+    PositionProperties { position: set::Transitionable { value: PropertyValue::Constant(position), options } }
 }
 
 fn convert(json: &str) -> Result<PropertyValue<LatLng>, Error> {
@@ -71,8 +64,7 @@ fn converts_and_writes_longitude_first() {
 #[test]
 fn crosses_the_wire() {
     let properties = set(lat_lng(-33.9, 151.2), PropertyTransition::default());
-    let decoded: PositionProperties::Transitionable =
-        mln_wire::from_slice(&mln_wire::to_vec(&properties).unwrap()).unwrap();
+    let decoded: PositionProperties = mln_wire::from_slice(&mln_wire::to_vec(&properties).unwrap()).unwrap();
     assert_eq!(decoded, properties);
 }
 

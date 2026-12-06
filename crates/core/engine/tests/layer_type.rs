@@ -1,41 +1,38 @@
-//! A layer type that a crate other than the engine declares and registers
-//! on the public layer contract: a layer without a source, with a paint
-//! property of its own, that draws with the backend's commands that the
-//! frame lends it.
+//! A layer type that another crate declares, registers and draws through
+//! the public layer contract.
 
 use mln_engine::RegistryBuilder;
 use mln_engine::draw::{Draws, LendAt, Lent};
 use mln_engine::layer::{FrameTile, Layer, LayerValues, NoTiles, PrepareCx};
+use mln_style::Style;
 use mln_style::expression::functions::{RegisterError, register_builtin_functions};
-use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
-use mln_style::property::table::{PropertyTable, PropertyVisitor};
-use mln_style::{Style, layer_properties};
+use mln_style::layer::{LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
+use mln_style::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
 
-/// The style half: a layer type with one paint property, which style JSON
-/// can name.
 struct Dot;
 
-layer_properties!(
-    /// The paint properties of an `org.example.dot` layer.
-    mod paint: paint {
-        dot_radius: data_driven f32 = 4.0,
-    }
-);
+#[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+#[property_set(paint)]
+struct DotPaint<S: Stage = Transitionable> {
+    #[property(data_driven, default = 4.0)]
+    dot_radius: S::Of<f32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+#[property_set(layout)]
+struct DotLayout<S: Stage = Unevaluated> {
+    #[property(data_driven, default = 0.0)]
+    dot_sort_key: S::Of<f32>,
+}
 
 impl StyleLayerType for Dot {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "org.example.dot", source: SourceKind::None, from_json: true };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
-    type LayoutProperties = NoProperties;
-    type PaintProperties = paint::Transitionable;
+    type LayoutProperties = DotLayout;
+    type PaintProperties = DotPaint;
     type Extra = ();
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output> {
-        visit(slot, visitor)
-    }
 }
 
-/// The render half, which asks for the frame's commands in its pass.
 struct DotLayer {
     lent: usize,
 }
@@ -87,7 +84,7 @@ fn a_layer_type_of_another_crate_has_its_own_properties() {
     let mut style = Style::from_json(registry.style(), json).unwrap();
     let dots = LayerStyle::<Dot>::recover(style.layer("dots").unwrap().style()).unwrap();
     assert_eq!(Some(&3.0), dots.paint.dot_radius.value.as_constant());
-    assert_eq!(4.0, paint::Defaults::dot_radius());
+    assert_eq!(4.0, DotPaint::default_dot_radius());
 
     style.set_layer_property_json("dots", "dot-radius", r#"["get", "size"]"#).unwrap();
     style.set_layer_property_json("dots", "dot-radius-transition", r#"{"duration": 100}"#).unwrap();
@@ -96,4 +93,32 @@ fn a_layer_type_of_another_crate_has_its_own_properties() {
     assert!(style.layer_property_json("dots", "dot-radius-transition").unwrap().is_some());
     assert!(style.set_layer_property_json("dots", "dot-size", "1").is_err());
     assert!(style.set_layer_property_json("dots", "dot-radius", r#""big""#).is_err());
+}
+
+#[test]
+fn a_layer_type_of_another_crate_sets_its_layout_property() {
+    let mut builder = RegistryBuilder::new();
+    register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_layer_type::<DotLayer>().unwrap();
+    let registry = builder.build();
+    let json = r#"{"version": 8, "sources": {}, "layers": [{"id": "dots", "type": "org.example.dot"}]}"#;
+    let mut style = Style::from_json(registry.style(), json).unwrap();
+
+    style.set_layer_property_json("dots", "dot-sort-key", "2").unwrap();
+
+    assert_eq!(Some("2.0"), style.layer_property_json("dots", "dot-sort-key").unwrap().as_deref());
+}
+
+#[test]
+fn a_layout_property_of_another_crate_s_layer_type_has_no_transition() {
+    let mut builder = RegistryBuilder::new();
+    register_builtin_functions(builder.functions_mut()).unwrap();
+    builder.add_layer_type::<DotLayer>().unwrap();
+    let registry = builder.build();
+    let json = r#"{"version": 8, "sources": {}, "layers": [{"id": "dots", "type": "org.example.dot"}]}"#;
+    let mut style = Style::from_json(registry.style(), json).unwrap();
+
+    let set = style.set_layer_property_json("dots", "dot-sort-key-transition", "{}");
+
+    assert!(set.is_err());
 }
