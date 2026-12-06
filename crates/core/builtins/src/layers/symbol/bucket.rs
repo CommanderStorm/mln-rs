@@ -13,9 +13,9 @@ use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
 use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
-use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
+use mln_style::layers::{Symbol, SymbolLayout};
 use mln_style::property::expression::PropertyExpression;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
@@ -614,13 +614,13 @@ impl SymbolBucket {
                 f64::from(zoom),
                 canonical,
                 text_size,
-                SymbolLayoutProperties::Defaults::text_size(),
+                SymbolLayout::default_text_size(),
             ),
             icon_size_binder: SymbolSizeBinder::create(
                 f64::from(zoom),
                 canonical,
                 icon_size,
-                SymbolLayoutProperties::Defaults::icon_size(),
+                SymbolLayout::default_icon_size(),
             ),
             tile_pixel_ratio,
             max_height_offset,

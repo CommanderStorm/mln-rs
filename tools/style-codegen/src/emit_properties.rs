@@ -1,111 +1,189 @@
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+
 use crate::defaults::default_expr;
 use crate::emit_table::Visit;
-use crate::spec::{LayerSpec, Property};
-use crate::types::{EvaluatedType, camelize, evaluated_type, is_color_ramp, is_data_driven, snake};
-use crate::writer::{Writer, imports_for};
+use crate::rust::{file, tokens};
+use crate::spec::{LayerSpec, Property, Scope};
+use crate::types::{EvaluatedType, camelize, evaluated_type, imports_for, is_color_ramp, is_data_driven, snake};
 
-/// The kind and type of a property in `properties!`: `data_driven Color`.
-fn kind_and_type(property: &Property, layout: bool) -> (&'static str, String) {
-    if is_color_ramp(property) {
-        return ("color_ramp", "Color".into());
-    }
-    let kind = if layout {
-        if is_data_driven(property) { "data_driven" } else { "constant" }
-    } else {
-        match property.property_type() {
-            Some("data-driven") => "data_driven",
-            Some("cross-faded-data-driven") if evaluated_type(property) == EvaluatedType::Image => {
-                "cross_faded_data_driven"
-            }
-            Some("cross-faded-data-driven") => "cross_faded_or_data_driven",
-            Some("cross-faded") => "cross_faded",
-            _ => "constant",
+/// A property's kind in `#[property(..)]`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Constant,
+    DataDriven,
+    CrossFaded,
+    CrossFadedDataDriven,
+    CrossFadedOrDataDriven,
+    ColorRamp,
+}
+
+impl Kind {
+    /// The kind's name in `#[property(..)]`, or `None` for `constant`, which
+    /// the attribute leaves out.
+    fn attribute(self) -> Option<&'static str> {
+        match self {
+            Kind::Constant => None,
+            Kind::DataDriven => Some("data_driven"),
+            Kind::CrossFaded => Some("cross_faded"),
+            Kind::CrossFadedDataDriven => Some("cross_faded_data_driven"),
+            Kind::CrossFadedOrDataDriven => Some("cross_faded_or_data_driven"),
+            Kind::ColorRamp => Some("color_ramp"),
         }
+    }
+}
+
+/// The kind of a property, and its value type.
+fn kind_and_type(property: &Property, scope: Scope) -> (Kind, String) {
+    if is_color_ramp(property) {
+        return (Kind::ColorRamp, "Color".into());
+    }
+    let kind = match scope {
+        Scope::Layout if is_data_driven(property) => Kind::DataDriven,
+        Scope::Layout => Kind::Constant,
+        Scope::Paint => match property.property_type() {
+            Some("data-driven") => Kind::DataDriven,
+            Some("cross-faded-data-driven") if evaluated_type(property) == EvaluatedType::Image => {
+                Kind::CrossFadedDataDriven
+            }
+            Some("cross-faded-data-driven") => Kind::CrossFadedOrDataDriven,
+            Some("cross-faded") => Kind::CrossFaded,
+            _ => Kind::Constant,
+        },
     };
     (kind, evaluated_type(property).rust())
 }
 
-fn emit_set(w: &mut Writer, layer_type: &str, class: &str, scope: &str, properties: &[Property]) {
-    w.line("crate::properties!(");
-    w.line(&format!("    /// The {scope} properties of a {layer_type} layer."));
-    w.line("    #[expect(non_snake_case, reason = \"named as a type: the module stands for the layer's set of properties\")]");
-    w.line(&format!("    pub mod {class}: {scope} {{"));
-    for p in properties {
-        let (kind, t) = kind_and_type(p, scope == "layout");
-        let default = if is_color_ramp(p) { "Color::default()".to_owned() } else { default_expr(p) };
-        w.line(&format!("        {}: {kind} {t} = {default},", snake(&p.name)));
+/// A field of a set, with its `#[property(..)]`.
+fn field(property: &Property, scope: Scope) -> TokenStream {
+    let name = format_ident!("{}", snake(&property.name));
+    let (kind, t) = kind_and_type(property, scope);
+    let (ty, default) = if kind == Kind::ColorRamp {
+        (quote! { S::ColorRamp }, quote! { Color::default() })
+    } else {
+        let t = tokens(&t);
+        (quote! { S::Of<#t> }, tokens(&default_expr(property)))
+    };
+    let kind = kind.attribute().map(|kind| {
+        let kind = format_ident!("{kind}");
+        quote! { #kind, }
+    });
+    quote! {
+        #[property(#kind default = #default)]
+        pub #name: #ty,
     }
-    w.line("    }");
-    if scope == "paint" && properties.iter().any(|p| p.name == "line-width") {
-        // The line shaders also read the width at the integer zoom below.
-        w.line("    derived {");
-        w.line("        line_floor_width: integer_zoom f32 = 1.0_f32 => line_width,");
-        w.line("    }");
+}
+
+/// The struct of a layer type's paint or layout properties, and a module of
+/// aliases for the struct at each of its stages.
+fn set(layer_type: &str, name: &str, scope: Scope, properties: &[Property]) -> TokenStream {
+    let doc = format!(" The {} properties of a {layer_type} layer.", scope.name());
+    let (scope_ident, home) = (format_ident!("{}", scope.name()), format_ident!("{}", scope.home_stage()));
+    let name = format_ident!("{name}");
+    let fields = properties.iter().map(|property| field(property, scope));
+    let derived = (scope == Scope::Paint && properties.iter().any(|p| p.name == "line-width")).then(|| {
+        quote! {
+            /// `line-width` at the integer zoom below.
+            #[property(integer_zoom, default = 1.0_f32, derived_from = line_width)]
+            pub line_floor_width: S::Derived<f32>,
+        }
+    });
+    let stages = match scope {
+        Scope::Layout => {
+            [("Unevaluated", "Unevaluated"), ("PossiblyEvaluated", "PossiblyEvaluated"), ("Values", "Evaluated")]
+        }
+        Scope::Paint => [
+            ("Transitionable", "Transitionable"),
+            ("Unevaluated", "Transitioning"),
+            ("PossiblyEvaluated", "PossiblyEvaluated"),
+        ],
+    };
+    let aliases = stages.iter().map(|(alias, stage)| {
+        let (alias, stage) = (format_ident!("{alias}"), format_ident!("{stage}"));
+        quote! { pub type #alias = super::#name<super::#stage>; }
+    });
+    let module = format_ident!("{name}Properties");
+    quote! {
+        #[doc = #doc]
+        #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+        #[property_set(#scope_ident, crate = crate)]
+        pub struct #name<S: Stage = #home> {
+            #(#fields)*
+            #derived
+        }
+
+        /// The set at each of its stages.
+        #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
+        pub mod #module {
+            #(#aliases)*
+        }
     }
-    let mut imports = imports_for(properties.iter(), false);
-    if properties.iter().any(is_color_ramp) {
-        imports.push("crate::color::Color".into());
+}
+
+/// `heatmap-color`'s default, which the renderer falls back to when the
+/// style leaves the property undefined.
+fn default_heatmap_color(property: &Property) -> TokenStream {
+    let default = property.default().expect("heatmap-color has a default");
+    assert!(default.is_array(), "heatmap-color's default is not an array");
+    let default = tokens(&serde_json::to_string(default).expect("JSON"));
+    quote! {
+        /// The default `heatmap-color`.
+        #[must_use]
+        #[expect(clippy::expect_used, reason = "the generated style-spec default always converts")]
+        pub fn default_heatmap_color() -> ColorRampPropertyValue {
+            let mut error = Error::default();
+            let raw_value = serde_json::json!(#default);
+            convert_color_ramp_property_value(&Convertible::from(&raw_value), &mut error, &Functions::with_builtins())
+                .expect("the heatmap-color default converts")
+        }
     }
-    imports.sort();
-    imports.dedup();
-    if !imports.is_empty() {
-        w.line(&format!("    use {};", imports.join(", ")));
-    }
-    w.line(");");
-    w.blank();
 }
 
 pub(crate) fn emit(layer: &LayerSpec) -> String {
     let t = camelize(&layer.kind);
     let has_layout = !layer.layout_properties.is_empty();
-    let mut w = Writer::new();
 
-    w.line("// This file is generated by //tools/style-codegen from the style spec");
-    w.line("// (tools/style-codegen/v8.json). Do not edit.");
-    w.blank();
-
-    let mut imports = vec!["crate::layer::LayerStyle".to_owned(), format!("crate::layers::{t}")];
+    let mut imports = vec![
+        "crate::layer::LayerStyle".to_owned(),
+        format!("crate::layers::{t}"),
+        "crate::property::stage::PropertySet".into(),
+        "crate::property::stage::Stage".into(),
+        "crate::property::stage::Transitionable".into(),
+        "crate::property::stage::Transitioning".into(),
+        "crate::property::stage::PossiblyEvaluated".into(),
+    ];
+    if has_layout {
+        imports.push("crate::property::stage::Unevaluated".into());
+        imports.push("crate::property::stage::Evaluated".into());
+    }
     imports.extend(crate::emit_table::imports(&Visit::Function));
+    imports.extend(imports_for(layer.paint_properties.iter().chain(&layer.layout_properties)));
     let heatmap_color = layer.paint_properties.iter().find(|p| p.name == "heatmap-color");
     if heatmap_color.is_some() {
-        imports.push("crate::property::color_ramp::ColorRampPropertyValue".into());
-        imports.push("crate::property::color_ramp::convert_color_ramp_property_value".into());
-        imports.push("crate::expression::Functions".into());
-        imports.push("crate::conversion::{Convertible, Error}".into());
+        imports.extend(
+            [
+                "crate::property::color_ramp::ColorRampPropertyValue",
+                "crate::property::color_ramp::convert_color_ramp_property_value",
+                "crate::expression::Functions",
+                "crate::conversion::Convertible",
+                "crate::conversion::Error",
+            ]
+            .map(str::to_owned),
+        );
     }
-    w.imports(imports);
-    w.blank();
 
-    if has_layout {
-        emit_set(&mut w, &layer.kind, &format!("{t}LayoutProperties"), "layout", &layer.layout_properties);
-    }
-    emit_set(&mut w, &layer.kind, &format!("{t}PaintProperties"), "paint", &layer.paint_properties);
-
+    let layout = has_layout.then(|| set(&layer.kind, &format!("{t}Layout"), Scope::Layout, &layer.layout_properties));
+    let paint = set(&layer.kind, &format!("{t}Paint"), Scope::Paint, &layer.paint_properties);
     let entries = crate::emit_table::layer_entries(&layer.paint_properties, &layer.layout_properties);
-    crate::emit_table::emit(&mut w, &format!("LayerStyle<{t}>"), &entries, &Visit::Function);
-
-    if let Some(property) = heatmap_color {
-        // The renderer falls back to this default when the style leaves the
-        // property undefined.
-        let Some(serde_json::Value::Array(items)) = property.default() else {
-            panic!("heatmap-color's default is not an array");
-        };
-        // One element per line, as rustfmt lays out the `json!` array.
-        let items: Vec<String> = items.iter().map(|item| serde_json::to_string(item).expect("JSON")).collect();
-        assert!(!items.iter().any(|item| item.contains("\\u")), "a JSON escape Rust lacks in {items:?}");
-        w.blank();
-        w.line("/// The default `heatmap-color`.");
-        w.line("#[must_use]");
-        w.line("pub fn default_heatmap_color() -> ColorRampPropertyValue {");
-        w.line("    let mut error = Error::default();");
-        w.line("    let raw_value = serde_json::json!([");
-        w.line(&format!("        {}", items.join(",\n        ")));
-        w.line("    ]);");
-        w.line("    #[expect(clippy::expect_used, reason = \"the generated style-spec default always converts\")]");
-        w.line("    convert_color_ramp_property_value(&Convertible::from(&raw_value), &mut error, &Functions::with_builtins())");
-        w.line("        .expect(\"the heatmap-color default converts\")");
-        w.line("}");
-    }
-
-    w.finish()
+    let table = crate::emit_table::emit(&format!("LayerStyle<{t}>"), &entries, &Visit::Function);
+    let heatmap_color = heatmap_color.map(default_heatmap_color);
+    file(
+        imports,
+        &quote! {
+            #layout
+            #paint
+            #table
+            #heatmap_color
+        },
+    )
 }

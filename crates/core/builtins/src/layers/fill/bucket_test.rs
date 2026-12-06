@@ -12,8 +12,8 @@ use mln_style::crs::WorldMapping;
 use mln_style::feature::Value;
 use mln_style::geometry::FeatureType;
 use mln_style::layer::{LayerStyle, convert_layer};
-use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
+use mln_style::layers::{Fill, FillPaint};
 use mln_style::property::evaluated::Evaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
@@ -36,7 +36,7 @@ fn data_driven_fill_bucket(fill_color: &serde_json::Value) -> FillBucket {
     let evaluated = FillPaintProperties::PossiblyEvaluated {
         fill_color: Evaluated::PerFeature {
             expression: style.paint.fill_color.value.as_expression().expect("an expression").clone(),
-            default: FillPaintProperties::Defaults::fill_color(),
+            default: FillPaint::default_fill_color(),
         },
         ..FillPaintProperties::PossiblyEvaluated::default()
     };

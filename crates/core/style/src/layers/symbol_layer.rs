@@ -220,13 +220,15 @@ pub fn set_overrides(
         {
             let mut retained = expression.clone();
             retained.capture_global_state(global_state.cloned());
-            *value =
-                Evaluated::PerFeature { expression: retained, default: SymbolPaintProperties::Defaults::text_color() };
+            *value = Evaluated::PerFeature {
+                expression: retained,
+                default: crate::layers::SymbolPaint::default_text_color(),
+            };
         }
     }
     let override_ = format_section_override(std::mem::take(value), "text-color".to_owned());
     *value = Evaluated::PerFeature {
         expression: PropertyExpression::new(Arc::new(override_)),
-        default: SymbolPaintProperties::Defaults::text_color(),
+        default: crate::layers::SymbolPaint::default_text_color(),
     };
 }

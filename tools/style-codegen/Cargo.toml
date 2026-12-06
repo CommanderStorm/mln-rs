@@ -22,7 +22,11 @@ path = "src/main.rs"
 
 [dependencies]
 mln_style.workspace = true
+prettyplease = "0.2.37"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
 serde_json.workspace = true
+syn = { version = "2.0.119", features = ["full"] }
 
 # Fails when crates/core/style's generated files differ from fresh output.
 [[test]]

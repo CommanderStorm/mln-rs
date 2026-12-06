@@ -21,7 +21,7 @@ use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
 use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Line;
-use mln_style::layers::line_layer_properties::LinePaintProperties;
+use mln_style::layers::line_layer_properties::{LinePaint, LinePaintProperties};
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::types::{LineCapType, TranslateAnchorType};
 
@@ -723,13 +723,13 @@ impl RenderLineLayer {
     fn props(layer: &EvaluatedLayer<Line>) -> LineEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         LineEvaluatedPropsUBO {
-            color: evaluated.line_color.constant_or(&LinePaintProperties::Defaults::line_color()).to_premultiplied(),
-            blur: evaluated.line_blur.constant_or(&LinePaintProperties::Defaults::line_blur()),
-            opacity: evaluated.line_opacity.constant_or(&LinePaintProperties::Defaults::line_opacity()),
-            gapwidth: evaluated.line_gap_width.constant_or(&LinePaintProperties::Defaults::line_gap_width()),
-            offset: evaluated.line_offset.constant_or(&LinePaintProperties::Defaults::line_offset()),
-            width: evaluated.line_width.constant_or(&LinePaintProperties::Defaults::line_width()),
-            floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::Defaults::line_floor_width()),
+            color: evaluated.line_color.constant_or(&LinePaint::default_line_color()).to_premultiplied(),
+            blur: evaluated.line_blur.constant_or(&LinePaint::default_line_blur()),
+            opacity: evaluated.line_opacity.constant_or(&LinePaint::default_line_opacity()),
+            gapwidth: evaluated.line_gap_width.constant_or(&LinePaint::default_line_gap_width()),
+            offset: evaluated.line_offset.constant_or(&LinePaint::default_line_offset()),
+            width: evaluated.line_width.constant_or(&LinePaint::default_line_width()),
+            floorwidth: evaluated.line_floor_width.constant_or(&LinePaint::default_line_floor_width()),
             pad0: 0.0,
             pad1: 0.0,
         }

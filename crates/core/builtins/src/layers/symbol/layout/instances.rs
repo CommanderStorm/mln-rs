@@ -172,7 +172,7 @@ impl SymbolLayout {
         let text_max_size = evaluate_size(
             &self.text_size,
             &feature_context(18.0, feature, &self.canonical_id, &self.world),
-            SymbolLayoutProperties::Defaults::text_size(),
+            mln_style::layers::SymbolLayout::default_text_size(),
         );
         let text_max_box_scale = self.tile_pixel_ratio * text_max_size / GLYPH_SIZE;
         let symbol_spacing = self.tile_pixel_ratio * *layout.symbol_spacing.uniform();

@@ -69,6 +69,32 @@ impl Property {
     }
 }
 
+/// Whether a property is a paint or a layout property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Paint,
+    Layout,
+}
+
+impl Scope {
+    /// `paint` or `layout`, as `#[property_set(..)]` and `PropertyInfo` spell
+    /// it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Scope::Paint => "paint",
+            Scope::Layout => "layout",
+        }
+    }
+
+    /// The stage that a set of the scope's properties defaults to.
+    pub(crate) fn home_stage(self) -> &'static str {
+        match self {
+            Scope::Paint => "Transitionable",
+            Scope::Layout => "Unevaluated",
+        }
+    }
+}
+
 /// A layer type's properties.
 #[derive(Clone, Debug)]
 pub(crate) struct LayerSpec {

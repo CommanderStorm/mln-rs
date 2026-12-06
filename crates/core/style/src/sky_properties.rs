@@ -3,7 +3,6 @@
 
 use crate::property::table::{Properties, PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::sky::Sky;
-
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
@@ -17,20 +16,62 @@ pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     ],
     &[6, 2, 3, 1, 4, 0, 5],
 );
-
 impl Properties for Sky {
     const TABLE: &'static PropertyTable = &PROPERTIES;
-
     fn visit<V: PropertyVisitor<Self>>(slot: usize, visitor: V) -> Option<V::Output> {
-        Some(match slot {
-            0 => visitor.paint(|s| &s.properties.sky_color, |s| &mut s.properties.sky_color),
-            1 => visitor.paint(|s| &s.properties.sky_horizon_color, |s| &mut s.properties.sky_horizon_color),
-            2 => visitor.paint(|s| &s.properties.sky_fog_color, |s| &mut s.properties.sky_fog_color),
-            3 => visitor.paint(|s| &s.properties.sky_fog_ground_blend, |s| &mut s.properties.sky_fog_ground_blend),
-            4 => visitor.paint(|s| &s.properties.sky_horizon_fog_blend, |s| &mut s.properties.sky_horizon_fog_blend),
-            5 => visitor.paint(|s| &s.properties.sky_horizon_blend, |s| &mut s.properties.sky_horizon_blend),
-            6 => visitor.paint(|s| &s.properties.sky_atmosphere_blend, |s| &mut s.properties.sky_atmosphere_blend),
-            _ => return None,
-        })
+        Some(
+            match slot {
+                0 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.sky_color,
+                            |s| &mut s.properties.sky_color,
+                        )
+                }
+                1 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.sky_horizon_color,
+                            |s| &mut s.properties.sky_horizon_color,
+                        )
+                }
+                2 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.sky_fog_color,
+                            |s| &mut s.properties.sky_fog_color,
+                        )
+                }
+                3 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.sky_fog_ground_blend,
+                            |s| &mut s.properties.sky_fog_ground_blend,
+                        )
+                }
+                4 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.sky_horizon_fog_blend,
+                            |s| &mut s.properties.sky_horizon_fog_blend,
+                        )
+                }
+                5 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.sky_horizon_blend,
+                            |s| &mut s.properties.sky_horizon_blend,
+                        )
+                }
+                6 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.sky_atmosphere_blend,
+                            |s| &mut s.properties.sky_atmosphere_blend,
+                        )
+                }
+                _ => return None,
+            },
+        )
     }
 }

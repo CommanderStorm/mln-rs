@@ -6,7 +6,6 @@ use mln_engine::text::glyph::{GlyphFont, GlyphPositions, Shaping};
 use mln_engine::text::shaping::{PositionedIcon, ShapingOptions, anchor_justification, shape_text};
 use mln_engine::text::tagged_string::SectionIndex;
 use mln_engine::text::{ShapeResults, ShapedText, TaggedString, starts_right_to_left};
-use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::{
     AnchorOffsetPair, SymbolAnchorType, SymbolPlacementType, TextJustifyType, TextRotationAlignmentType,
     TextVariableAnchorType, TextWritingModeType, VariableAnchorOffsetCollection,
@@ -239,17 +238,17 @@ impl SymbolLayout {
             let layout_text_size = evaluate_size(
                 &self.text_size,
                 &feature_context(zoom + 1.0, feature, &canonical, &world),
-                SymbolLayoutProperties::Defaults::text_size(),
+                mln_style::layers::SymbolLayout::default_text_size(),
             );
             let layout_text_size_at_bucket_zoom_level = evaluate_size(
                 &self.text_size,
                 &feature_context(zoom, feature, &canonical, &world),
-                SymbolLayoutProperties::Defaults::text_size(),
+                mln_style::layers::SymbolLayout::default_text_size(),
             );
             let layout_icon_size = evaluate_size(
                 &self.icon_size,
                 &feature_context(zoom + 1.0, feature, &canonical, &world),
-                SymbolLayoutProperties::Defaults::icon_size(),
+                mln_style::layers::SymbolLayout::default_icon_size(),
             );
             let shaping_text_size =
                 if layout_text_size > 0.0 { layout_text_size } else { layout_text_size_at_bucket_zoom_level };

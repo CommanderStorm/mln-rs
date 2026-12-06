@@ -15,7 +15,7 @@ use mln_style::expression::{EvaluationContext, Image, Value};
 use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
 use mln_style::geometry::FeatureType;
 use mln_style::layers::Line;
-use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
+use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaint, LinePaintProperties};
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
@@ -203,17 +203,17 @@ impl LineBucket {
         let translate = evaluated.line_translate.uniform();
         let offset = evaluated_or_max(
             evaluated.line_offset.constant(),
-            LinePaintProperties::Defaults::line_offset(),
+            LinePaint::default_line_offset(),
             binders.and_then(|b| b.line_offset.statistics.max()),
         );
         let mut line_width = evaluated_or_max(
             evaluated.line_width.constant(),
-            LinePaintProperties::Defaults::line_width(),
+            LinePaint::default_line_width(),
             binders.and_then(|b| b.line_width.statistics.max()),
         );
         let gap_width = evaluated_or_max(
             evaluated.line_gap_width.constant(),
-            LinePaintProperties::Defaults::line_gap_width(),
+            LinePaint::default_line_gap_width(),
             binders.and_then(|b| b.line_gap_width.statistics.max()),
         );
         if gap_width != 0.0 {

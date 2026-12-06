@@ -17,8 +17,8 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMod
 use mln_style::color::Color;
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::expression::Dependency;
-use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
+use mln_style::layers::{Fill, FillPaint};
 use mln_style::types::TranslateAnchorType;
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -606,12 +606,12 @@ impl RenderFillLayer {
     fn props(layer: &EvaluatedLayer<Fill>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         FillEvaluatedPropsUBO {
-            color: evaluated.fill_color.constant_or(&FillPaintProperties::Defaults::fill_color()).to_premultiplied(),
+            color: evaluated.fill_color.constant_or(&FillPaint::default_fill_color()).to_premultiplied(),
             outline_color: evaluated
                 .fill_outline_color
-                .constant_or(&FillPaintProperties::Defaults::fill_outline_color())
+                .constant_or(&FillPaint::default_fill_outline_color())
                 .to_premultiplied(),
-            opacity: evaluated.fill_opacity.constant_or(&FillPaintProperties::Defaults::fill_opacity()),
+            opacity: evaluated.fill_opacity.constant_or(&FillPaint::default_fill_opacity()),
             fade: layer.crossfade.t,
             from_scale: layer.crossfade.from_scale,
             to_scale: layer.crossfade.to_scale,

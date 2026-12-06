@@ -24,8 +24,8 @@ use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType}
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode, Rgba};
 use mln_style::StyleValue as _;
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::layers::Heatmap;
 use mln_style::layers::heatmap_layer_properties::{HeatmapPaintProperties, default_heatmap_color};
+use mln_style::layers::{Heatmap, HeatmapPaint};
 use mln_style::size::Size;
 
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
@@ -232,8 +232,8 @@ impl RenderHeatmapLayer {
     /// layer of the paint values `evaluated`.
     fn tile_props(evaluated: &HeatmapPaintProperties::PossiblyEvaluated) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
-            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::Defaults::heatmap_weight()),
-            radius: evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::Defaults::heatmap_radius()),
+            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaint::default_heatmap_weight()),
+            radius: evaluated.heatmap_radius.constant_or(&HeatmapPaint::default_heatmap_radius()),
             intensity: *evaluated.heatmap_intensity.uniform(),
             padding: 0.0,
         }

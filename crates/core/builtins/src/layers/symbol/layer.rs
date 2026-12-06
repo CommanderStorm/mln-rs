@@ -29,9 +29,9 @@ use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::hash::HashMap;
 use mln_style::layer::ErasedLayerStyle as _;
-use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
+use mln_style::layers::{Symbol, SymbolPaint};
 use mln_style::types::{AlignmentType, IconTextFitType, SymbolPlacementType, TextRotationAlignmentType};
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -552,7 +552,7 @@ impl RenderSymbolLayer {
         let is_screen_space = screen_space_prop
             .as_constant()
             .copied()
-            .unwrap_or_else(SymbolLayoutProperties::Defaults::symbol_screen_space);
+            .unwrap_or_else(mln_style::layers::SymbolLayout::default_symbol_screen_space);
 
         let translate = if is_text { &evaluated.text_translate } else { &evaluated.icon_translate };
         let anchor = if is_text { &evaluated.text_translate_anchor } else { &evaluated.icon_translate_anchor };
@@ -745,12 +745,10 @@ impl Layer for RenderSymbolLayer {
             );
         }
         let evaluated = &cx.evaluated.paint;
-        let has_icon_opacity = evaluated.icon_color.constant_or(&SymbolPaintProperties::Defaults::icon_color()).alpha()
-            > 0.0
-            || evaluated.icon_halo_color.constant_or(&SymbolPaintProperties::Defaults::icon_halo_color()).alpha() > 0.0;
-        let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaintProperties::Defaults::text_color()).alpha()
-            > 0.0
-            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::Defaults::text_halo_color()).alpha() > 0.0;
+        let has_icon_opacity = evaluated.icon_color.constant_or(&SymbolPaint::default_icon_color()).alpha() > 0.0
+            || evaluated.icon_halo_color.constant_or(&SymbolPaint::default_icon_halo_color()).alpha() > 0.0;
+        let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaint::default_text_color()).alpha() > 0.0
+            || evaluated.text_halo_color.constant_or(&SymbolPaint::default_text_halo_color()).alpha() > 0.0;
 
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity && self.icon_size > 0.0)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity && self.text_size > 0.0)
@@ -798,7 +796,7 @@ impl Layer for RenderSymbolLayer {
         let is_screen_space = screen_space_prop
             .as_constant()
             .copied()
-            .unwrap_or_else(SymbolLayoutProperties::Defaults::symbol_screen_space);
+            .unwrap_or_else(mln_style::layers::SymbolLayout::default_symbol_screen_space);
         let symbol_projection_variant =
             if is_screen_space { ProjectionVariant::Mercator } else { cx.base.projection_variant };
         let is_offset = !layout.icon_offset.is_undefined();

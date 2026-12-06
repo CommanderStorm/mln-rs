@@ -1,7 +1,7 @@
 //! Writes the declarations of `mln-rs-style`'s properties from the style
 //! spec (v8.json): for each layer type, the light and the sky, each
-//! property's name, kind, type and default, as `properties!` sets and a
-//! property table. The macros in `mln-rs-style` write the code from those.
+//! property's name, kind, type and default, as a struct per set that
+//! `derive(PropertySet)` writes the code for, and a property table.
 //! The output is checked in; the `generated_code_test` fails when it differs
 //! from fresh generator output.
 
@@ -9,9 +9,9 @@ mod defaults;
 mod emit_properties;
 mod emit_root_properties;
 mod emit_table;
+mod rust;
 mod spec;
 mod types;
-mod writer;
 
 /// One output file, relative to `crates/core/style/src`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub fn generate(spec_text: &str) -> Result<Vec<GeneratedFile>, String> {
     let spec = spec::load(spec_text)?;
     let mut files = Vec::new();
     for layer in spec::layers(&spec)? {
-        let name = writer::layer_file_name(&layer.kind);
+        let name = layer.kind.replace('-', "_");
         files.push(GeneratedFile {
             path: format!("layers/{name}_layer_properties.rs"),
             content: emit_properties::emit(&layer),

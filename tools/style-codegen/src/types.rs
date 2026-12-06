@@ -181,3 +181,29 @@ pub(crate) fn is_data_driven(property: &Property) -> bool {
 pub(crate) fn is_color_ramp(property: &Property) -> bool {
     property.property_type() == Some("color-ramp")
 }
+
+/// The `use` paths of the value types the properties mention.
+pub(crate) fn imports_for<'a>(properties: impl Iterator<Item = &'a Property>) -> Vec<String> {
+    let mut names = Vec::new();
+    for p in properties {
+        if is_color_ramp(p) {
+            names.push("Color".into());
+            continue;
+        }
+        let t = evaluated_type(p);
+        if matches!(t, EvaluatedType::ColorArray) && p.default().is_some() {
+            names.push("Color".into());
+        }
+        t.named_types(&mut names);
+    }
+    names.iter().map(|name| type_path(name)).collect()
+}
+
+fn type_path(name: &str) -> String {
+    match name {
+        "Color" => "crate::color::Color".into(),
+        "Padding" => "crate::padding::Padding".into(),
+        "Image" | "Formatted" => format!("crate::expression::{name}"),
+        _ => format!("crate::types::{name}"),
+    }
+}

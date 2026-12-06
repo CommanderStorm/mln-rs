@@ -53,8 +53,8 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::constants::TILE_SIZE_D;
-use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::FillExtrusionPaintProperties;
+use mln_style::layers::{FillExtrusion, FillExtrusionPaint};
 use mln_style::types::LayerBlendType;
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -906,17 +906,13 @@ impl RenderFillExtrusionLayer {
         FillExtrusionPropsUBO {
             color: evaluated
                 .fill_extrusion_color
-                .constant_or(&FillExtrusionPaintProperties::Defaults::fill_extrusion_color())
+                .constant_or(&FillExtrusionPaint::default_fill_extrusion_color())
                 .to_premultiplied(),
             light_color: FillExtrusionBucket::light_color(light),
             pad1: 0.0,
             light_position: FillExtrusionBucket::light_position(light, state),
-            base: evaluated
-                .fill_extrusion_base
-                .constant_or(&FillExtrusionPaintProperties::Defaults::fill_extrusion_base()),
-            height: evaluated
-                .fill_extrusion_height
-                .constant_or(&FillExtrusionPaintProperties::Defaults::fill_extrusion_height()),
+            base: evaluated.fill_extrusion_base.constant_or(&FillExtrusionPaint::default_fill_extrusion_base()),
+            height: evaluated.fill_extrusion_height.constant_or(&FillExtrusionPaint::default_fill_extrusion_height()),
             light_intensity: FillExtrusionBucket::light_intensity(light),
             vertical_gradient: if *evaluated.fill_extrusion_vertical_gradient.uniform() { 1.0 } else { 0.0 },
             opacity,

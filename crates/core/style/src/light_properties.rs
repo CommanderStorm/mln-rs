@@ -3,7 +3,6 @@
 
 use crate::light::Light;
 use crate::property::table::{Properties, PropertyInfo, PropertyTable, PropertyVisitor};
-
 /// The properties, by slot.
 pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     &[
@@ -14,17 +13,41 @@ pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
     ],
     &[0, 2, 3, 1],
 );
-
 impl Properties for Light {
     const TABLE: &'static PropertyTable = &PROPERTIES;
-
     fn visit<V: PropertyVisitor<Self>>(slot: usize, visitor: V) -> Option<V::Output> {
-        Some(match slot {
-            0 => visitor.paint(|s| &s.properties.light_anchor, |s| &mut s.properties.light_anchor),
-            1 => visitor.paint(|s| &s.properties.light_position, |s| &mut s.properties.light_position),
-            2 => visitor.paint(|s| &s.properties.light_color, |s| &mut s.properties.light_color),
-            3 => visitor.paint(|s| &s.properties.light_intensity, |s| &mut s.properties.light_intensity),
-            _ => return None,
-        })
+        Some(
+            match slot {
+                0 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.light_anchor,
+                            |s| &mut s.properties.light_anchor,
+                        )
+                }
+                1 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.light_position,
+                            |s| &mut s.properties.light_position,
+                        )
+                }
+                2 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.light_color,
+                            |s| &mut s.properties.light_color,
+                        )
+                }
+                3 => {
+                    visitor
+                        .paint(
+                            |s| &s.properties.light_intensity,
+                            |s| &mut s.properties.light_intensity,
+                        )
+                }
+                _ => return None,
+            },
+        )
     }
 }
