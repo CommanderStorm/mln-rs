@@ -12,6 +12,8 @@ pub(crate) const HILLSHADE: GlslSource = GlslSource {
     vertex: r"
 
 MLN_LOC(0) out vec2 v_pos;
+// Past 0 on a cap to a pole, whose vertex at the pole has 1.
+MLN_LOC(1) out float v_cap;
 
 void main() {
 #ifndef MLN_GL
@@ -24,12 +26,14 @@ void main() {
 #ifndef MLN_GL
     v_pos.y = 1.0 - v_pos.y;
 #endif
+    v_cap = float(a_pos.y) < GLOBE_POLE_NORTH_Y || float(a_pos.y) > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0;
 }
 ",
     fragment: concat!(
         r"
 
 MLN_LOC(0) in vec2 v_pos;
+MLN_LOC(1) in float v_cap;
 
 ",
         hillshade_shading!(),
@@ -56,6 +60,10 @@ void main() {
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
     vec2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
+    // A cap to a pole has no DEM of its own, so it shades as flat ground.
+    if (v_cap > 0.0) {
+        deriv = vec2(0.0);
+    }
 
     hillshade(deriv, MLN_ELEM(tilePropsVector).exaggeration, num_lights, MLN_ELEM(tilePropsVector).method);
 }

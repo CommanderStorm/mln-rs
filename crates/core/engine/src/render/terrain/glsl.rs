@@ -326,8 +326,9 @@ pub(crate) use crate::terrain_glsl_hillshade_shading as hillshade_shading;
 /// in the colors of the tile's drape. A pole's vertices stand at sea level.
 /// GL stores the drape's rows bottom first, so GL samples it at `1 - v`.
 /// Where the tile's `lightVector` has lights, the drape holds a hillshade's
-/// slopes, premultiplied by its coverage, which the surface shades with them.
-/// The fog of `terrain` covers it.
+/// slopes, premultiplied by its coverage, which the surface shades with them;
+/// a cap to a pole, which has no DEM of its own, shades as flat ground. The
+/// fog of `terrain` covers it.
 pub(crate) const TERRAIN: GlslSource = GlslSource {
     vertex: concat!(
         terrain_props!(),
@@ -338,6 +339,8 @@ MLN_LOC(0) out vec2 v_drape_pos;
 MLN_LOC(1) out highp float v_view_depth;
 // North-to-south position within the tile itself (0..1), for latitude.
 MLN_LOC(2) out float v_tile_y;
+// Past 0 on a cap to a pole, whose vertex at the pole has 1.
+MLN_LOC(3) out float v_cap;
 
 void main() {
     vec2 pos = vec2(a_pos.xy);
@@ -353,6 +356,7 @@ void main() {
 #endif
     v_view_depth = gl_Position.w;
     v_tile_y = tile_pos.y;
+    v_cap = pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0;
 }
 "
     ),
@@ -363,6 +367,7 @@ void main() {
 MLN_LOC(0) in vec2 v_drape_pos;
 MLN_LOC(1) in highp float v_view_depth;
 MLN_LOC(2) in float v_tile_y;
+MLN_LOC(3) in float v_cap;
 
 ",
         hillshade_shading!(),
@@ -378,6 +383,9 @@ void main() {
     // start.
     float latitude = mix(MLN_ELEM(lightVector).latrange.x, MLN_ELEM(lightVector).latrange.y, v_tile_y);
     vec2 deriv = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    if (v_cap > 0.0) {
+        deriv = vec2(0.0);
+    }
     hillshade(deriv, MLN_ELEM(lightVector).exaggeration, num_lights, MLN_ELEM(lightVector).method);
     fragColor = fogged(fragColor * color.a, v_view_depth);
 }

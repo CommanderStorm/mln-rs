@@ -92,6 +92,8 @@ pub(crate) const HILLSHADE: WgslSource = WgslSource {
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) tex_coord: vec2<f32>,
+    // Past 0 on a cap to a pole, whose vertex at the pole has 1.
+    @location(1) cap: f32,
 };
 
 @vertex
@@ -104,6 +106,7 @@ fn main(in: VertexInput) -> VertexOutput {
     var tex = vec2<f32>(f32(in.texture_pos.x), f32(in.texture_pos.y)) / 8192.0;
     tex.y = 1.0 - tex.y;
     out.tex_coord = tex;
+    out.cap = select(0.0, 1.0, pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y);
     return out;
 }
 ",
@@ -113,6 +116,7 @@ fn main(in: VertexInput) -> VertexOutput {
         r"
 struct FragmentInput {
     @location(0) tex_coord: vec2<f32>,
+    @location(1) cap: f32,
 };
 
 @fragment
@@ -129,7 +133,9 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let latitude = (latRange.x - latRange.y) * in.tex_coord.y + latRange.y;
     let scaleFactor = cos(radians(latitude));
 
-    let deriv = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / scaleFactor;
+    let slope = ((pixel.rg - vec2<f32>(128.0 / 255.0)) * 8.0) / scaleFactor;
+    // A cap to a pole has no DEM of its own, so it shades as flat ground.
+    let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
     return hillshade_color(deriv, tileProps);
 }
 "

@@ -239,7 +239,8 @@ pub(crate) use crate::terrain_wgsl_hillshade_shading as hillshade_shading;
 /// `projectionVector`, in the colors of the tile's drape. A pole's vertices
 /// stand at sea level. Where the tile's entry of `lightVector` has lights,
 /// the drape holds a hillshade's slopes, premultiplied by its coverage,
-/// which the surface shades with them. The fog of `terrain` covers it.
+/// which the surface shades with them; a cap to a pole, which has no DEM of
+/// its own, shades as flat ground. The fog of `terrain` covers it.
 pub(crate) const TERRAIN: WgslSource = WgslSource {
     vertex: Some(
         r"
@@ -252,6 +253,8 @@ struct VertexOutput {
     @location(1) view_depth: f32,
     // North-to-south position within the tile itself (0..1), for latitude.
     @location(2) tile_y: f32,
+    // Past 0 on a cap to a pole, whose vertex at the pole has 1.
+    @location(3) cap: f32,
 };
 
 @vertex
@@ -267,6 +270,7 @@ fn main(in: VertexInput) -> VertexOutput {
     out.drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz;
     out.view_depth = out.position.w;
     out.tile_y = tile_pos.y;
+    out.cap = select(0.0, 1.0, pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y);
     return out;
 }
 ",
@@ -278,6 +282,7 @@ struct FragmentInput {
     @location(0) drape_pos: vec2<f32>,
     @location(1) view_depth: f32,
     @location(2) tile_y: f32,
+    @location(3) cap: f32,
 };
 
 @fragment
@@ -290,7 +295,8 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
     let latitude = mix(light.latrange.x, light.latrange.y, in.tile_y);
-    let deriv = ((color.rg / color.a - vec2<f32>(128.0 / 255.0)) * 8.0) / cos(radians(latitude));
+    let slope = ((color.rg / color.a - vec2<f32>(128.0 / 255.0)) * 8.0) / cos(radians(latitude));
+    let deriv = select(slope, vec2<f32>(0.0), in.cap > 0.0);
     return fogged(hillshade_color(deriv, light) * color.a, in.view_depth, terrain);
 }
 "

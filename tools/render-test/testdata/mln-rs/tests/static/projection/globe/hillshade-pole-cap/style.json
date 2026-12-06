@@ -1,0 +1,45 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "The cap to the south pole of a hillshade has no DEM of its own, so it shades as flat ground, not with the slopes of the last row of its tile, here a cliff down to sea level.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    -89
+  ],
+  "zoom": 0,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "local://tiles/cliff-at-south-edge.terrain.png"
+      ],
+      "tileSize": 512,
+      "maxzoom": 0
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem",
+      "paint": {
+        "hillshade-shadow-color": "#000000"
+      }
+    }
+  ]
+}

@@ -271,7 +271,8 @@ pub(crate) use crate::terrain_msl_hillshade_shading as hillshade_shading;
 /// the drape is read.
 /// Where the tile's entry of `lightVector` has lights, the drape holds a
 /// hillshade's slopes, premultiplied by its coverage, which the surface
-/// shades with them. The fog of its `TerrainSurfaceUBO` covers it.
+/// shades with them; a cap to a pole, which has no DEM of its own, shades as
+/// flat ground. The fog of its `TerrainSurfaceUBO` covers it.
 pub(crate) const TERRAIN: MslSource = MslSource {
     vertex_main_function: r"vertexMain",
     fragment_main_function: r"fragmentMain",
@@ -316,6 +317,8 @@ struct FragmentStage {
     float view_depth;
     // North-to-south position within the tile itself (0..1), for latitude.
     float tile_y;
+    // Past 0 on a cap to a pole, whose vertex at the pole has 1.
+    float cap;
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -331,6 +334,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
         .drape_pos = tile_pos * drawable.drape_coords.x + drawable.drape_coords.yz,
         .view_depth = position.w,
         .tile_y = tile_pos.y,
+        .cap = pos.y < GLOBE_POLE_NORTH_Y || pos.y > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0,
     };
 }
 
@@ -343,7 +347,8 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // The tile's latitudes run from its north edge, where the drape's rows
     // start.
     const float latitude = mix(light.latrange.x, light.latrange.y, in.tile_y);
-    const float2 deriv = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    const float2 slope = ((color.rg / color.a - 128.0 / 255.0) * 8.0) / cos(radians(latitude));
+    const float2 deriv = in.cap > 0.0 ? float2(0.0) : slope;
     const float4 shaded = float4(hillshade_color(deriv, light, props)) * color.a;
     return half4(fogged(shaded, in.view_depth, terrain));
 }

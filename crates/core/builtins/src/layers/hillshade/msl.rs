@@ -105,6 +105,8 @@ pub(crate) const HILLSHADE: MslSource = MslSource {
 struct FragmentStage {
     float4 position [[position, invariant]];
     float2 pos;
+    // Past 0 on a cap to a pole, whose vertex at the pole has 1.
+    float cap;
 };
 
 FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_VERTEX_BINDINGS) {
@@ -120,6 +122,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     return {
         .position    = position,
         .pos         = pos,
+        .cap         = vertx.pos.y < GLOBE_POLE_NORTH_Y || vertx.pos.y > GLOBE_POLE_SOUTH_Y ? 1.0 : 0.0,
     };
 }
 
@@ -140,6 +143,10 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     // The derivative is scaled back from [0, 1] texture range to world-space slope
     // Texture range [0, 1] corresponds to slope range [-4, 4]
     float2 deriv = ((pixel.rg - 128.0 / 255.0) * 8.0) / scaleFactor;
+    // A cap to a pole has no DEM of its own, so it shades as flat ground.
+    if (in.cap > 0.0) {
+        deriv = float2(0.0);
+    }
 
     return hillshade_color(deriv, tileProps, props);
 }
