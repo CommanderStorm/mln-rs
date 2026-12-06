@@ -24,7 +24,8 @@ use crate::layers::symbol::placement::collision::{self, LabelRun, PartCollision}
 use crate::layers::symbol::placement::collision_feature::{CollisionBox, CollisionFeature};
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, SymbolHeights, reproject_line_labels,
+    LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, LinePlacerScratch, SymbolHeights,
+    reproject_line_labels,
 };
 
 /// A DEM tile: 16 pixels a side, rising 7 m a pixel eastward and 3 m
@@ -130,11 +131,13 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
         canonical: None,
     };
     let mut vertices = Vec::new();
+    let mut scratch = LinePlacerScratch::default();
     reproject_line_labels(
         &mut vertices,
         std::slice::from_ref(&symbol),
         &pools,
         &LineLabelProjection { projector: &projector, heights, size_binder: &size, translation: Vec2::ZERO, alignment },
+        &mut scratch,
         |_| true,
     );
     let pixels_to_tile_units = unwrapped.pixels_to_tile_units(1.0, zoom);
@@ -203,7 +206,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
     };
     let run = LabelRun { symbol: &symbol, pools: &pools, font_size: 24.0 };
     let mut shapes = Vec::new();
-    collision::place_feature(&index, &part, &feature, &circles, &run, None, &mut shapes);
+    collision::place_feature(&index, &part, &feature, &circles, &run, None, &mut shapes, &mut scratch);
     let placed: Vec<(Vec2, f32)> = shapes
         .iter()
         .filter_map(|shape| match shape {

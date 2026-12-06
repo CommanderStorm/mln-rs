@@ -79,9 +79,9 @@ impl CollisionGroup {
         self.0.unwrap_or(0)
     }
 
-    /// Whether a shape of this group collides with `feature`.
-    fn has(self, feature: &IndexedSubfeature) -> bool {
-        self.0.is_none_or(|group| feature.collision_group_id == group)
+    /// Whether a shape of this group collides with `collision_group_id`.
+    fn matches(self, collision_group_id: u16) -> bool {
+        self.0.is_none_or(|group| collision_group_id == group)
     }
 }
 
@@ -143,6 +143,17 @@ pub struct RetainedQueryData {
     pub feature_sort_order: Option<Arc<Vec<usize>>>,
 }
 
+/// Hot per-shape collision metadata stored inline in `collision_grid`.
+/// Cold query fields live once per inserted item in [`CollisionIndex::features`],
+/// avoiding cloning `IndexedSubfeature` (and its `Arc<str>` fields) for every
+/// collision circle along a line label.
+#[derive(Clone, Copy, Debug)]
+struct PlacedShape {
+    feature: u32,
+    collision_group_id: u16,
+    overlap_mode: Overlap,
+}
+
 /// The shapes a placement places, in viewport pixels plus
 /// [`viewport_padding`](Self::viewport_padding) on each side: one grid that
 /// later shapes collide with, and one of the shapes placed with
@@ -154,8 +165,11 @@ pub struct CollisionIndex {
     size: DVec2,
 
     viewport_padding: f32,
-    collision_grid: Grid<IndexedSubfeature>,
-    ignored_grid: Grid<IndexedSubfeature>,
+    collision_grid: Grid<PlacedShape>,
+    ignored_grid: Grid<u32>,
+    /// One entry per [`insert`](Self::insert) call with at least one shape,
+    /// referenced by index from `collision_grid` and `ignored_grid`.
+    features: Vec<IndexedSubfeature>,
 
     screen_right_boundary: f32,
     screen_bottom_boundary: f32,
@@ -174,8 +188,8 @@ impl CollisionIndex {
 
     /// An empty collision index, as [`new`](Self::new) makes, that reuses
     /// the grids of `previous`, an index placement no longer reads.
-    /// Placement makes one for every placement, and the grids' cells keep
-    /// their allocations while the viewport keeps its size.
+    /// Placement makes one for every placement, and the grids keep their
+    /// allocations across resets.
     pub(crate) fn reusing(view: &View, map_mode: MapMode, previous: Option<CollisionIndex>) -> Self {
         let viewport_padding = find_viewport_padding(view, map_mode);
         let size = view.size();
@@ -185,13 +199,15 @@ impl CollisionIndex {
         let grid_width = width + 2.0 * viewport_padding;
         let grid_height = height + 2.0 * viewport_padding;
         let grid_size = Vec2::new(grid_width, grid_height);
-        let reset = |mut grid: Grid<IndexedSubfeature>| {
-            grid.reset(grid_size, CELL_SIZE);
-            grid
-        };
-        let (collision_grid, ignored_grid) = match previous {
-            Some(previous) => (reset(previous.collision_grid), reset(previous.ignored_grid)),
-            None => (Grid::new(grid_size, CELL_SIZE), Grid::new(grid_size, CELL_SIZE)),
+        let (collision_grid, ignored_grid, features, retained_query_data) = match previous {
+            Some(mut previous) => {
+                previous.collision_grid.reset(grid_size, CELL_SIZE);
+                previous.ignored_grid.reset(grid_size, CELL_SIZE);
+                previous.features.clear();
+                previous.retained_query_data.clear();
+                (previous.collision_grid, previous.ignored_grid, previous.features, previous.retained_query_data)
+            }
+            None => (Grid::new(grid_size, CELL_SIZE), Grid::new(grid_size, CELL_SIZE), Vec::new(), HashMap::default()),
         };
         CollisionIndex {
             view: view.clone(),
@@ -199,11 +215,12 @@ impl CollisionIndex {
             viewport_padding,
             collision_grid,
             ignored_grid,
+            features,
             screen_right_boundary: width + viewport_padding,
             screen_bottom_boundary: height + viewport_padding,
             grid_right_boundary: grid_width,
             grid_bottom_boundary: grid_height,
-            retained_query_data: HashMap::default(),
+            retained_query_data,
         }
     }
 
@@ -270,27 +287,43 @@ impl CollisionIndex {
     #[must_use]
     pub fn collides(&self, shape: &Shape, overlap: Overlap, group: CollisionGroup) -> bool {
         match overlap {
-            Overlap::Never => self.collision_grid.any(shape, |feature| group.has(feature)),
+            Overlap::Never => self.collision_grid.any(shape, |placed| group.matches(placed.collision_group_id)),
             Overlap::Always => false,
-            Overlap::Cooperative => {
-                self.collision_grid.any(shape, |feature| feature.overlap_mode == Overlap::Never && group.has(feature))
-            }
+            Overlap::Cooperative => self
+                .collision_grid
+                .any(shape, |placed| placed.overlap_mode == Overlap::Never && group.matches(placed.collision_group_id)),
         }
     }
 
     /// Inserts `shapes`, which stand for `item`, in `group`.
     #[inline]
     pub fn insert(&mut self, shapes: &[Option<Shape>], item: &Item<'_>, group: CollisionGroup) {
-        let grid = if item.ignore_placement { &mut self.ignored_grid } else { &mut self.collision_grid };
-        for shape in shapes.iter().flatten() {
-            let feature = IndexedSubfeature {
-                bucket_instance_id: item.record,
-                collision_group_id: group.id(),
-                overlap_mode: item.overlap,
-                stands_at: item.stands_at,
-                ..item.feature.clone()
-            };
-            grid.insert(feature, *shape);
+        let mut iter = shapes.iter().flatten();
+        let Some(&first) = iter.next() else {
+            return;
+        };
+        let Ok(feature_idx) = u32::try_from(self.features.len()) else {
+            return;
+        };
+        self.features.push(IndexedSubfeature {
+            bucket_instance_id: item.record,
+            collision_group_id: group.id(),
+            overlap_mode: item.overlap,
+            stands_at: item.stands_at,
+            ..item.feature.clone()
+        });
+        if item.ignore_placement {
+            self.ignored_grid.insert(feature_idx, first);
+            for &shape in iter {
+                self.ignored_grid.insert(feature_idx, shape);
+            }
+        } else {
+            let placed =
+                PlacedShape { feature: feature_idx, collision_group_id: group.id(), overlap_mode: item.overlap };
+            self.collision_grid.insert(placed, first);
+            for &shape in iter {
+                self.collision_grid.insert(placed, shape);
+            }
         }
     }
 
@@ -337,7 +370,11 @@ impl CollisionIndex {
         }
         let envelope = Shape::Box(envelope);
 
-        let features = self.collision_grid.query(&envelope).chain(self.ignored_grid.query(&envelope));
+        let features = self
+            .collision_grid
+            .query(&envelope)
+            .map(|(placed, shape)| (&self.features[placed.feature as usize], shape))
+            .chain(self.ignored_grid.query(&envelope).map(|(&idx, shape)| (&self.features[idx as usize], shape)));
         let mut seen_buckets: HashMap<u32, HashSet<usize>> = HashMap::default();
         for (feature, shape) in features {
             // Skip already seen features.
@@ -445,5 +482,42 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(groups.get("a"), a);
         assert_eq!(CollisionGroups::new(true).get("a"), ALL);
+    }
+
+    #[test]
+    fn multi_shape_insert_shares_one_feature_entry_and_queries_both_grids() {
+        let mut index = collision_index();
+        let f1 = IndexedSubfeature { index: 7, ..feature() };
+        let shapes = [
+            Some(Shape::Circle { center: Vec2::new(150.0, 150.0), radius: 10.0 }),
+            None,
+            Some(Shape::Circle { center: Vec2::new(180.0, 150.0), radius: 10.0 }),
+        ];
+        index.insert(
+            &shapes,
+            &Item { feature: &f1, record: 1, overlap: Overlap::Never, ignore_placement: false, stands_at: None },
+            ALL,
+        );
+        assert_eq!(index.features.len(), 1);
+
+        let f2 = IndexedSubfeature { index: 9, ..feature() };
+        let ignored = [Some(Shape::Box(Aabb::new(Vec2::new(145.0, 145.0), Vec2::new(155.0, 155.0))))];
+        index.insert(
+            &ignored,
+            &Item { feature: &f2, record: 2, overlap: Overlap::Never, ignore_placement: true, stands_at: None },
+            ALL,
+        );
+        assert_eq!(index.features.len(), 2);
+
+        let pad = f64::from(index.viewport_padding());
+        let query = [
+            ScreenCoordinate::new(140.0 - pad, 140.0 - pad),
+            ScreenCoordinate::new(190.0 - pad, 140.0 - pad),
+            ScreenCoordinate::new(190.0 - pad, 160.0 - pad),
+            ScreenCoordinate::new(140.0 - pad, 160.0 - pad),
+        ];
+        let found = index.query_rendered(&query, |_| true);
+        assert_eq!(found.get(&1).map(|v| v.iter().map(|f| f.index).collect::<Vec<_>>()), Some(vec![7]));
+        assert_eq!(found.get(&2).map(|v| v.iter().map(|f| f.index).collect::<Vec<_>>()), Some(vec![9]));
     }
 }

@@ -364,36 +364,60 @@ enum Unplaced {
     UseVertical,
 }
 
-/// Places line labels' glyphs in one label plane, keeping a buffer for the
-/// projections of each label's line.
-pub(crate) struct LinePlacer<'a> {
-    label_plane: &'a LabelPlaneProjector<'a>,
+/// One non-truncated segment along a line label's walk from its anchor in the
+/// label plane.
+#[derive(Clone, Copy)]
+struct WalkStep {
+    prev: Vec2,
+    current: Vec2,
+    prev_vertex: Option<usize>,
+    current_vertex: Option<usize>,
+    distance_to_prev: f32,
+    segment_length: f32,
+}
+
+/// Reusable scratch buffers for [`LinePlacer`], kept across labels and frames.
+#[derive(Default)]
+pub(crate) struct LinePlacerScratch {
     projections: Vec<Option<ProjectedPoint>>,
     /// The heights of the ground under each vertex of the line, as the walk
     /// reaches them; none where the labels don't stand on the ground.
     heights: Vec<Option<f32>>,
+    forward_steps: Vec<WalkStep>,
+    backward_steps: Vec<WalkStep>,
 }
 
-impl<'a> LinePlacer<'a> {
+/// Places line labels' glyphs in one label plane, keeping a buffer for the
+/// projections of each label's line.
+pub(crate) struct LinePlacer<'a, 's> {
+    label_plane: &'a LabelPlaneProjector<'a>,
+    scratch: &'s mut LinePlacerScratch,
+}
+
+impl<'a, 's> LinePlacer<'a, 's> {
     #[must_use]
-    pub(crate) fn new(label_plane: &'a LabelPlaneProjector<'a>) -> Self {
-        LinePlacer { label_plane, projections: Vec::new(), heights: Vec::new() }
+    pub(crate) fn new(label_plane: &'a LabelPlaneProjector<'a>, scratch: &'s mut LinePlacerScratch) -> Self {
+        LinePlacer { label_plane, scratch }
     }
 
     /// Starts placing `label`, its glyphs `font_size` pixels in the label
     /// plane.
     pub(crate) fn begin(&mut self, label: LineLabel<'a>, font_size: f32) -> LabelPlacer<'_, 'a> {
-        self.projections.clear();
-        self.projections.resize(label.line.len(), None);
-        self.heights.clear();
+        self.scratch.projections.clear();
+        self.scratch.projections.resize(label.line.len(), None);
+        self.scratch.heights.clear();
         if self.label_plane.heights.on_ground() {
-            self.heights.resize(label.line.len(), None);
+            self.scratch.heights.resize(label.line.len(), None);
         }
+        self.scratch.forward_steps.clear();
+        self.scratch.backward_steps.clear();
         let font_scale = font_size / ONE_EM;
         LabelPlacer {
             label_plane: self.label_plane,
-            projections: &mut self.projections,
-            heights: &mut self.heights,
+            projections: &mut self.scratch.projections,
+            heights: &mut self.scratch.heights,
+            forward_steps: &mut self.scratch.forward_steps,
+            backward_steps: &mut self.scratch.backward_steps,
             anchor_height: self.label_plane.elevation(label.anchor),
             occluded: false,
             anchor: self.label_plane.project(label.anchor).point,
@@ -411,6 +435,8 @@ pub(crate) struct LabelPlacer<'s, 'a> {
     projections: &'s mut [Option<ProjectedPoint>],
     /// The heights of the ground under the line's vertices, and its anchor.
     heights: &'s mut [Option<f32>],
+    forward_steps: &'s mut Vec<WalkStep>,
+    backward_steps: &'s mut Vec<WalkStep>,
     anchor_height: f32,
     /// Whether any vertex projected so far is behind the globe's horizon.
     occluded: bool,
@@ -457,15 +483,6 @@ impl LabelPlacer<'_, '_> {
         prev_height
     }
 
-    fn project_vertex(&mut self, index: usize) -> ProjectedPoint {
-        let (label_plane, line, occluded) = (self.label_plane, self.label.line, &mut self.occluded);
-        *self.projections[index].get_or_insert_with(|| {
-            let projected = label_plane.project(tile_point(line[index]));
-            *occluded |= projected.occluded;
-            projected
-        })
-    }
-
     /// The glyph `glyph_offset` (in units of a `ONE_EM` font) along the
     /// line from the anchor, or `None` where the line ends first. A flipped
     /// label reads against the line's direction.
@@ -476,52 +493,112 @@ impl LabelPlacer<'_, '_> {
         let angle_offset = if flip { PI } else { 0.0 } + if forward { 0.0 } else { PI };
         let distance = offset.abs();
 
-        let segment = self.label.segment;
-        let line_len = self.label.line.len();
-        let first = if forward { segment + 1 } else { segment };
-        let mut vertices = iter::successors(Some(first), |&i| if forward { Some(i + 1) } else { i.checked_sub(1) })
-            .take_while(|&i| i < line_len);
-
-        // The walk goes along the line in the label plane from `prev` to
-        // `current`, until the segment between them reaches the glyph. A
-        // vertex is `None` when it's the anchor.
-        let (mut prev, mut current) = (self.anchor, self.anchor);
-        let mut current_tile = self.label.anchor;
-        let (mut prev_vertex, mut current_vertex) = (None, None);
-        let mut distance_to_prev = 0.0;
-        let mut segment_length = 0.0;
-        while distance_to_prev + segment_length <= distance {
-            let index = vertices.next()?;
-            let prev_tile = current_tile;
-            (prev, prev_vertex) = (current, current_vertex);
-            (current_tile, current_vertex) = (tile_point(self.label.line[index]), Some(index));
-            distance_to_prev += segment_length;
-
-            let projected = self.project_vertex(index);
-            current = if projected.camera_distance > 0.0 {
-                projected.point
+        let step = {
+            let steps = if forward { &mut *self.forward_steps } else { &mut *self.backward_steps };
+            if let Some(&last) = steps.last()
+                && last.distance_to_prev + last.segment_length > distance
+            {
+                let idx = steps.partition_point(|s| s.distance_to_prev + s.segment_length <= distance);
+                *steps.get(idx)?
             } else {
-                // Behind the camera, the vertex has no projection. A point
-                // far enough along the segment for the glyph stands in.
-                project_truncated_segment(prev_tile, current_tile, prev, distance - distance_to_prev + 1.0, |p| {
-                    self.label_plane.project(p).point
-                })
-            };
-            segment_length = prev.distance(current);
-        }
+                let segment = self.label.segment;
+                let line_len = self.label.line.len();
+                let (
+                    mut prev,
+                    mut current,
+                    mut current_tile,
+                    mut prev_vertex,
+                    mut current_vertex,
+                    mut distance_to_prev,
+                    mut segment_length,
+                    mut next_vertex,
+                ) = if let Some(&last) = steps.last() {
+                    let idx = last.current_vertex?;
+                    let next = if forward { (idx + 1 < line_len).then_some(idx + 1) } else { idx.checked_sub(1) };
+                    (
+                        last.prev,
+                        last.current,
+                        tile_point(self.label.line[idx]),
+                        last.prev_vertex,
+                        last.current_vertex,
+                        last.distance_to_prev,
+                        last.segment_length,
+                        next,
+                    )
+                } else {
+                    let first = if forward { segment + 1 } else { segment };
+                    (
+                        self.anchor,
+                        self.anchor,
+                        self.label.anchor,
+                        None,
+                        None,
+                        0.0,
+                        0.0,
+                        (first < line_len).then_some(first),
+                    )
+                };
 
-        let along_segment = distance - distance_to_prev;
-        let direction = current - prev;
+                // Once a vertex is behind the camera, its truncated endpoint
+                // depends on `distance` and must not be reused for other glyphs.
+                let mut cacheable = true;
+                while distance_to_prev + segment_length <= distance {
+                    let index = next_vertex?;
+                    next_vertex =
+                        if forward { (index + 1 < line_len).then_some(index + 1) } else { index.checked_sub(1) };
+                    let prev_tile = current_tile;
+                    (prev, prev_vertex) = (current, current_vertex);
+                    (current_tile, current_vertex) = (tile_point(self.label.line[index]), Some(index));
+                    distance_to_prev += segment_length;
+
+                    let (label_plane, line, occluded) = (self.label_plane, self.label.line, &mut self.occluded);
+                    let projected = *self.projections[index].get_or_insert_with(|| {
+                        let projected = label_plane.project(tile_point(line[index]));
+                        *occluded |= projected.occluded;
+                        projected
+                    });
+                    current = if projected.camera_distance > 0.0 {
+                        projected.point
+                    } else {
+                        cacheable = false;
+                        // Behind the camera, the vertex has no projection. A point
+                        // far enough along the segment for the glyph stands in.
+                        project_truncated_segment(
+                            prev_tile,
+                            current_tile,
+                            prev,
+                            distance - distance_to_prev + 1.0,
+                            |p| self.label_plane.project(p).point,
+                        )
+                    };
+                    segment_length = prev.distance(current);
+                    if cacheable {
+                        steps.push(WalkStep {
+                            prev,
+                            current,
+                            prev_vertex,
+                            current_vertex,
+                            distance_to_prev,
+                            segment_length,
+                        });
+                    }
+                }
+                WalkStep { prev, current, prev_vertex, current_vertex, distance_to_prev, segment_length }
+            }
+        };
+
+        let along_segment = distance - step.distance_to_prev;
+        let direction = step.current - step.prev;
         let side = if forward { self.line_offset.y } else { -self.line_offset.y };
-        let t = along_segment / segment_length;
-        let point = prev + direction * t + direction.perp() * (side / segment_length);
+        let t = along_segment / step.segment_length;
+        let point = step.prev + direction * t + direction.perp() * (side / step.segment_length);
         let tile_distance = |vertex: Option<usize>| {
             vertex.map_or(0.0, |i| self.label.tile_distances.get(i).copied().unwrap_or_default())
         };
-        let prev_tile_distance = tile_distance(prev_vertex);
+        let prev_tile_distance = tile_distance(step.prev_vertex);
         // Where the glyph is along the line, at the fraction of its segment
         // it is in the label plane, which the path's height follows.
-        let along_line = prev_tile_distance + (tile_distance(current_vertex) - prev_tile_distance) * t;
+        let along_line = prev_tile_distance + (tile_distance(step.current_vertex) - prev_tile_distance) * t;
         Some(PlacedGlyph {
             point,
             height: self.line_height(if forward { along_line } else { -along_line }),
@@ -687,6 +764,7 @@ pub(crate) fn reproject_line_labels(
     symbols: &[PlacedSymbol],
     pools: &PlacedSymbolPools,
     projection: &LineLabelProjection<'_>,
+    scratch: &mut LinePlacerScratch,
     follows_line: impl Fn(usize) -> bool,
 ) {
     let LineLabelProjection { projector: tile_projector, heights, size_binder, translation, alignment } = *projection;
@@ -707,7 +785,7 @@ pub(crate) fn reproject_line_labels(
         pixels_to_tile_units,
         translation,
     );
-    let mut placer = LinePlacer::new(&label_plane);
+    let mut placer = LinePlacer::new(&label_plane, scratch);
 
     vertices.clear();
     // A label's vertical glyphs come right after its horizontal ones, and
@@ -787,8 +865,8 @@ mod tests {
     use mln_style::tile_id::CanonicalTileID;
 
     use super::{
-        LineLabelAlignment, LineLabelProjection, PlacedSymbol, PlacedSymbolPools, SymbolHeights, SymbolSizeBinder,
-        WritingMode, reproject_line_labels,
+        LineLabelAlignment, LineLabelProjection, LinePlacerScratch, PlacedSymbol, PlacedSymbolPools, SymbolHeights,
+        SymbolSizeBinder, WritingMode, reproject_line_labels,
     };
     use crate::layers::symbol::pool::PoolRange;
 
@@ -849,6 +927,7 @@ mod tests {
             canonical: None,
         };
         let mut vertices = Vec::new();
+        let mut scratch = LinePlacerScratch::default();
         reproject_line_labels(
             &mut vertices,
             std::slice::from_ref(&symbol),
@@ -860,6 +939,7 @@ mod tests {
                 translation: Vec2::ZERO,
                 alignment,
             },
+            &mut scratch,
             |_| true,
         );
         let glyphs: Vec<Vec2> =
@@ -910,6 +990,7 @@ mod tests {
             canonical: None,
         };
         let mut vertices = Vec::new();
+        let mut scratch = LinePlacerScratch::default();
         reproject_line_labels(
             &mut vertices,
             std::slice::from_ref(&symbol),
@@ -921,6 +1002,7 @@ mod tests {
                 translation: Vec2::ZERO,
                 alignment,
             },
+            &mut scratch,
             |_| true,
         );
         assert!(vertices.iter().all(|v| !v.a1[0].is_finite() && !v.a1[1].is_finite()), "glyphs should be hidden");

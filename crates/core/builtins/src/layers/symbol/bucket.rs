@@ -360,6 +360,11 @@ pub(crate) struct Buffer {
     /// otherwise, where the layout vertices' offsets are the heights.
     #[wire(skip)]
     pub(crate) elevation_attribute_data: Vec<f32>,
+    /// Whether every placed symbol in this buffer was hidden on the last
+    /// opacity update. Lets moving frames skip redundant line-label
+    /// reprojection and dynamic buffer uploads when nothing is visible.
+    #[wire(skip)]
+    pub(crate) all_hidden: bool,
     /// The triangles of the quads, but those of icons that rotate with the
     /// map.
     pub(crate) triangles: Triangles,

@@ -14,7 +14,8 @@ use super::collision_feature::{CollisionBox, CollisionFeature};
 use super::context::PlacementContext;
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools};
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabel, LinePlacer, PlacedGlyph, SymbolHeights, TileDistance, tile_skew_vectors,
+    LabelPlaneProjector, LineLabel, LinePlacer, LinePlacerScratch, PlacedGlyph, SymbolHeights, TileDistance,
+    tile_skew_vectors,
 };
 
 /// A box's edges: [x1, y1, x2, y2].
@@ -225,6 +226,10 @@ pub(crate) fn intersects_tile_edges(
 /// Places `feature`, whose boxes are `boxes`, as `part` collides, and
 /// writes its projected boxes to `projected_boxes`. `shift` is a variable
 /// anchor's offset; a line label lays out along `run`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "takes the index, collision context, feature, boxes, run, shift, and reusable scratch"
+)]
 pub(crate) fn place_feature(
     index: &CollisionIndex,
     part: &PartCollision<'_>,
@@ -233,10 +238,11 @@ pub(crate) fn place_feature(
     run: &LabelRun<'_>,
     shift: Option<Vec2>,
     projected_boxes: &mut Vec<Option<Shape>>,
+    line_placer: &mut LinePlacerScratch,
 ) -> PlacedFeatureResult {
     debug_assert_eq!(projected_boxes.as_slice(), []);
     if feature.along_line {
-        return place_line_feature(index, part, boxes, run, projected_boxes);
+        return place_line_feature(index, part, boxes, run, projected_boxes, line_placer);
     }
     let Some(box_) = boxes.first() else {
         return PlacedFeatureResult::default();
@@ -287,6 +293,7 @@ fn place_line_feature(
     boxes: &[CollisionBox],
     run: &LabelRun<'_>,
     projected_boxes: &mut Vec<Option<Shape>>,
+    line_placer: &mut LinePlacerScratch,
 ) -> PlacedFeatureResult {
     let symbol = run.symbol;
     let tile_unit_anchor_point = symbol.anchor_point;
@@ -323,7 +330,7 @@ fn place_line_feature(
     } else {
         run.font_size
     };
-    let mut placer = LinePlacer::new(part.label_plane);
+    let mut placer = LinePlacer::new(part.label_plane, line_placer);
     let mut label = placer.begin(LineLabel::new(symbol, run.pools), font_size);
     let first_and_last_glyph = label.first_and_last_glyph(false);
 
@@ -711,14 +718,16 @@ mod tests {
                 along_line: false,
             };
             let mut projected_boxes = Vec::new();
-            let result = place_feature(&index, &part, &feature, &boxes, &run, None, &mut projected_boxes);
+            let mut scratch = LinePlacerScratch::default();
+            let result = place_feature(&index, &part, &feature, &boxes, &run, None, &mut projected_boxes, &mut scratch);
             assert!(!result.placed, "{label}: viewport symbol must not place");
             assert!(result.occluded, "{label}: viewport symbol must be occluded even for Overlap::Always");
             assert!(projected_boxes.is_empty(), "{label}: no collision box should be reserved");
 
             let line_feature = CollisionFeature { along_line: true, ..feature };
             let mut line_boxes = Vec::new();
-            let line_result = place_feature(&index, &part, &line_feature, &boxes, &run, None, &mut line_boxes);
+            let line_result =
+                place_feature(&index, &part, &line_feature, &boxes, &run, None, &mut line_boxes, &mut scratch);
             assert!(!line_result.placed, "{label}: line symbol must not place");
             assert!(line_result.occluded, "{label}: line anchor must be occluded");
         }

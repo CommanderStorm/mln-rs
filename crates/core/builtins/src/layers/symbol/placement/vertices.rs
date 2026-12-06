@@ -19,8 +19,8 @@ use super::{BucketPlacementData, JointOpacityState, PlacedTile, SymbolTranslate,
 use crate::layers::symbol::bucket::{Buffer, SymbolBucket, SymbolBucketState, icons_pitch_with_map};
 use crate::layers::symbol::instance::{Justification, SymbolInstance, TextPart};
 use crate::layers::symbol::projection::{
-    LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, SymbolHeights, add_dynamic_attributes,
-    evaluate_size_for_feature, hide_glyphs, reproject_line_labels, tile_skew_vectors,
+    LabelPlaneProjector, LineLabelAlignment, LineLabelProjection, LinePlacerScratch, SymbolHeights,
+    add_dynamic_attributes, evaluate_size_for_feature, hide_glyphs, reproject_line_labels, tile_skew_vectors,
 };
 
 /// Appends `n` copies of `value` to `v`.
@@ -35,6 +35,7 @@ pub(super) struct Shown<'a> {
     pub(super) symbols: &'a Symbols,
     pub(super) ground: Option<&'a TerrainElevation>,
     pub(super) stamps: UpdateStamps,
+    pub(super) line_placer: &'a mut LinePlacerScratch,
 }
 
 /// Tells the updates apart by what a bucket's dynamic positions are laid
@@ -46,32 +47,27 @@ pub(crate) struct PositionsInputs {
     /// which hide symbols and follow the placements and the cross-tile
     /// ids, and the placements dropped.
     placement: u64,
-    /// Counts the views the updates had, and holds the last.
+    /// Counts the `(view, ground_id)` pairs the updates had, and holds the
+    /// last.
     view: u64,
     last_view: Option<View>,
+    last_ground: Option<u64>,
 }
 
 impl PositionsInputs {
     /// The stamps of an update at `view`, which updates the buckets'
-    /// opacities where `opacities` says, of symbols that stand on the
-    /// ground where `on_ground` says.
-    pub(crate) fn update(&mut self, opacities: bool, view: &View, on_ground: bool) -> UpdateStamps {
+    /// opacities where `opacities` says, on the terrain surface `ground`
+    /// (by its [`TerrainElevation::id`]).
+    pub(crate) fn update(&mut self, opacities: bool, view: &View, ground: Option<u64>) -> UpdateStamps {
         if opacities {
             self.forget_placement();
         }
-        let view = if on_ground {
-            // The ground changes as its tiles load, under the same view, and
-            // the positions over it don't tell.
-            self.last_view = None;
-            None
-        } else {
-            if self.last_view.as_ref() != Some(view) {
-                self.view = self.view.wrapping_add(1);
-                self.last_view = Some(view.clone());
-            }
-            Some(self.view)
-        };
-        UpdateStamps { placement: self.placement, view }
+        if self.last_view.as_ref() != Some(view) || self.last_ground != ground {
+            self.view = self.view.wrapping_add(1);
+            self.last_view = Some(view.clone());
+            self.last_ground = ground;
+        }
+        UpdateStamps { placement: self.placement, view: self.view }
     }
 
     /// Notes that what placement shows changed, as when it drops its
@@ -82,12 +78,11 @@ impl PositionsInputs {
 }
 
 /// What one update lays out positions from ([`PositionsInputs`]): what
-/// placement shows, and the view, unless positions that follow it can't be
-/// kept, as over terrain.
+/// placement shows, and the `(view, ground)` revision.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct UpdateStamps {
     placement: u64,
-    view: Option<u64>,
+    view: u64,
 }
 
 /// What a bucket's dynamic positions, the leader's or a layer's own, were
@@ -172,6 +167,7 @@ impl Shown<'_> {
         for buffer in [&mut state.text, &mut state.icon, &mut state.sdf_icon] {
             buffer.opacity_attribute_data.clear();
             buffer.elevation_attribute_data.clear();
+            buffer.all_hidden = true;
         }
         let heights = SymbolHeights::new(self.ground, data.tile.id, layout);
 
@@ -217,7 +213,7 @@ impl Shown<'_> {
     /// ID, lays out that layer's own positions, which it needs only at
     /// another translation than the leader's.
     pub(crate) fn update_bucket_positions(
-        &self,
+        &mut self,
         bucket: &mut SymbolBucket,
         view: &View,
         tile: &PlacedTile,
@@ -252,35 +248,32 @@ impl Shown<'_> {
         // placement shows; the others follow the camera too.
         let follows_view = along_line || has_variable_anchors;
         let cross_tile_ids_revision = state.cross_tile_ids_revision;
-        let stamp = match self.stamps.view {
-            Some(view) if follows_view => Some(PositionsStamp {
-                placement: self.stamps.placement,
-                cross_tile_ids_revision,
-                view: Some((view, *tile, [text_translation, icon_translation])),
-            }),
-            None if follows_view => None,
-            _ => Some(PositionsStamp { placement: self.stamps.placement, cross_tile_ids_revision, view: None }),
+        let stamp = PositionsStamp {
+            placement: self.stamps.placement,
+            cross_tile_ids_revision,
+            view: follows_view.then_some((self.stamps.view, *tile, [text_translation, icon_translation])),
         };
         let laid_out_from = match layer_id {
             None => state.positions_stamp,
             Some(layer_id) => state.layer_positions_stamps.get(layer_id).copied(),
         };
-        if stamp.is_some() && laid_out_from == stamp {
+        if laid_out_from == Some(stamp) {
             return false;
         }
-        let laid_out = self.lay_out_positions(bucket, view, tile, layer_id, [text_translation, icon_translation]);
+        let same_placement = laid_out_from.is_some_and(|prev| {
+            prev.placement == stamp.placement && prev.cross_tile_ids_revision == stamp.cross_tile_ids_revision
+        });
+        let laid_out =
+            self.lay_out_positions(bucket, view, tile, layer_id, [text_translation, icon_translation], same_placement);
         let state = &mut bucket.state;
-        match (layer_id, stamp) {
-            (None, stamp) => state.positions_stamp = stamp,
-            (Some(layer_id), Some(stamp)) => match state.layer_positions_stamps.get_mut(layer_id) {
+        match layer_id {
+            None => state.positions_stamp = Some(stamp),
+            Some(layer_id) => match state.layer_positions_stamps.get_mut(layer_id) {
                 Some(laid_out_from) => *laid_out_from = stamp,
                 None => {
                     state.layer_positions_stamps.insert(layer_id.to_owned(), stamp);
                 }
             },
-            (Some(layer_id), None) => {
-                state.layer_positions_stamps.remove(layer_id);
-            }
         }
         laid_out
     }
@@ -288,12 +281,13 @@ impl Shown<'_> {
     /// [`update_bucket_positions`](Self::update_bucket_positions)' layout,
     /// at the text's and the icons' translations in tile units.
     fn lay_out_positions(
-        &self,
+        &mut self,
         bucket: &mut SymbolBucket,
         view: &View,
         tile: &PlacedTile,
         layer_id: Option<&str>,
         [text_translation, icon_translation]: [Vec2; 2],
+        same_placement: bool,
     ) -> bool {
         let layout = &*bucket.layout;
         let along_line = *layout.symbol_placement.uniform() != mln_style::types::SymbolPlacementType::Point;
@@ -315,6 +309,9 @@ impl Shown<'_> {
                 if buffer.map_triangles.segments.is_empty() {
                     continue;
                 }
+                if same_placement && buffer.all_hidden && buffer.triangles.segments.is_empty() {
+                    continue;
+                }
                 // The runs that follow their lines, where not all of them do.
                 let mut follows = Vec::new();
                 if !buffer.triangles.segments.is_empty() {
@@ -334,13 +331,16 @@ impl Shown<'_> {
                     translation: icon_translation,
                     alignment,
                 };
-                reproject_line_labels(positions, runs, pools, &projection, |run| {
+                reproject_line_labels(positions, runs, pools, &projection, self.line_placer, |run| {
                     follows.get(run).is_none_or(|&follows| follows)
                 });
                 laid_out = true;
             }
             let rotation_alignment = *layout.text_rotation_alignment.uniform();
-            if has_text && rotation_alignment != TextRotationAlignmentType::Viewport {
+            if has_text
+                && rotation_alignment != TextRotationAlignmentType::Viewport
+                && !(same_placement && bucket.state.text.all_hidden)
+            {
                 let (positions, runs, pools) = bucket.state.text.positions_and_symbols(layer_id);
                 let projection = LineLabelProjection {
                     projector: &tile_projector,
@@ -353,7 +353,7 @@ impl Shown<'_> {
                         keep_upright: *layout.text_keep_upright.uniform(),
                     },
                 };
-                reproject_line_labels(positions, runs, pools, &projection, |_| true);
+                reproject_line_labels(positions, runs, pools, &projection, self.line_placer, |_| true);
                 laid_out = true;
             }
             laid_out
@@ -586,6 +586,9 @@ fn set_run_opacity(
     let run = &mut buffer.placed_symbols[run];
     let changed = run.hidden != hidden;
     run.hidden = hidden;
+    if !hidden {
+        buffer.all_hidden = false;
+    }
     let vertices = 4 * run.glyph_offsets.len();
     extend(&mut buffer.opacity_attribute_data, vertices, vertex);
     if heights.on_ground() {
@@ -657,12 +660,13 @@ mod tests {
         inputs: PositionsInputs,
         symbols: Symbols,
         bucket: SymbolBucket,
+        line_placer: LinePlacerScratch,
     }
 
     impl Frames {
-        fn update(&mut self, opacities: bool, view: &View, on_ground: bool) -> bool {
-            let stamps = self.inputs.update(opacities, view, on_ground);
-            let shown = Shown { symbols: &self.symbols, ground: None, stamps };
+        fn update(&mut self, opacities: bool, view: &View, ground: Option<u64>) -> bool {
+            let stamps = self.inputs.update(opacities, view, ground);
+            let mut shown = Shown { symbols: &self.symbols, ground: None, stamps, line_placer: &mut self.line_placer };
             let id = OverscaledTileID::with_zxy(6, 0, 6, 18, 24);
             let tile = PlacedTile {
                 id: id.to_unwrapped(),
@@ -678,39 +682,53 @@ mod tests {
 
     #[test]
     fn upright_labels_lay_out_again_only_when_placement_changes() {
-        let mut frames =
-            Frames { inputs: PositionsInputs::default(), symbols: Symbols::default(), bucket: bucket(false) };
+        let mut frames = Frames {
+            inputs: PositionsInputs::default(),
+            symbols: Symbols::default(),
+            bucket: bucket(false),
+            line_placer: LinePlacerScratch::default(),
+        };
         let (here, there) = (view_at(-76.0), view_at(-75.0));
-        assert!(frames.update(false, &here, false), "the first frame");
-        assert!(!frames.update(false, &here, false), "a frame that changes nothing");
-        assert!(!frames.update(false, &there, false), "a pan, which upright labels don't follow");
-        assert!(!frames.update(false, &there, true), "terrain, which upright labels don't stand on");
-        assert!(frames.update(true, &there, false), "an opacity update");
-        assert!(!frames.update(false, &there, false));
+        assert!(frames.update(false, &here, None), "the first frame");
+        assert!(!frames.update(false, &here, None), "a frame that changes nothing");
+        assert!(!frames.update(false, &there, None), "a pan, which upright labels don't follow");
+        assert!(!frames.update(false, &there, Some(1)), "terrain, which upright labels don't stand on");
+        assert!(frames.update(true, &there, None), "an opacity update");
+        assert!(!frames.update(false, &there, None));
         frames.bucket.state.cross_tile_ids_revision = frames.bucket.state.cross_tile_ids_revision.wrapping_add(1);
-        assert!(frames.update(false, &there, false), "a bucket cross-tile id revision change");
-        assert!(!frames.update(false, &there, false));
+        assert!(frames.update(false, &there, None), "a bucket cross-tile id revision change");
+        assert!(!frames.update(false, &there, None));
 
-        let mut frames =
-            Frames { inputs: PositionsInputs::default(), symbols: Symbols::default(), bucket: bucket(false) };
-        assert!(frames.update(false, &here, false));
+        let mut frames = Frames {
+            inputs: PositionsInputs::default(),
+            symbols: Symbols::default(),
+            bucket: bucket(false),
+            line_placer: LinePlacerScratch::default(),
+        };
+        assert!(frames.update(false, &here, None));
         frames.inputs.forget_placement();
-        assert!(frames.update(false, &here, false), "a placement dropped");
+        assert!(frames.update(false, &here, None), "a placement dropped");
     }
 
     #[test]
-    fn line_labels_lay_out_again_whenever_the_view_or_placement_changes() {
-        let mut frames =
-            Frames { inputs: PositionsInputs::default(), symbols: Symbols::default(), bucket: bucket(true) };
+    fn line_labels_lay_out_again_whenever_the_view_ground_or_placement_changes() {
+        let mut frames = Frames {
+            inputs: PositionsInputs::default(),
+            symbols: Symbols::default(),
+            bucket: bucket(true),
+            line_placer: LinePlacerScratch::default(),
+        };
         let (here, there) = (view_at(-76.0), view_at(-75.0));
-        assert!(frames.update(false, &here, false), "the first frame");
-        assert!(!frames.update(false, &here, false), "a frame that changes nothing");
-        assert!(frames.update(false, &there, false), "a pan");
-        assert!(!frames.update(false, &there, false));
-        assert!(frames.update(true, &there, false), "an opacity update");
-        assert!(frames.update(false, &there, true), "terrain, whose ground can change under one view");
-        assert!(frames.update(false, &there, true));
-        assert!(frames.update(false, &there, false), "the terrain gone");
-        assert!(!frames.update(false, &there, false));
+        assert!(frames.update(false, &here, None), "the first frame");
+        assert!(!frames.update(false, &here, None), "a frame that changes nothing");
+        assert!(frames.update(false, &there, None), "a pan");
+        assert!(!frames.update(false, &there, None));
+        assert!(frames.update(true, &there, None), "an opacity update");
+        assert!(frames.update(false, &there, Some(1)), "terrain appeared");
+        assert!(!frames.update(false, &there, Some(1)), "stationary on the same terrain surface");
+        assert!(frames.update(false, &there, Some(2)), "a new terrain surface under the same view");
+        assert!(!frames.update(false, &there, Some(2)));
+        assert!(frames.update(false, &there, None), "the terrain gone");
+        assert!(!frames.update(false, &there, None));
     }
 }

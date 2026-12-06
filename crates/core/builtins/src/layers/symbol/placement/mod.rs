@@ -49,6 +49,7 @@ use self::vertices::{PositionsInputs, Shown};
 use crate::layers::symbol::bucket::{SortKeyRange, SymbolBucket};
 use crate::layers::symbol::instance::SymbolInstance;
 use crate::layers::symbol::layer::RenderSymbolLayer;
+use crate::layers::symbol::projection::LinePlacerScratch;
 
 /// The opacity of a symbol's text or icon, and whether it fades in or out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -442,6 +443,9 @@ pub(crate) struct Run {
     /// symbols for their allocations.
     text_boxes: Vec<Option<Shape>>,
     icon_boxes: Vec<Option<Shape>>,
+    /// Scratch buffers for [`LinePlacer`](crate::layers::symbol::projection::LinePlacer),
+    /// reused across every line symbol in a placement run.
+    line_placer: LinePlacerScratch,
 }
 
 /// A placement placing: what it keeps, and the engine's index, records and
@@ -479,6 +483,9 @@ pub(crate) struct SymbolPlacement {
     /// What the updates lay the buckets' positions out from: what
     /// placement shows, and the view.
     positions_inputs: PositionsInputs,
+    /// Scratch buffers for [`reproject_line_labels`](crate::layers::symbol::projection::reproject_line_labels),
+    /// reused across buckets and frames.
+    line_placer: LinePlacerScratch,
 }
 
 impl SymbolPlacement {
@@ -506,11 +513,40 @@ impl SymbolPlacement {
         layer
     }
 
-    /// The buckets placement places from: of `layers`, bottom to top,
-    /// those of `buckets`, topmost layer first.
-    fn collect_buckets(&mut self, layers: &[PlacingLayer], buckets: &dyn LaidBuckets) {
-        self.buckets.clear();
+    /// Whether the frame's buckets to place match those of the last committed
+    /// placement, without cloning [`BucketPlacementData`] on non-placement
+    /// frames.
+    fn buckets_unchanged(&self, layers: &[PlacingLayer], buckets: &dyn LaidBuckets) -> bool {
+        let Some(placed) = &self.placed else {
+            return false;
+        };
+        let mut iter = placed.iter();
         for placing in layers.iter().rev() {
+            let Some(layer) = self.layers[..self.active].iter().find(|layer| layer.key == placing.key) else {
+                continue;
+            };
+            for data in &layer.placement_data {
+                let Some(bucket) = buckets.get::<SymbolBucket>(&data.bucket) else { continue };
+                let Some(prev) = iter.next() else {
+                    return false;
+                };
+                if prev.layer != placing.position
+                    || prev.instance_id != bucket.bucket_instance_id
+                    || prev.cross_tile_ids_revision != bucket.state.cross_tile_ids_revision
+                    || prev.data != *data
+                {
+                    return false;
+                }
+            }
+        }
+        iter.next().is_none()
+    }
+
+    /// The buckets placement places from: of `self.placing`, bottom to top,
+    /// those of `buckets`, topmost layer first.
+    fn collect_buckets(&mut self, buckets: &dyn LaidBuckets) {
+        self.buckets.clear();
+        for placing in self.placing.iter().rev() {
             let Some(layer) = self.layers[..self.active].iter().find(|layer| layer.key == placing.key) else {
                 continue;
             };
@@ -604,11 +640,11 @@ impl Placement for SymbolPlacement {
             layer.reindexed = result.buckets_added || result.buckets_removed;
             added |= result.buckets_added;
         }
-        self.collect_buckets(layers, cx.buckets.store());
-        Prepared { added, changed: self.placed.as_ref() != Some(&self.buckets) }
+        Prepared { added, changed: !self.buckets_unchanged(layers, cx.buckets.store()) }
     }
 
     fn begin(&mut self, cx: &mut PlaceCx<'_>) {
+        self.collect_buckets(cx.buckets);
         let current = std::mem::take(&mut self.current);
         let run = &mut self.run;
         run.next.clear();
@@ -666,7 +702,9 @@ impl Placement for SymbolPlacement {
                 bucket.state.just_reloaded = false;
             }
         }
-        self.placed = Some(std::mem::take(&mut self.buckets));
+        let placed_buckets = self.placed.get_or_insert_with(Vec::new);
+        std::mem::swap(placed_buckets, &mut self.buckets);
+        self.buckets.clear();
         if cx.mode == MapMode::Continuous {
             let layers = &self.layers[..self.active];
             let placing = &self.placing;
@@ -678,8 +716,8 @@ impl Placement for SymbolPlacement {
     }
 
     fn update(&mut self, cx: &mut UpdateCx<'_>) {
-        let stamps = self.positions_inputs.update(cx.placed, cx.view, cx.ground.is_some());
-        let shown = Shown { symbols: &self.current, ground: cx.ground, stamps };
+        let stamps = self.positions_inputs.update(cx.placed, cx.view, cx.ground.map(TerrainElevation::id));
+        let mut shown = Shown { symbols: &self.current, ground: cx.ground, stamps, line_placer: &mut self.line_placer };
         let layers = &self.layers[..self.active];
         let seen_cross_tile_ids = &mut self.update_seen_cross_tile_ids;
         // The buckets of the layers that place, topmost first, then the
@@ -882,7 +920,7 @@ impl SymbolPlacement {
         self.forget_placement();
         self.placing.clear();
         self.placing.extend_from_slice(layers);
-        self.collect_buckets(layers, buckets);
+        self.collect_buckets(buckets);
     }
 }
 

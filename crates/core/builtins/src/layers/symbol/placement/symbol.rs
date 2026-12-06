@@ -183,6 +183,7 @@ impl Placer<'_> {
                     &label,
                     None,
                     &mut this.run.text_boxes,
+                    &mut this.run.line_placer,
                 );
                 if result.placed {
                     this.run.next.placed_orientations.entry(id).or_insert(orientation(vertical));
@@ -251,20 +252,28 @@ impl Placer<'_> {
     fn anchors_in_order(
         &self,
         id: NonZeroU32,
-        anchors: Vec<SymbolAnchorType>,
+        mut anchors: smallvec::SmallVec<[SymbolAnchorType; 9]>,
         ctx: &PlacementContext<'_>,
-    ) -> Vec<SymbolAnchorType> {
+    ) -> smallvec::SmallVec<[SymbolAnchorType; 9]> {
         let Some(prev_anchor) =
             self.run.prev.as_ref().and_then(|prev| prev.variable_offsets.get(&id)).map(|o| o.anchor)
         else {
             return anchors;
         };
-        if anchors.first().is_none_or(|first| *first == prev_anchor) || !anchors.contains(&prev_anchor) {
+        let Some(pos) = anchors.iter().position(|&anchor| anchor == prev_anchor) else {
+            return anchors;
+        };
+        if pos == 0 {
             return anchors;
         }
-        let rest = anchors.iter().copied().filter(|anchor| *anchor != prev_anchor);
-        let tilted = ctx.view.pitch() != 0.0;
-        std::iter::once(prev_anchor).chain(rest.filter(|_| !tilted)).collect()
+        if ctx.view.pitch() != 0.0 {
+            anchors.clear();
+            anchors.push(prev_anchor);
+            return anchors;
+        }
+        anchors.remove(pos);
+        anchors.insert(0, prev_anchor);
+        anchors
     }
 
     /// Places `label`'s text, `vertical` or not, at the first of its
@@ -319,6 +328,7 @@ impl Placer<'_> {
                     label,
                     Some(shift),
                     &mut self.run.text_boxes,
+                    &mut self.run.line_placer,
                 );
                 last = PlacedFeatureResult { placed: false, ..result };
                 if let Some(icon_feature) = icon_feature {
@@ -330,6 +340,7 @@ impl Placer<'_> {
                         label,
                         Some(shift),
                         &mut self.run.icon_boxes,
+                        &mut self.run.line_placer,
                     );
                     self.run.icon_boxes.clear();
                     if !icon.placed {
@@ -373,6 +384,7 @@ impl Placer<'_> {
             &label,
             shift,
             &mut self.run.icon_boxes,
+            &mut self.run.line_placer,
         );
         (result, vertical)
     }

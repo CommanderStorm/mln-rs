@@ -225,7 +225,7 @@ pub(crate) struct TextPart {
 
 impl TextPart {
     /// The variable anchors in the order to try them.
-    pub(crate) fn anchors(&self) -> Vec<SymbolAnchorType> {
+    pub(crate) fn anchors(&self) -> smallvec::SmallVec<[SymbolAnchorType; 9]> {
         self.variable_anchors.iter().flatten().map(|anchor_offset| anchor_offset.anchor_type).collect()
     }
 

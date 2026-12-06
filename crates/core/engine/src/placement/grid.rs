@@ -65,6 +65,15 @@ impl Shape {
     }
 }
 
+/// Sentinel head/next index marking the end of a cell's intrusive list.
+const EMPTY: u32 = u32::MAX;
+
+#[derive(Clone, Copy, Debug)]
+struct CellEntry {
+    element: u32,
+    next: u32,
+}
+
 /// Shapes in a plane from the origin to `size`, each with a value. The
 /// plane is cut into square cells, and each cell lists the shapes whose
 /// bounds touch it, so a query tests only the shapes that share a cell with
@@ -78,8 +87,12 @@ pub(crate) struct Grid<T> {
     /// Cells per unit, in x and y.
     scale: Vec2,
     elements: Vec<(T, Shape)>,
-    /// The indices into `elements` of each cell's shapes, row by row.
-    cells: Vec<Vec<u32>>,
+    /// Head index into `entries` for each cell, row by row, or `EMPTY`.
+    /// Allocated lazily on the first cell insertion so an unused grid
+    /// (such as `ignored_grid`) allocates nothing.
+    heads: Vec<u32>,
+    /// Flat pool of intrusive list nodes shared across all cells.
+    entries: Vec<CellEntry>,
 }
 
 impl<T> Grid<T> {
@@ -96,20 +109,33 @@ impl<T> Grid<T> {
             rows,
             scale: cell_counts / size,
             elements: Vec::new(),
-            cells: (0..columns * rows).map(|_| Vec::new()).collect(),
+            heads: Vec::new(),
+            entries: Vec::new(),
         }
     }
 
     /// Empties the grid and sizes it as [`new`](Self::new) does, keeping its
-    /// allocations when the size and cell size are the ones it had.
+    /// backing buffers' capacities across resets and size changes.
     pub(crate) fn reset(&mut self, size: Vec2, cell_size: f32) {
+        debug_assert!(size.cmpgt(Vec2::ZERO).all() && cell_size > 0.0);
         if size != self.size || cell_size != self.cell_size {
-            *self = Grid::new(size, cell_size);
-            return;
+            let cell_counts = (size / cell_size).ceil().max(Vec2::ONE);
+            self.size = size;
+            self.cell_size = cell_size;
+            self.columns = cell_counts.x as usize;
+            self.rows = cell_counts.y as usize;
+            self.scale = cell_counts / size;
         }
         self.elements.clear();
-        for cell in &mut self.cells {
-            cell.clear();
+        self.entries.clear();
+        if !self.heads.is_empty() {
+            let cell_count = self.columns * self.rows;
+            if self.heads.len() == cell_count {
+                self.heads.fill(EMPTY);
+            } else {
+                self.heads.clear();
+                self.heads.resize(cell_count, EMPTY);
+            }
         }
     }
 
@@ -122,9 +148,20 @@ impl<T> Grid<T> {
         debug_assert!(self.elements.len() < u32::MAX as usize);
         let id = self.elements.len() as u32;
         let ((x1, y1), (x2, y2)) = self.cell_range(&shape.bounds());
-        for y in y1..=y2 {
-            for cell in self.cells[y * self.columns..][..self.columns].iter_mut().take(x2 + 1).skip(x1) {
-                cell.push(id);
+        if x1 <= x2 && y1 <= y2 {
+            if self.heads.is_empty() {
+                self.heads.resize(self.columns * self.rows, EMPTY);
+            }
+            for y in y1..=y2 {
+                let row = y * self.columns;
+                for head in &mut self.heads[row + x1..=row + x2] {
+                    let Some(entry_id) = u32::try_from(self.entries.len()).ok().filter(|&n| n < EMPTY) else {
+                        break;
+                    };
+                    let next = *head;
+                    *head = entry_id;
+                    self.entries.push(CellEntry { element: id, next });
+                }
             }
         }
         self.elements.push((value, shape));
@@ -169,10 +206,27 @@ impl<T> Grid<T> {
             // Every cell: each shape once.
             return (0..self.elements.len() as u32).any(f);
         }
+        if self.heads.is_empty() {
+            return false;
+        }
         let ((x1, y1), (x2, y2)) = self.cell_range(bounds);
-        (y1..=y2).any(|y| {
-            self.cells[y * self.columns..][..self.columns].iter().take(x2 + 1).skip(x1).flatten().any(|&id| f(id))
-        })
+        if x1 > x2 || y1 > y2 {
+            return false;
+        }
+        for y in y1..=y2 {
+            let row = y * self.columns;
+            for &head in &self.heads[row + x1..=row + x2] {
+                let mut cur = head;
+                while cur != EMPTY {
+                    let entry = self.entries[cur as usize];
+                    if f(entry.element) {
+                        return true;
+                    }
+                    cur = entry.next;
+                }
+            }
+        }
+        false
     }
 
     /// The columns and rows of the cells at `bounds`' corners, clamped to
@@ -300,5 +354,23 @@ mod tests {
         let mut grid = Grid::new(Vec2::splat(5000.0), 25.0);
         grid.insert(0, aabb(4500.0, 4500.0, 4900.0, 4900.0));
         assert_eq!(query(&grid, aabb(4000.0, 4000.0, 5000.0, 5000.0)), [0]);
+    }
+
+    #[test]
+    fn unused_grid_allocates_no_cells_and_reset_reuses_capacity_across_resizes() {
+        let mut grid = Grid::<u32>::new(Vec2::splat(500.0), 25.0);
+        assert_eq!(grid.heads.capacity(), 0);
+        grid.reset(Vec2::splat(700.0), 25.0);
+        assert_eq!(grid.heads.capacity(), 0);
+
+        // Grow to the larger size (like pitch leaving 0), then shrink back.
+        grid.insert(1, aabb(10.0, 10.0, 20.0, 20.0));
+        let large_cap = grid.heads.capacity();
+        assert!(large_cap >= grid.columns * grid.rows);
+
+        grid.reset(Vec2::splat(500.0), 25.0);
+        assert_eq!(grid.heads.capacity(), large_cap);
+        grid.insert(2, aabb(10.0, 10.0, 20.0, 20.0));
+        assert_eq!(grid.query(&aabb(12.0, 12.0, 15.0, 15.0)).map(|(&v, _)| v).collect::<Vec<_>>(), [2]);
     }
 }

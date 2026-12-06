@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{DVec2, DVec3, Vec2};
 use mln_style::bitmap::PremultipliedImage;
@@ -52,6 +53,9 @@ struct DrawnTile {
 /// Outside the engine it is a read-only height lookup: through
 /// [`Elevation`], or under a tile's points ([`TileGround`]).
 pub struct TerrainElevation {
+    /// Unique identifier for this immutable terrain surface, used by placement
+    /// caches to detect ground changes without holding an extra `Arc`.
+    id: u64,
     /// Nearest the center first, then the tile under the center when none
     /// drew there ([`TerrainCover::center`]).
     tiles: Vec<DrawnTile>,
@@ -138,6 +142,7 @@ impl TerrainElevation {
     /// The ground of `tiles`, nearest the center first, decoded by `unpack`
     /// and raised by `exaggeration`, in the world square of `world`.
     fn of_drawn(tiles: Vec<DrawnTile>, unpack: DemUnpack, exaggeration: f32, world: WorldMapping) -> TerrainElevation {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let mut index = HashMap::default();
         let mut copies = HashMap::default();
         let mut zooms = Vec::new();
@@ -156,7 +161,26 @@ impl TerrainElevation {
         }
         sort::sort_by(&mut zooms, |a, b| b.cmp(a));
         let (clearance, clearance_zooms) = (HashMap::default(), Vec::new());
-        TerrainElevation { tiles, zooms, index, copies, range, unpack, exaggeration, world, clearance, clearance_zooms }
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        TerrainElevation {
+            id,
+            tiles,
+            zooms,
+            index,
+            copies,
+            range,
+            unpack,
+            exaggeration,
+            world,
+            clearance,
+            clearance_zooms,
+        }
+    }
+
+    /// Unique identity of this immutable terrain surface.
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// This ground, with the DEM tiles with data that `dem`, the terrain's
