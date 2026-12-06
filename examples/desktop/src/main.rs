@@ -128,6 +128,14 @@ pub(crate) struct Args {
     pub(crate) backend: Option<backend::Kind>,
 }
 
+impl Args {
+    /// Whether the command line places the camera: its position, altitude,
+    /// zoom or orientation.
+    pub(crate) fn places_camera(&self) -> bool {
+        [self.lon, self.lat, self.alt, self.zoom, self.bearing, self.pitch, self.roll].iter().any(Option::is_some)
+    }
+}
+
 fn parse_args() -> Result<Args, String> {
     let mut args = Args::default();
     let mut it = std::env::args().skip(1);
