@@ -96,8 +96,10 @@ fn justify_factor(justify: TextJustifyType) -> f32 {
 pub struct PositionedIcon {
     pub image: ImagePosition,
     pub bounds: Bounds,
-    /// How far in from each edge of the image its content starts, where
-    /// the image has content; collisions count only the content.
+    /// How far the drawn image reaches past `bounds` on each side, for
+    /// collisions: the insets of the image's content box once the icon is
+    /// fitted to its text, whose content then fills `bounds`, and none
+    /// otherwise, when `bounds` holds the whole image.
     pub collision_padding: Padding,
 }
 
@@ -110,17 +112,7 @@ impl PositionedIcon {
         let bounds =
             Bounds { left: top_left.x, top: top_left.y, right: top_left.x + size.x, bottom: top_left.y + size.y };
 
-        let collision_padding = image.content.map_or_else(Padding::default, |content| {
-            let pixel_ratio = image.pixel_ratio;
-            Padding {
-                top: content.top / pixel_ratio,
-                right: size.x - content.right / pixel_ratio,
-                bottom: size.y - content.bottom / pixel_ratio,
-                left: content.left / pixel_ratio,
-            }
-        });
-
-        PositionedIcon { image: image.clone(), bounds, collision_padding }
+        PositionedIcon { image: image.clone(), bounds, collision_padding: Padding::default() }
     }
 
     /// Fits the icon to `text` (`icon-text-fit`), drawn at `font_scale`:
@@ -166,6 +158,16 @@ impl PositionedIcon {
             self.bounds.top = offset[1] + (text_top + text_bottom - height) / 2.0;
             self.bounds.bottom = self.bounds.top + height;
         }
+
+        self.collision_padding = self.image.content.map_or_else(Padding::default, |content| {
+            let pixel_ratio = self.image.pixel_ratio;
+            Padding {
+                top: content.top / pixel_ratio,
+                right: width - content.right / pixel_ratio,
+                bottom: height - content.bottom / pixel_ratio,
+                left: content.left / pixel_ratio,
+            }
+        });
     }
 
     /// The bounds of an icon fitted to its text, widened or heightened to
