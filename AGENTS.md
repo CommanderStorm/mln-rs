@@ -43,6 +43,15 @@ API.
   clocks through `mln_style::time`, not `std::time::{Instant, SystemTime}`,
   which compiles on Wasm and panics at runtime.
 
+## Optimization priorities
+
+- **Web backends (`webgpu`, `gl` on WebGL):** Optimize for browser Wasm, where
+  JS/IPC call overhead matters most. Native downstream hosts rarely use WebGPU
+  directly.
+- **Native backends (`metal`, `vulkan`, `d3d12`, native `gl` / EGL / WGL):**
+  Optimize for native hosts, prioritizing mobile TBDR GPUs over desktop within
+  reason.
+
 ## Dev tool commands
 
 `mise install` installs the tools that .config/mise/config.toml pins.
