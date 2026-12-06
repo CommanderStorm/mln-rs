@@ -66,8 +66,7 @@ pub struct Program {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Projection {
     /// It reads none: its geometry is in clip space or the view's, as a quad
-    /// over the whole frame. A draw binds a projection block all the same,
-    /// since GLSL ES declares one in every program.
+    /// over the whole frame.
     None,
     /// From [`PROJECTION`], the element of each draw.
     PerDraw,

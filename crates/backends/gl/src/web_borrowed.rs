@@ -73,6 +73,10 @@ impl PlatformContext for HostWebGlContext {
     fn take_state_lost(&mut self) -> bool {
         true
     }
+
+    fn shared_with_host(&self) -> bool {
+        true
+    }
 }
 
 /// Resets WebGL2 state that [`State`](crate::state::State) doesn't cache and a

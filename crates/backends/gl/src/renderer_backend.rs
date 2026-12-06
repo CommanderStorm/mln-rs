@@ -24,6 +24,12 @@ pub(crate) trait PlatformContext {
         false
     }
 
+    /// Whether a host draws on the context between the backend's uses of
+    /// it, with GL state that the backend's binds would change for it.
+    fn shared_with_host(&self) -> bool {
+        false
+    }
+
     /// The window that the context presents to, for a window's context.
     #[cfg(all(unix, not(target_vendor = "apple")))]
     fn window(&mut self) -> Option<&mut crate::surface_target::EglWindow> {
@@ -102,6 +108,12 @@ impl GlContext {
         #[cfg(target_family = "wasm")]
         let bytes = Bytes::new(&self.webgl2);
         (&self.gl, &mut self.state, bytes)
+    }
+
+    /// Whether a host draws on the context between the backend's uses of
+    /// it.
+    pub(crate) fn shared_with_host(&self) -> bool {
+        self.platform.shared_with_host()
     }
 
     /// The platform's context.
@@ -208,10 +220,9 @@ impl RendererBackend {
 
 /// The backend's [`GlGpu`], lent with its context current: the calls in
 /// between don't each make it current and release it, which flushes on
-/// Mesa. The scope's end leaves no samplers bound, for what draws on the
-/// context outside the renderer, and in debug builds logs an error GL
-/// recorded; a scope that a panic unwinds through only releases the
-/// context.
+/// Mesa. The scope's end leaves no samplers bound on a context that a host
+/// draws on too, and in debug builds logs an error GL recorded; a scope
+/// that a panic unwinds through only releases the context.
 pub struct GlScope<'a> {
     gpu: &'a mut GlGpu,
 }

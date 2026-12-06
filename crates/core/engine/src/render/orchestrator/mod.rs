@@ -19,6 +19,7 @@ use mln_style::{Source, Style};
 
 use crate::camera::View;
 use crate::draw::draws::SingleDraw;
+use crate::draw::projection::TileProjections;
 use crate::exec::pool::{Pool, TaskGroup};
 use crate::image::image_store::ImageStore;
 use crate::layer::layer_drawing::ChangedBuckets;
@@ -118,6 +119,9 @@ pub(crate) struct RenderOrchestrator {
     routing: Routing,
     /// The shared targets, and the frame's routes and reads of them.
     shared: SharedTargets,
+    /// The storage of the last drawn frame's tile projections, which the
+    /// next frame's transform takes.
+    tile_projections: TileProjections,
 
     /// Last, so that it drops after the fields above: the render sources'
     /// tiles free their data on the thread pool (`drop_on_workers`).
@@ -125,6 +129,12 @@ pub(crate) struct RenderOrchestrator {
 }
 
 impl RenderOrchestrator {
+    /// Keeps the storage of `frame`'s tile projections, which drew, for the
+    /// next frame.
+    pub(crate) fn recycle_tile_projections(&mut self, frame: Frame) {
+        self.tile_projections = frame.transform.tile_projections.recycle();
+    }
+
     /// An orchestrator whose background work runs in a group of its own on
     /// `pool`, which its drop waits for, and whose tiles and glyphs call
     /// `waker` for an update (see `Renderer::with_glyph_cache`).
@@ -177,6 +187,7 @@ impl RenderOrchestrator {
             remake_render_layers: false,
             filtered_layers_for_source: Vec::new(),
             layers_by_source: Vec::new(),
+            tile_projections: TileProjections::default(),
             _wait_for_thread_pool: WaitOnDrop(thread_pool.clone()),
             thread_pool,
             global_state: None,
@@ -217,6 +228,7 @@ impl RenderOrchestrator {
     pub(crate) fn update(&mut self, update_parameters: &Arc<UpdateParameters>) -> Option<Frame> {
         let mut frame =
             Frame::new(&update_parameters.view, update_parameters.camera_moving, update_parameters.time_point);
+        frame.transform.tile_projections = std::mem::take(&mut self.tile_projections);
         let mut clock = self.advance_clock(update_parameters);
         let style = &update_parameters.style;
 

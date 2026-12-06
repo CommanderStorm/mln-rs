@@ -30,7 +30,6 @@ use mln_gfx::texture2d::SamplerState;
 use mln_style::hash::HashMap;
 use smallvec::SmallVec;
 
-use crate::draw::buffer::Buffer;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::indexes::DrawIndexes;
@@ -200,11 +199,6 @@ pub(crate) struct DrawBuffers {
 }
 
 impl DrawBuffers {
-    /// The buffer `id`, if the frame has one.
-    pub(crate) fn get(&self, id: usize) -> Option<&Buffer> {
-        self.buffers.get(id)
-    }
-
     /// Writes `value` to the uniform buffer `id`, as
     /// [`UniformBufferArray::write_pod`] does.
     pub(crate) fn write_pod<T: bytemuck::Pod>(&mut self, gpu: &mut dyn Gpu, id: usize, value: &T, device: &mut Device) {

@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use mln_builtins::shaders::{every_program, projection_variants, stands};
 use mln_gfx::RendererBackend as _;
-use mln_gfx::gpu::ShaderKey;
+use mln_gfx::gpu::{Gpu as _, ShaderKey};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::shaders::source::GlslEsSource;
@@ -118,12 +118,18 @@ fn variants(program: &'static Program) -> Vec<Variant> {
     variants
 }
 
-/// The vertex and fragment stages of `source` for `key`'s program, as GL ES.
-fn stages(source: &GlslEsSource, key: &ShaderKey) -> [String; 2] {
+/// The `GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT` that the tests without a
+/// context write the stages for: the largest that contexts have.
+const ALIGNMENT: usize = 256;
+
+/// The vertex and fragment stages of `source` for `key`'s program, as GL ES
+/// for a context that binds uniform blocks at multiples of `alignment`.
+fn stages(source: &GlslEsSource, key: &ShaderKey, alignment: usize, packed: bool) -> [String; 2] {
     let defines: String = key.define_values().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
     let header = ["#version 300 es\n", &defines].concat();
     [Stage::Vertex, Stage::Fragment].map(|stage| {
-        compose(source, key.program(), stage, &header).unwrap_or_else(|error| panic!("{}: {error}", key.program().name))
+        compose(source, key.program(), stage, &header, alignment, packed)
+            .unwrap_or_else(|error| panic!("{}: {error}", key.program().name))
     })
 }
 
@@ -141,10 +147,17 @@ fn declared_blocks(glsl: &str) -> Vec<String> {
 }
 
 /// The uniform blocks that the stages of `source` for `key` declare, by
-/// their names, with where each binds.
-fn uniform_blocks(source: &GlslEsSource, key: &ShaderKey) -> Vec<(String, Option<UniformBlockInfo>)> {
-    let names: BTreeSet<String> = stages(source, key).iter().flat_map(|glsl| declared_blocks(glsl)).collect();
-    names.into_iter().map(|name| (name.clone(), uniform_block(key.program(), &name))).collect()
+/// their names, with where each binds, for a context that binds them at
+/// multiples of `alignment`.
+fn uniform_blocks(
+    source: &GlslEsSource,
+    key: &ShaderKey,
+    alignment: usize,
+    packed: bool,
+) -> Vec<(String, Option<UniformBlockInfo>)> {
+    let names: BTreeSet<String> =
+        stages(source, key, alignment, packed).iter().flat_map(|glsl| declared_blocks(glsl)).collect();
+    names.into_iter().map(|name| (name.clone(), uniform_block(key.program(), &name, alignment, packed))).collect()
 }
 
 /// WebGL2 rejects a draw whose program has a uniform block without a buffer,
@@ -152,10 +165,12 @@ fn uniform_blocks(source: &GlslEsSource, key: &ShaderKey) -> Vec<(String, Option
 /// compilers. So every block a shader declares needs an id to bind at.
 #[test]
 fn every_declared_uniform_block_has_a_buffer() {
-    for (program, source) in programs() {
-        for variant in variants(program) {
-            for (block, info) in uniform_blocks(source, &variant.key) {
-                assert!(info.is_some(), "{}: uniform block {block} has no buffer", variant.what);
+    for packed in [false, true] {
+        for (program, source) in programs() {
+            for variant in variants(program) {
+                for (block, info) in uniform_blocks(source, &variant.key, ALIGNMENT, packed) {
+                    assert!(info.is_some(), "{}: uniform block {block} has no buffer (packed={packed})", variant.what);
+                }
             }
         }
     }
@@ -166,12 +181,19 @@ fn every_declared_uniform_block_has_a_buffer() {
 /// first, in the vertex shader's order (maplibre/maplibre-native#4625).
 #[test]
 fn fragment_shaders_declare_shared_uniform_blocks_first() {
-    for (program, source) in programs() {
-        for variant in variants(program) {
-            let [vertex, fragment] = stages(source, &variant.key).map(|glsl| declared_blocks(&glsl));
-            let shared: Vec<&String> = vertex.iter().filter(|block| fragment.contains(block)).collect();
-            let leading: Vec<&String> = fragment.iter().take(shared.len()).collect();
-            assert_eq!(leading, shared, "{}: fragment shader's leading uniform blocks", variant.what);
+    for packed in [false, true] {
+        for (program, source) in programs() {
+            for variant in variants(program) {
+                let [vertex, fragment] =
+                    stages(source, &variant.key, ALIGNMENT, packed).map(|glsl| declared_blocks(&glsl));
+                let shared: Vec<&String> = vertex.iter().filter(|block| fragment.contains(block)).collect();
+                let leading: Vec<&String> = fragment.iter().take(shared.len()).collect();
+                assert_eq!(
+                    leading, shared,
+                    "{}: fragment shader's leading uniform blocks (packed={packed})",
+                    variant.what
+                );
+            }
         }
     }
 }
@@ -196,6 +218,7 @@ fn every_program_links_and_matches_its_tables_on_desktop_open_gl() {
 fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
     let version = glow::HasContext::version(backend.context().gl());
     println!("GL_RENDERER: {}, GL_VERSION: {}", backend.renderer_name(), version.vendor_info);
+    let alignment = backend.gpu().caps().buffer_offset_alignment as usize;
 
     let mut linked = 0;
     for (program, source) in programs() {
@@ -211,7 +234,7 @@ fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
             let compiled = compile(false);
             linked += 1;
 
-            let blocks = uniform_blocks(source, &key);
+            let blocks = uniform_blocks(source, &key, alignment, cfg!(target_family = "wasm"));
             for block in &compiled.blocks {
                 let (name, info) = blocks
                     .iter()

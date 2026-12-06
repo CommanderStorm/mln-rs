@@ -365,8 +365,7 @@ impl Pushes {
     /// the id of each storage buffer of an element per draw, each draw's
     /// block, or zeros for a draw whose program reads none there; at the id
     /// of a uniform block of a draw's own, which one draw reads, its block;
-    /// the draws' projections, or a projection of zeros for each draw where
-    /// none reads one, which every program declares; and the frame's paint
+    /// the draws' projections, where a draw reads one; and the frame's paint
     /// parameters, `paint_params`, where it has its own.
     fn write(
         &mut self,
@@ -447,20 +446,6 @@ impl Pushes {
                 scratch.extend_from_slice(bytemuck::bytes_of(&pushed[index].projection));
             }
             buffers.write_storage(gpu, PROJECTION_ID, scratch, context.device());
-        } else {
-            // GL's programs declare the block whether they read it or not,
-            // so each draw binds it all the same, with an element at its
-            // index.
-            let none = ProjectionUBO::default();
-            let none = bytemuck::bytes_of(&none);
-            let draws = order.len().max(1);
-            if buffers.get(PROJECTION_ID).is_none_or(|buffer| buffer.size() < draws * none.len()) {
-                scratch.clear();
-                for _ in 0..draws {
-                    scratch.extend_from_slice(none);
-                }
-                buffers.write_storage(gpu, PROJECTION_ID, scratch, context.device());
-            }
         }
         if let Some(paint_params) = paint_params.filter(|_| reads_paint_params) {
             buffers.write_pod(gpu, PAINT_PARAMS_ID, paint_params, context.device());

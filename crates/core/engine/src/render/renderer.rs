@@ -671,20 +671,25 @@ impl Encoder {
             crate::render::terrain::DrapeRepaint::At(at) => (false, Some(at)),
         };
         let repaint_at = [frame.repaint_at, drape_repaint_at, prepare_repaint_at].into_iter().flatten().min();
+        let (mode, needs_repaint) =
+            (if frame.loaded { RenderMode::Full } else { RenderMode::Partial }, frame.needs_repaint);
+        let (placement_changed, started, symbols_started) =
+            (frame.placement_changed, frame.started, frame.symbols_started);
+        orchestrator.recycle_tile_projections(frame);
         DrawnFrame {
-            mode: if frame.loaded { RenderMode::Full } else { RenderMode::Partial },
+            mode,
             error,
-            needs_repaint: frame.needs_repaint || drape_repaint || prepare_repaint,
+            needs_repaint: needs_repaint || drape_repaint || prepare_repaint,
             repaint_at,
-            placement_changed: frame.placement_changed,
+            placement_changed,
             still_image_request_id: if update_parameters.still_image_request {
                 update_parameters.still_image_request_id
             } else {
                 0
             },
             update_id: update_parameters.update_id,
-            started: frame.started,
-            symbols_started: frame.symbols_started,
+            started,
+            symbols_started,
             updated,
             layers_uploaded,
             start_rendering,

@@ -111,13 +111,27 @@ fn background_state() -> FixedState {
 }
 
 /// A quad over the whole target, and what the background shader reads to
-/// draw it in `props`' color, at global index 0 of one element.
+/// draw it in `props`' color, through the projection at each global index.
 struct Background {
     shader: ShaderId,
     props_buffer: BufferId,
+    projection_buffer: BufferId,
     bindings: BindingsId,
     geometry: GeometryId,
 }
+
+/// The projection that draws the quad over the whole target.
+const SHOWN: ProjectionUBO = ProjectionUBO {
+    matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    fallback_matrix: [0.0; 16],
+    tile_mercator_coords: [0.0; 4],
+    clipping_plane: [0.0; 4],
+    projection_transition: 0.0,
+    depth_offset: 0.0,
+    translate: [0.0; 2],
+    anchor: [0.0; 4],
+    anchor_angles: [0.0; 4],
+};
 
 impl Background {
     /// A draw of the quad with `pipeline`.
@@ -143,16 +157,14 @@ impl Background {
     }
 }
 
-fn background(gpu: &mut GlGpu, props: &BackgroundPropsUBO) -> Background {
+/// The background, of `props`, whose draw at each index projects the quad
+/// with the projection there of `projections`.
+fn background(gpu: &mut GlGpu, props: &BackgroundPropsUBO, projections: &[ProjectionUBO]) -> Background {
     let shader = gpu.create_shader(&ShaderKey::new(&BACKGROUND, [])).unwrap();
     let quad = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&[[-1i16, -1], [1, -1], [-1, 1], [1, 1]]));
     let indices = buffer(gpu, BufferUsage::Index, bytemuck::cast_slice(&[0u16, 1, 2, 1, 2, 3]));
-    let projection = [ProjectionUBO {
-        matrix: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        ..ProjectionUBO::default()
-    }];
-    let drawable = [<BackgroundDrawableUnionUBO as bytemuck::Zeroable>::zeroed()];
-    let projection = bytemuck::cast_slice(&projection);
+    let drawable = vec![<BackgroundDrawableUnionUBO as bytemuck::Zeroable>::zeroed(); projections.len()];
+    let projection = bytemuck::cast_slice(projections);
     let drawable = bytemuck::cast_slice(&drawable);
     let projection_buffer = buffer(gpu, BufferUsage::Storage, projection);
     let drawable_buffer = buffer(gpu, BufferUsage::Storage, drawable);
@@ -176,13 +188,13 @@ fn background(gpu: &mut GlGpu, props: &BackgroundPropsUBO) -> Background {
             index_buffer: indices,
         })
         .unwrap();
-    Background { shader, props_buffer, bindings, geometry }
+    Background { shader, props_buffer, projection_buffer, bindings, geometry }
 }
 
-// A storage buffer is a uniform buffer of its elements, and a draw's base
-// vertex moves its attribute pointers, so a draw at a global index past the
-// bound elements, or from a vertex before the buffer, fails. A write after a
-// flush reaches the next draws.
+// A draw reads its elements of the storage buffers it binds, and a draw's
+// base vertex moves its attribute pointers, so a draw at a global index past
+// the bound elements, or from a vertex before the buffer, fails. A write
+// after a flush reaches the next draws.
 #[test]
 fn draws_read_only_what_is_bound() {
     let Some(mut gpu) = gpu() else {
@@ -199,7 +211,7 @@ fn draws_read_only_what_is_bound() {
         })
         .unwrap();
     let red = BackgroundPropsUBO { color: [1.0, 0.0, 0.0, 1.0], opacity: 1.0, ..BackgroundPropsUBO::default() };
-    let background = background(&mut gpu, &red);
+    let background = background(&mut gpu, &red, &[SHOWN]);
     let targets = TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None };
     let layouts = layouts();
     let desc = PipelineDesc { shader: background.shader, vertex_buffers: &layouts, state: background_state(), targets };
@@ -231,6 +243,62 @@ fn draws_read_only_what_is_bound() {
 
     assert!(matches!(frame(&mut gpu, Draw { global_index: 1, ..draw }), Err(GpuError::Invalid(_))));
     assert!(matches!(frame(&mut gpu, Draw { base_vertex: -1, ..draw }), Err(GpuError::Invalid(_))));
+}
+
+/// A draw at each global index reads the element there of a storage buffer
+/// of more elements than a uniform block holds, and a write of an element
+/// reaches the next draw that reads it.
+#[test]
+fn draws_read_the_element_at_their_global_index() {
+    for packed in [false, true] {
+        let Some(mut gpu) = gpu() else {
+            return;
+        };
+        gpu.set_packed_storage_windows(packed);
+        let size = Size { width: 4, height: 4 };
+        let color = gpu
+            .create_texture(&TextureDesc {
+                label: "color",
+                size,
+                format: TextureFormat::Rgba8Unorm,
+                usage: TextureUsage { render_target: true, copy_src: true, ..TextureUsage::default() },
+                mipmapped: false,
+            })
+            .unwrap();
+        let red = BackgroundPropsUBO { color: [1.0, 0.0, 0.0, 1.0], opacity: 1.0, ..BackgroundPropsUBO::default() };
+        // A projection of zeros draws nothing.
+        let count = 300;
+        let background = background(&mut gpu, &red, &vec![ProjectionUBO::default(); count]);
+        let targets = TargetFormats { color: Some(TextureFormat::Rgba8Unorm), depth_stencil: None };
+        let layouts = layouts();
+        let desc =
+            PipelineDesc { shader: background.shader, vertex_buffers: &layouts, state: background_state(), targets };
+        let pipeline = gpu.create_pipeline(&desc).unwrap();
+        let pass = PassDesc {
+            label: "frame",
+            color: Some(ColorAttachment { texture: color, load: LoadOp::Clear(Rgba::new(0.0, 0.0, 0.0, 1.0)) }),
+            depth_stencil: None,
+        };
+        let draw = background.draw(pipeline, size);
+        // The texel that draws at `indexes` leave, in one pass.
+        let drawn = |gpu: &mut GlGpu, indexes: &[usize]| {
+            gpu.begin_pass(&pass).unwrap();
+            for &index in indexes {
+                gpu.draw(&Draw { global_index: index as u32, ..draw }).unwrap();
+            }
+            gpu.end_pass().unwrap();
+            read_texels(gpu, color, TextureRegion::whole(size)).unwrap()[..4].to_vec()
+        };
+        let element = size_of::<ProjectionUBO>();
+        for shown in [0, 1, 63, 64, 65, 150, count - 1] {
+            let at = (shown * element) as u64;
+            gpu.write_buffer(background.projection_buffer, at, bytemuck::bytes_of(&SHOWN)).unwrap();
+            let others: Vec<usize> = (0..count).filter(|&index| index != shown).collect();
+            assert_eq!(drawn(&mut gpu, &others), [0, 0, 0, 255], "the draws but at {shown} (packed={packed})");
+            assert_eq!(drawn(&mut gpu, &[shown]), [255, 0, 0, 255], "the draw at {shown} (packed={packed})");
+            gpu.write_buffer(background.projection_buffer, at, bytemuck::bytes_of(&ProjectionUBO::default())).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -304,7 +372,7 @@ fn imported_framebuffers_draw_as_they_are() {
     // A green quad into the depth alone, with a pipeline that would write
     // color: the framebuffer's color keeps the clear.
     let green = BackgroundPropsUBO { color: [0.0, 1.0, 0.0, 1.0], opacity: 1.0, ..BackgroundPropsUBO::default() };
-    let background = background(&mut gpu, &green);
+    let background = background(&mut gpu, &green, &[SHOWN]);
     let state =
         FixedState { depth: DepthState { compare: CompareFunction::Always, write: true }, ..background_state() };
     let targets = TargetFormats { color: None, depth_stencil: Some(TextureFormat::Depth24PlusStencil8) };

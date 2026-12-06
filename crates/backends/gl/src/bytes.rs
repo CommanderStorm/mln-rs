@@ -32,16 +32,6 @@ impl<'a> Bytes<'a> {
         Bytes { gl }
     }
 
-    /// `glBufferData` of `bytes`.
-    ///
-    /// # Safety
-    ///
-    /// The context is current, with a buffer bound to `target`.
-    pub(crate) unsafe fn buffer_data(self, target: u32, bytes: &[u8], usage: u32) {
-        // SAFETY: the caller's.
-        unsafe { self.gl.buffer_data_u8_slice(target, bytes, usage) };
-    }
-
     /// `glBufferSubData` of `bytes`, from `offset`.
     ///
     /// # Safety
@@ -85,15 +75,6 @@ impl<'a> Bytes<'a> {
 impl<'a> Bytes<'a> {
     pub(crate) fn new(webgl2: &'a web_sys::WebGl2RenderingContext) -> Bytes<'a> {
         Bytes { webgl2 }
-    }
-
-    /// `bufferData` of `bytes`.
-    ///
-    /// # Safety
-    ///
-    /// None in the browser: the signature is the native one.
-    pub(crate) unsafe fn buffer_data(self, target: u32, bytes: &[u8], usage: u32) {
-        self.webgl2.buffer_data_with_u8_array(target, bytes, usage);
     }
 
     /// `bufferSubData` of `bytes`, from `offset`.

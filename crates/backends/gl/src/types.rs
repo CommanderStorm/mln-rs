@@ -13,5 +13,6 @@ pub(crate) type TextureID = <Gl as HasContext>::Texture;
 pub(crate) type SamplerID = <Gl as HasContext>::Sampler;
 pub(crate) type VertexArrayID = <Gl as HasContext>::VertexArray;
 pub(crate) type FramebufferID = <Gl as HasContext>::Framebuffer;
+pub(crate) type UniformLocationID = <Gl as HasContext>::UniformLocation;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) type FenceID = <Gl as HasContext>::Fence;

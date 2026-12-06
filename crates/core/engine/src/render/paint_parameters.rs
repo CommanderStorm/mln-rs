@@ -18,6 +18,7 @@ use crate::camera::{ProjectionData, View};
 use crate::draw::context::Context;
 use crate::draw::draws::{DrawsInto, LayerFrame};
 use crate::draw::identity::SimpleIdentity;
+use crate::draw::projection::TileProjections;
 use crate::placement::TestedShape;
 use crate::render::clip_masks::ClipMasks;
 use crate::render::frame::Frame;
@@ -80,6 +81,8 @@ pub(crate) struct TransformParameters {
     ///
     /// [`Projection::pixel_scale`]: crate::camera::Projection::pixel_scale
     pub(crate) pixel_scale: f64,
+    /// The projections of tiles in `view` that layers asked for.
+    pub(crate) tile_projections: TileProjections,
 }
 
 impl TransformParameters {
@@ -106,6 +109,7 @@ impl TransformParameters {
             near_clipped_near_z,
             pixel_scale: state.projection().pixel_scale(&state),
             view: state,
+            tile_projections: TileProjections::default(),
         }
     }
 
@@ -134,6 +138,7 @@ impl TransformParameters {
             near_clipped_near_z: 0.0,
             view: view.clone(),
             pixel_scale,
+            tile_projections: TileProjections::default(),
         }
     }
 

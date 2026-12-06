@@ -17,8 +17,9 @@ pub struct OverlayTarget<'a> {
     pub size: Size,
 }
 
-/// Draws over a frame before it is presented. It may leave any GL state
-/// behind but the framebuffer binding: the context forgets what it had set.
+/// Draws over a frame before it is presented, with no sampler objects bound.
+/// It may leave any GL state behind but the framebuffer binding: the context
+/// forgets what it had set.
 pub type Overlay = Box<dyn FnMut(&OverlayTarget<'_>)>;
 
 /// Draws `overlay` into the default framebuffer of `size` pixels, with
@@ -29,6 +30,7 @@ pub(crate) fn draw(overlay: &mut Overlay, context: &mut GlContext, size: Size) {
     state.set_scissor(gl, None);
     state.set_viewport(gl, (0, 0, size.width as i32, size.height as i32));
     state.set_stencil_mode(gl, &StencilMode::disabled());
+    state.unbind_samplers(gl);
     overlay(&OverlayTarget { gl: context.gl_shared(), size });
     context.parts().1.set_dirty();
 }

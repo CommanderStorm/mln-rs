@@ -473,9 +473,13 @@ impl Drapes {
         let pixel_scale = view.projection().pixel_scale(view);
         for tile in &cover.tiles {
             let unwrapped = tile.id.to_unwrapped();
-            let transform = TransformParameters::for_drape(&flat, pixel_scale, &unwrapped);
+            let mut transform = TransformParameters::for_drape(&flat, pixel_scale, &unwrapped);
             let mut drape = match kept.iter().position(|drape| drape.tile == tile.id) {
-                Some(index) => Drape { transform, ..kept.swap_remove(index) },
+                Some(index) => {
+                    let kept = kept.swap_remove(index);
+                    transform.tile_projections = kept.transform.tile_projections.recycle();
+                    Drape { transform, ..kept }
+                }
                 None => {
                     Drape { tile: tile.id, transform, size: 0, clip_masks: ClipMasks::default(), stacks: Vec::new() }
                 }

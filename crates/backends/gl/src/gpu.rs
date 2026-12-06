@@ -1,7 +1,7 @@
 //! The [`Gpu`] interface on OpenGL.
 
 use std::any::Any;
-use std::ops::{Deref, DerefMut, RangeInclusive};
+use std::ops::{Deref, DerefMut, Range, RangeInclusive};
 use std::sync::{Arc, Once};
 
 use glow::HasContext;
@@ -29,12 +29,14 @@ use crate::custom_layer::{CustomLayerEncoder, CustomLayerPass, lend_context};
 use crate::enums::{self, AttributeFormat};
 use crate::log_target;
 use crate::renderer_backend::GlContext;
-use crate::shaders::declarations::Stage;
-use crate::shaders::shader_source::{compose, uniform_block};
+use crate::shaders::declarations::{GLOBAL_INDEX, Stage, element_offset};
+use crate::shaders::shader_source::{ElementArray, compose, uniform_block};
 use crate::state::State;
 #[cfg(not(target_family = "wasm"))]
 use crate::types::FenceID;
-use crate::types::{BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, VertexArrayID};
+use crate::types::{
+    BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, UniformLocationID, VertexArrayID,
+};
 
 /// `GL_TEXTURE_MAX_ANISOTROPY_EXT` (`EXT_texture_filter_anisotropic`).
 const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
@@ -42,82 +44,114 @@ const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
 const MAX_TEXTURE_MAX_ANISOTROPY: u32 = 0x84FF;
 
 /// A storage buffer's bytes. OpenGL ES 3.0 has no storage buffers, so a
-/// draw binds the element at its global index as a uniform block. GL binds
-/// uniform blocks at multiples of `GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT`,
-/// which an element's size need not be, so the GL buffer holds the elements
-/// that far apart. The element size is the block's that reads the buffer,
-/// so the GL buffer is made by the first draw that reads it.
+/// draw binds a window of the elements around the one at its global index
+/// as a uniform block of an array of them ([`ElementArray`]), which the
+/// shader indexes. The element size and the windows are those of the block
+/// that reads the buffer, so the GL buffer is made by the first draw that
+/// reads it.
 struct Elements {
     /// The GL buffer, made by the first draw that reads the elements.
     object: Option<BufferID>,
     data: Vec<u8>,
-    /// Whether `data` changed since it was uploaded.
-    dirty: bool,
-    /// The element size `data` was uploaded for; 0 before the first upload.
-    element_size: usize,
-    /// The bytes the GL buffer holds, which a later upload of as many
-    /// writes in place.
-    uploaded: usize,
+    /// The bytes of `data` written since its upload, which the next one
+    /// uploads: empty where none were.
+    dirty: Range<usize>,
+    /// The element size and the windows the GL buffer holds the elements
+    /// for; `None` before the first upload.
+    layout: Option<(usize, ElementArray)>,
+    /// The bytes the GL buffer holds.
+    capacity: usize,
 }
 
 impl Elements {
-    /// The GL buffer that holds the elements `element_size` bytes apart, a
-    /// multiple of `alignment`, and that distance, uploaded if they
-    /// changed. `gl`'s context is current, `state` is its state, and
-    /// `uploads` hands it the bytes. `spaced` is scratch for the spaced
-    /// copy, which grows to the largest one.
+    /// Notes that `data` is to be written at `offset`: false where the bytes
+    /// there are `data` already.
+    fn write(&mut self, offset: usize, data: &[u8]) -> bool {
+        let end = offset + data.len();
+        if self.data[offset..end] == *data {
+            return false;
+        }
+        self.data[offset..end].copy_from_slice(data);
+        self.dirty =
+            if self.dirty.is_empty() { offset..end } else { self.dirty.start.min(offset)..self.dirty.end.max(end) };
+        true
+    }
+
+    /// The GL buffer that holds the elements, of `element_size` bytes, in
+    /// `windows`, uploaded where they changed. `gl`'s context is current,
+    /// `state` is its state, and `uploads` hands it the bytes. `spaced` is
+    /// scratch for the elements spaced out, where the windows space them,
+    /// which grows to the largest upload.
     fn upload(
         &mut self,
         (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
         spaced: &mut Vec<u8>,
-        alignment: u32,
         element_size: usize,
-    ) -> Result<(BufferID, u64), GpuError> {
-        let stride = element_size.next_multiple_of(alignment as usize);
+        windows: ElementArray,
+    ) -> Result<BufferID, GpuError> {
+        let layout = Some((element_size, windows));
         if let Some(object) = self.object
-            && !self.dirty
-            && self.element_size == element_size
+            && self.layout == layout
+            && self.dirty.is_empty()
         {
-            return Ok((object, stride as u64));
+            return Ok(object);
         }
+        let count = self.data.len() / element_size;
+        let unsupported = || GpuError::Unsupported(format!("a GL buffer of {count} elements of {element_size} bytes"));
+        let size = windows.buffer_size(count).ok_or_else(unsupported)?;
+        let gl_size = i32::try_from(size).map_err(|_| unsupported())?;
+        let allocate = self.object.is_none() || self.capacity < size;
+        // Bytes past the last whole element are no element's. New storage
+        // starts undefined on OpenGL ES, and writes of the bytes `data`
+        // holds already mark nothing, so new storage and a new layout take
+        // every element; otherwise only the bytes written since the last
+        // upload change.
+        let whole = count * element_size;
+        let range = if allocate || self.layout != layout {
+            0..whole
+        } else {
+            self.dirty.start.min(whole)..self.dirty.end.min(whole)
+        };
         let object = match self.object {
             Some(object) => object,
             // SAFETY: the context is current.
             None => unsafe { gl.create_buffer() }.map_err(GpuError::Invalid)?,
         };
-        let data = &self.data;
-        let bytes: &[u8] = if stride == element_size {
-            data
+        // The written elements, at the windows' stride.
+        let (offset, bytes): (usize, &[u8]) = if windows.stride == element_size {
+            (range.start, &self.data[range])
         } else {
-            let len = data.len() / element_size * stride;
+            let first = range.start / element_size;
+            let elements = &self.data[first * element_size..range.end.next_multiple_of(element_size).min(whole)];
+            let len = elements.len() / element_size * windows.stride;
             if spaced.len() < len {
                 spaced.resize(len, 0);
             }
-            // The bytes between elements are never bound.
+            // The bytes between elements are never read.
             let spaced = &mut spaced[..len];
-            for (target, source) in spaced.chunks_exact_mut(stride).zip(data.chunks_exact(element_size)) {
+            for (target, source) in spaced.chunks_exact_mut(windows.stride).zip(elements.chunks_exact(element_size)) {
                 target[..element_size].copy_from_slice(source);
             }
-            spaced
+            (first * windows.stride, spaced)
         };
-        // SAFETY: the buffer is alive, or new. Where it holds as many bytes,
-        // they are written over; otherwise its storage is replaced, so the
+        // SAFETY: the buffer is alive, or new, and holds the bytes written,
+        // whose offset fits the size. Where its storage is replaced, the
         // cached bindings of it are forgotten.
         unsafe {
-            if self.object.is_some() && self.uploaded == bytes.len() {
-                gl.bind_buffer(glow::UNIFORM_BUFFER, Some(object));
-                uploads.buffer_sub_data(glow::UNIFORM_BUFFER, 0, bytes);
-            } else {
+            gl.bind_buffer(glow::UNIFORM_BUFFER, Some(object));
+            if allocate {
                 state.forget_uniform_buffer(object);
-                gl.bind_buffer(glow::UNIFORM_BUFFER, Some(object));
-                uploads.buffer_data(glow::UNIFORM_BUFFER, bytes, glow::DYNAMIC_DRAW);
+                gl.buffer_data_size(glow::UNIFORM_BUFFER, gl_size, glow::DYNAMIC_DRAW);
+                self.capacity = size;
+            }
+            if !bytes.is_empty() {
+                uploads.buffer_sub_data(glow::UNIFORM_BUFFER, offset as i32, bytes);
             }
         }
-        self.uploaded = bytes.len();
         self.object = Some(object);
-        self.dirty = false;
-        self.element_size = element_size;
-        Ok((object, stride as u64))
+        self.dirty = 0..0;
+        self.layout = layout;
+        Ok(object)
     }
 }
 
@@ -151,6 +185,33 @@ struct Buffer {
     object: BufferObject,
     usage: BufferUsage,
     size: u64,
+    /// A uniform buffer's bytes that GL holds, of `uploaded`, so that a
+    /// write of the bytes it holds already skips the upload.
+    contents: Vec<u8>,
+    /// The bytes of `contents` that were uploaded, empty for another
+    /// buffer.
+    uploaded: Range<usize>,
+}
+
+impl Buffer {
+    /// Notes that `data` is to be written at `offset` of a uniform buffer:
+    /// false where GL holds those bytes there already.
+    fn write_uniform(&mut self, offset: usize, data: &[u8]) -> bool {
+        let end = offset + data.len();
+        let uploaded = &self.uploaded;
+        if uploaded.start <= offset && end <= uploaded.end && self.contents[offset..end] == *data {
+            return false;
+        }
+        self.contents[offset..end].copy_from_slice(data);
+        // The bytes known stay one range: the write's, joined to those it
+        // touches.
+        self.uploaded = if uploaded.is_empty() || end < uploaded.start || uploaded.end < offset {
+            offset..end
+        } else {
+            uploaded.start.min(offset)..uploaded.end.max(end)
+        };
+        true
+    }
 }
 
 /// What a texture is to GL.
@@ -210,9 +271,19 @@ pub(crate) struct Block {
     pub(crate) id: usize,
     /// `GL_UNIFORM_BLOCK_DATA_SIZE`
     pub(crate) size: usize,
-    /// The size of an element of a storage buffer bound here, or 0 if the
-    /// block reads a uniform buffer only.
-    element_size: usize,
+    /// Where the block holds a window of a storage buffer's elements, its
+    /// elements; `None` where it reads a uniform buffer.
+    elements: Option<BlockElements>,
+}
+
+/// The elements of a storage buffer that a uniform block holds a window of.
+struct BlockElements {
+    /// The size of an element.
+    size: usize,
+    windows: ElementArray,
+    /// The uniform of the element of the window at global index 0, where
+    /// the program reads it.
+    offset: Option<IntUniform<i64>>,
 }
 
 /// A linked program and where it reads what the bindings and vertex
@@ -221,6 +292,9 @@ pub(crate) struct Program {
     name: &'static str,
     object: ProgramID,
     pub(crate) blocks: Vec<Block>,
+    /// The uniform of the draw's global index, where the program reads
+    /// elements of storage buffers.
+    global_index: Option<IntUniform<u32>>,
     /// The slots of the textures it samples. A texture's sampler reads the
     /// texture unit of its slot.
     pub(crate) textures: Vec<usize>,
@@ -262,8 +336,8 @@ enum BlockRange {
     /// `size` bytes from `offset` of a uniform buffer.
     Uniform { buffer: BufferID, offset: u64, size: u64 },
     /// The element at the draw's global index of a storage buffer's
-    /// elements of `element_size` bytes, from element `first`.
-    Element { elements: ElementsId, first: u64, element_size: usize },
+    /// elements, from element `first`, in the window that holds it.
+    Element { elements: ElementsId, first: u64 },
 }
 
 struct BlockBinding {
@@ -293,31 +367,40 @@ struct Bindings {
 }
 
 impl Bindings {
-    /// Binds the uniform blocks for a draw at `global_index`, uploading the
-    /// storage buffers' `elements` they read, and with `textures`, the
-    /// textures. `gl`'s context is current, with the state `state`,
-    /// `uploads` hands it the elements' bytes, `spaced` is the scratch
-    /// [`Elements::upload`] spaces them out in, and GL binds blocks at
-    /// multiples of `alignment`.
+    /// Binds the uniform blocks of `program` for a draw at `global_index`,
+    /// uploading the storage buffers' `elements` they read, and with
+    /// `textures`, the textures. `gl`'s context is current, with the state
+    /// `state`, `uploads` hands it the elements' bytes, and `spaced` is the
+    /// scratch [`Elements::upload`] spaces them out in.
     fn bind(
         &self,
         (gl, state, uploads): (&Gl, &mut State, Bytes<'_>),
         elements: &mut SlotMap<ElementsId, Elements>,
         spaced: &mut Vec<u8>,
-        alignment: u32,
+        program: &mut Program,
         global_index: u32,
         textures: bool,
     ) -> Result<(), GpuError> {
-        for block in &self.blocks {
+        state.use_program(gl, Some(program.object));
+        for (block, of) in self.blocks.iter().zip(&mut program.blocks) {
             let (object, offset, size) = match block.range {
                 BlockRange::Uniform { buffer, offset, size } => (buffer, offset, size),
-                BlockRange::Element { elements: key, first, element_size } => {
+                BlockRange::Element { elements: key, first } => {
+                    let of = of.elements.as_mut().ok_or(GpuError::UnknownId("shader"))?;
                     let elements = elements.get_mut(key).ok_or(GpuError::UnknownId("buffer"))?;
-                    let (object, stride) = elements.upload((gl, state, uploads), spaced, alignment, element_size)?;
-                    (object, (first + u64::from(global_index)) * stride, block.size as u64)
+                    let object = elements.upload((gl, state, uploads), spaced, of.size, of.windows)?;
+                    let window = of.windows.window(first + u64::from(global_index));
+                    if let Some(offset) = &mut of.offset {
+                        offset.set(gl, first as i64 - window as i64);
+                    }
+                    let stride = of.windows.stride as u64;
+                    (object, window * stride, block.size as u64)
                 }
             };
             state.bind_uniform_buffer_range(gl, block.id, object, offset as i32, size as i32);
+        }
+        if let Some(uniform) = &mut program.global_index {
+            uniform.set(gl, global_index);
         }
         if textures {
             for binding in &self.textures {
@@ -326,6 +409,30 @@ impl Bindings {
             }
         }
         Ok(())
+    }
+}
+
+/// An `int` uniform of a program, with the value the program has for it.
+struct IntUniform<T> {
+    location: UniformLocationID,
+    value: Option<T>,
+}
+
+impl<T: Copy + PartialEq + TryInto<i32>> IntUniform<T> {
+    fn new(location: UniformLocationID) -> IntUniform<T> {
+        IntUniform { location, value: None }
+    }
+
+    /// Sets the uniform, of the program in use, to `value`, unless it is
+    /// `value` already.
+    fn set(&mut self, gl: &Gl, value: T) {
+        if self.value == Some(value) {
+            return;
+        }
+        self.value = Some(value);
+        let value = value.try_into().unwrap_or(i32::MAX);
+        // SAFETY: the location is of the program in use, of an `int`.
+        unsafe { gl.uniform_1_i32(Some(&self.location), value) };
     }
 }
 
@@ -471,7 +578,8 @@ pub struct GlGpu {
     buffers: SlotMap<BufferId, Buffer>,
     /// The storage buffers' elements.
     elements: SlotMap<ElementsId, Elements>,
-    /// Scratch for the storage buffers' elements spaced out for an upload.
+    /// Scratch for the storage buffers' elements spaced out for an upload,
+    /// where their windows space them.
     spaced: Vec<u8>,
     textures: SlotMap<TextureId, Texture>,
     samplers: SlotMap<SamplerId, Sampler>,
@@ -488,6 +596,9 @@ pub struct GlGpu {
     pass: Option<OpenPass>,
     /// The texels each readback read.
     readbacks: SlotMap<ReadbackId, Vec<u8>>,
+    /// Whether storage buffers pack elements into 16 KiB `std140` UBO windows
+    /// (WebGL2) instead of binding one element per uniform block (native GL/GLES).
+    packed_storage_windows: bool,
     /// The time queries of each pass, where the context has them.
     #[cfg(feature = "bench")]
     timer: Option<crate::bench::Timer>,
@@ -582,9 +693,16 @@ impl GlGpu {
             framebuffers: HashMap::default(),
             pass: None,
             readbacks: SlotMap::with_key(),
+            packed_storage_windows: cfg!(target_family = "wasm"),
             #[cfg(feature = "bench")]
             timer,
         }
+    }
+
+    /// Overrides packed `std140` storage windows for unit tests.
+    #[cfg(test)]
+    pub(crate) fn set_packed_storage_windows(&mut self, packed: bool) {
+        self.packed_storage_windows = packed;
     }
 
     /// Has the context current until the returned guard drops.
@@ -637,14 +755,19 @@ impl GlGpu {
         &self.renderer
     }
 
-    /// Ends a lend of the `GlGpu` (`GlScope`): what draws on the context
-    /// outside the renderer samples with its textures' own parameters. In
-    /// debug builds, logs an error GL recorded, which waits for GL to run
-    /// every call so far.
+    /// Ends a lend of the `GlGpu` (`GlScope`): on a context that a host
+    /// draws on too, what the host draws samples with its textures' own
+    /// parameters. Elsewhere the samplers stay bound for the next frame,
+    /// and code that the backend lends the context to unbinds them first
+    /// (`lend_context`, an overlay). In debug builds, logs an error GL
+    /// recorded, which waits for GL to run every call so far.
     pub(crate) fn end_frame(&mut self) {
         self.current(|gpu| {
+            let shared = gpu.context.shared_with_host();
             let (gl, state) = gpu.context.parts();
-            state.unbind_samplers(gl);
+            if shared {
+                state.unbind_samplers(gl);
+            }
             if cfg!(debug_assertions) {
                 // SAFETY: no preconditions.
                 let error = unsafe { gl.get_error() };
@@ -797,10 +920,13 @@ impl GlGpu {
         let defines: String =
             key.define_values().flat_map(|(name, value)| ["#define ", name, " ", value, "\n"]).collect();
         let fragment_defines = if highp_fragment { "#define HIGHP_FRAGMENT\n" } else { "" };
+        let alignment = self.caps.buffer_offset_alignment as usize;
+        let packed = self.packed_storage_windows;
         let (gl, state) = self.context.parts();
         let shader = |stage, stage_defines| {
-            let text = compose(source, declared, stage, &[version, &defines, stage_defines].concat())
-                .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
+            let text =
+                compose(source, declared, stage, &[version, &defines, stage_defines].concat(), alignment, packed)
+                    .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
             let stage = match stage {
                 Stage::Vertex => glow::VERTEX_SHADER,
                 Stage::Fragment => glow::FRAGMENT_SHADER,
@@ -850,6 +976,7 @@ impl GlGpu {
             name,
             object,
             blocks: Vec::new(),
+            global_index: None,
             textures: Vec::with_capacity(declared.textures.len()),
             vertex_locations: Vec::with_capacity(declared.attributes.len()),
             instance_locations: Vec::with_capacity(declared.instance_attributes.len()),
@@ -863,18 +990,23 @@ impl GlGpu {
                 let block_count = gl.get_program_parameter_i32(object, glow::ACTIVE_UNIFORM_BLOCKS).max(0) as u32;
                 (0..block_count).try_for_each(|index| {
                     let block_name = gl.get_active_uniform_block_name(object, index);
-                    let info = uniform_block(declared, &block_name).ok_or_else(|| {
+                    let info = uniform_block(declared, &block_name, alignment, packed).ok_or_else(|| {
                         GpuError::Invalid(format!("{name}'s uniform block {block_name} has no buffer"))
                     })?;
                     let size = gl.get_active_uniform_block_parameter_i32(object, index, glow::UNIFORM_BLOCK_DATA_SIZE);
                     gl.uniform_block_binding(object, index, info.id as u32);
-                    program.blocks.push(Block {
-                        id: info.id,
-                        size: size.max(0) as usize,
-                        element_size: info.element_size,
+                    let elements = info.elements.map(|(size, windows)| {
+                        let offset = windows
+                            .is_window()
+                            .then(|| gl.get_uniform_location(object, &element_offset(info.buffer)))
+                            .flatten();
+                        BlockElements { size, windows, offset: offset.map(IntUniform::new) }
                     });
+                    program.blocks.push(Block { id: info.id, size: size.max(0) as usize, elements });
                     Ok(())
                 })?;
+                program.global_index =
+                    packed.then(|| gl.get_uniform_location(object, GLOBAL_INDEX)).flatten().map(IntUniform::new);
 
                 state.use_program(gl, Some(object));
                 for (slot, texture) in declared.textures.iter().enumerate().filter(|(_, texture)| !texture.is_unused())
@@ -1266,9 +1398,10 @@ impl Gpu for GlGpu {
         let unsupported = || GpuError::Unsupported(format!("{size} bytes"));
         if desc.usage == BufferUsage::Storage {
             let data = vec![0u8; usize::try_from(size).map_err(|_| unsupported())?];
-            let key = self.elements.insert(Elements { object: None, data, dirty: true, element_size: 0, uploaded: 0 });
-            let object = BufferObject::Elements(key);
-            return Ok(self.buffers.insert(Buffer { object, usage: desc.usage, size }));
+            let elements = Elements { object: None, data, dirty: 0..0, layout: None, capacity: 0 };
+            let object = BufferObject::Elements(self.elements.insert(elements));
+            let buffer = Buffer { object, usage: desc.usage, size, contents: Vec::new(), uploaded: 0..0 };
+            return Ok(self.buffers.insert(buffer));
         }
         let gl_size = i32::try_from(size).map_err(|_| unsupported())?;
         let object = self.current(|gpu| {
@@ -1283,26 +1416,30 @@ impl Gpu for GlGpu {
                 Ok::<_, GpuError>(object)
             }
         })?;
-        Ok(self.buffers.insert(Buffer { object: BufferObject::Buffer(object), usage: desc.usage, size }))
+        let contents = if desc.usage == BufferUsage::Uniform { vec![0; gl_size as usize] } else { Vec::new() };
+        let object = BufferObject::Buffer(object);
+        Ok(self.buffers.insert(Buffer { object, usage: desc.usage, size, contents, uploaded: 0..0 }))
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
-        let entry = self.buffers.get(buffer).ok_or(GpuError::UnknownId("buffer"))?;
+        let entry = self.buffers.get_mut(buffer).ok_or(GpuError::UnknownId("buffer"))?;
         validation::check_write(offset, data.len(), entry.size)?;
-        let end = offset + data.len() as u64;
         let (usage, object) = match entry.object {
             BufferObject::Buffer(object) => (entry.usage, object),
             BufferObject::Elements(key) => {
                 let elements = self.elements.get_mut(key).ok_or(GpuError::UnknownId("buffer"))?;
-                elements.data[offset as usize..end as usize].copy_from_slice(data);
-                elements.dirty = true;
                 // The open pass's next draw uploads them.
-                if let Some(pass) = &mut self.pass {
+                if elements.write(offset as usize, data)
+                    && let Some(pass) = &mut self.pass
+                {
                     pass.state.bindings = None;
                 }
                 return Ok(());
             }
         };
+        if usage == BufferUsage::Uniform && !entry.write_uniform(offset as usize, data) {
+            return Ok(());
+        }
         self.current(|gpu| {
             let target = buffer_target(usage);
             // SAFETY: the buffer is alive and holds the bytes written; the
@@ -1315,8 +1452,8 @@ impl Gpu for GlGpu {
         Ok(())
     }
 
-    /// Writes from the JS array with `bufferSubData`, except to a storage
-    /// buffer, whose bytes are kept in wasm memory.
+    /// Writes from the JS array with `bufferSubData`, except to a storage or
+    /// uniform buffer, whose bytes are kept in wasm memory.
     #[cfg(target_family = "wasm")]
     fn write_buffer_from_host(
         &mut self,
@@ -1329,9 +1466,10 @@ impl Gpu for GlGpu {
         validation::check_write(offset, len.next_multiple_of(4), entry.size)?;
         let len = len as u64;
         let end = offset + len.next_multiple_of(4);
+        // A uniform buffer's bytes are kept in wasm memory too.
         let object = match entry.object {
-            BufferObject::Buffer(object) => Some(object),
-            BufferObject::Elements(_) => None,
+            BufferObject::Buffer(object) if entry.usage != BufferUsage::Uniform => Some(object),
+            _ => None,
         };
         let usage = entry.usage;
         let Some(object) = object else {
@@ -1521,7 +1659,7 @@ impl Gpu for GlGpu {
         // A block that reads a storage buffer reads one element of it.
         let blocks = program.blocks.iter().map(|block| ShaderBinding::Buffer {
             id: block.id as u32,
-            min_size: if block.element_size > 0 { block.element_size } else { block.size } as u64,
+            min_size: block.elements.as_ref().map_or(block.size, |elements| elements.size) as u64,
         });
         let textures = program.textures.iter().map(|&slot| ShaderBinding::Texture { slot: slot as u32 });
         let reads: Vec<ShaderBinding> = blocks.chain(textures).collect();
@@ -1545,18 +1683,20 @@ impl Gpu for GlGpu {
             let (buffer, offset, size) =
                 desc.buffer(block.id as u32).ok_or_else(|| invalid(block, "no entry binds it"))?;
             let buffer = self.buffers.require(buffer)?;
-            let range = match buffer.object {
-                BufferObject::Elements(elements) => {
-                    let element_size = block.element_size;
-                    if element_size == 0 || block.size > element_size {
-                        return Err(invalid(block, "a storage buffer bound to a block that reads no elements"));
-                    }
-                    if offset % element_size as u64 != 0 {
+            let range = match (buffer.object, &block.elements) {
+                (BufferObject::Elements(elements), Some(of)) => {
+                    if !offset.is_multiple_of(of.size as u64) {
                         return Err(invalid(block, "a storage buffer bound between elements"));
                     }
-                    BlockRange::Element { elements, first: offset / element_size as u64, element_size }
+                    BlockRange::Element { elements, first: offset / of.size as u64 }
                 }
-                BufferObject::Buffer(buffer) => BlockRange::Uniform { buffer, offset, size },
+                (BufferObject::Elements(_), None) => {
+                    return Err(invalid(block, "a storage buffer bound to a block that reads no elements"));
+                }
+                (BufferObject::Buffer(buffer), None) => BlockRange::Uniform { buffer, offset, size },
+                (BufferObject::Buffer(_), Some(_)) => {
+                    return Err(invalid(block, "a uniform buffer bound to a block of a storage buffer's elements"));
+                }
             };
             blocks.push(BlockBinding { id: block.id, range, size: block.size });
         }
@@ -1741,11 +1881,11 @@ impl Gpu for GlGpu {
         validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
         let changed = open.state.pipeline != Some(draw.pipeline);
         set_state(self.context.parts(), open, pipeline, changed, &draw.dynamic, &self.line_widths);
-        let alignment = self.caps.buffer_offset_alignment;
         let rebind = open.state.bindings != Some(draw.bindings);
         if rebind || bindings.elements && open.state.global_index != Some(draw.global_index) {
+            let program = self.shaders.get_mut(pipeline.tags.shader).ok_or(GpuError::UnknownId("shader"))?;
             let (elements, spaced) = (&mut self.elements, &mut self.spaced);
-            bindings.bind(self.context.parts_with_bytes(), elements, spaced, alignment, draw.global_index, rebind)?;
+            bindings.bind(self.context.parts_with_bytes(), elements, spaced, program, draw.global_index, rebind)?;
         }
         let bases = (draw.base_vertex, draw.first_instance);
         let mode = enums::draw_mode(pipeline.state.primitive);

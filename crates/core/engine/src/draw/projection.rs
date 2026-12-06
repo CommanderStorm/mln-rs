@@ -8,7 +8,9 @@
 use glam::{DMat4, DVec2, DVec3, Vec2};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_style::constants::EXTENT;
+use mln_style::hash::HashMap;
 use mln_style::types::TranslateAnchorType;
+use parking_lot::Mutex;
 
 pub use crate::camera::ProjectionData;
 use crate::camera::View;
@@ -52,16 +54,67 @@ impl Default for TileTransform {
 }
 
 /// The projection of the tile `tile_id` in `frame`, with its geometry placed
-/// as `transform` says.
+/// as `transform` says. The frame works out each tile's projection for each
+/// transform once, for all of its layers.
 #[must_use]
 pub fn tile_projection(tile_id: &UnwrappedTileID, frame: &LayerFrame<'_>, transform: TileTransform) -> ProjectionData {
-    let matrix = tile_matrix(tile_id, frame.view, frame.transform_params, &transform);
-    let mut data = frame.view.projection_data_for_matrix(tile_id, &matrix);
-    let translate = RenderTile::tile_unit_translation(tile_id, transform.translate, transform.anchor, frame.view);
-    data.translate = DVec2::new(f64::from(translate[0]), f64::from(translate[1]));
-    // A draw's depth range keeps the layers apart, so the shader's depth
-    // offset stays 0.
-    data
+    let make = || {
+        let matrix = tile_matrix(tile_id, frame.view, frame.transform_params, &transform);
+        let mut data = frame.view.projection_data_for_matrix(tile_id, &matrix);
+        let translate = RenderTile::tile_unit_translation(tile_id, transform.translate, transform.anchor, frame.view);
+        data.translate = DVec2::new(f64::from(translate[0]), f64::from(translate[1]));
+        // A draw's depth range keeps the layers apart, so the shader's depth
+        // offset stays 0.
+        data
+    };
+    frame.transform_params.tile_projections.get_or_make(tile_id, &transform, make)
+}
+
+/// The tile projections that the layers of a frame's transform asked for,
+/// by tile and [`TileTransform`]. A transform's projection matrices and view
+/// don't change, so neither do they.
+#[derive(Default)]
+pub(crate) struct TileProjections(Mutex<HashMap<(UnwrappedTileID, TransformKey), ProjectionData>>);
+
+impl TileProjections {
+    /// No projections, in the storage of `self`'s, for the transform of
+    /// another frame.
+    pub(crate) fn recycle(self) -> TileProjections {
+        let mut projections = self.0.into_inner();
+        projections.clear();
+        TileProjections(Mutex::new(projections))
+    }
+
+    /// The projection of `tile_id` placed as `transform` says, made by
+    /// `make` the first time it is asked for.
+    fn get_or_make(
+        &self,
+        tile_id: &UnwrappedTileID,
+        transform: &TileTransform,
+        make: impl FnOnce() -> ProjectionData,
+    ) -> ProjectionData {
+        *self.0.lock().entry((*tile_id, TransformKey::of(transform))).or_insert_with(make)
+    }
+}
+
+/// A [`TileTransform`] as a key: its translate by its bits.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TransformKey {
+    translate: [u32; 2],
+    anchor: TranslateAnchorType,
+    near_clipped: bool,
+    pixel_aligned: bool,
+}
+
+impl TransformKey {
+    fn of(transform: &TileTransform) -> TransformKey {
+        TransformKey {
+            translate: transform.translate.map(f32::to_bits),
+            anchor: transform.anchor,
+            near_clipped: transform.near_clipped,
+            pixel_aligned: transform.pixel_aligned,
+        }
+    }
 }
 
 impl ProjectionData {
