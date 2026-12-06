@@ -354,6 +354,7 @@ async function run({
   fallbackFontFaces,
   camera,
   localIdeographs,
+  capDrapeMemory,
   panic,
 }: Start): Promise<Handle> {
   const {
@@ -453,6 +454,7 @@ async function run({
       fallbackFontFaces,
       localIdeographs,
       onFrame,
+      capDrapeMemory,
     );
   } catch (error) {
     if (!stopToRestart(error)) throw error;

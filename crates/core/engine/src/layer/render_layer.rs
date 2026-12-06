@@ -651,9 +651,12 @@ pub trait Layer: Sized + 'static {
     /// so that they stay through a restyle.
     const RESTYLE_KEEPS_TILES: bool = false;
 
-    /// Whether the type has cross-faded properties, whose evaluation takes
-    /// the frame's cross-fade.
-    const CROSSFADES: bool = false;
+    /// Whether this layer currently uses cross-faded properties (such as a
+    /// pattern or line dasharray) whose evaluation takes the frame's
+    /// cross-fade.
+    fn crossfades(_values: &LayerValues<Self::Style>) -> bool {
+        false
+    }
 
     /// Whether the type's layers draw on the tiles that are fading out
     /// while a placement fades their marks out.
@@ -1030,7 +1033,14 @@ pub trait RenderLayer {
     /// Whether a paint value of the layer is still in transition.
     fn has_transition(&self) -> bool;
 
-    /// Whether the layer has a pattern property and is in a cross-fade.
+    /// Whether the layer currently has a cross-faded property (such as a
+    /// pattern or line dasharray) that cross-fades across integer zoom levels.
+    fn uses_crossfade(&self) -> bool {
+        false
+    }
+
+    /// Whether the layer has a pattern or dasharray property and is in a
+    /// cross-fade.
     fn has_crossfade(&self) -> bool;
 
     /// The frame's update of the layer: finds the tiles of `parameters`'
@@ -1275,7 +1285,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) {
-        let mut evaluated = self.values.evaluate(parameters, L::CROSSFADES);
+        let mut evaluated = self.values.evaluate(parameters, L::crossfades(&self.values));
         let evaluation =
             self.layer.evaluate(EvaluateCx { values: &self.values, parameters, evaluated: &mut evaluated });
         self.base.passes = evaluation.passes();
@@ -1287,8 +1297,12 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         <L::Style as StyleLayerType>::PaintProperties::has_transition(&self.values.transitioning)
     }
 
+    fn uses_crossfade(&self) -> bool {
+        L::crossfades(&self.values)
+    }
+
     fn has_crossfade(&self) -> bool {
-        L::CROSSFADES && self.values.evaluated.crossfade.t != 1.0
+        L::crossfades(&self.values) && self.values.evaluated.crossfade.t != 1.0
     }
 
     fn update(&mut self, parameters: &mut LayerUpdateParameters<'_>) {

@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Columns2,
   Crosshair,
+  Gauge,
   Globe,
   Grid2x2,
   Info,
@@ -116,7 +117,8 @@ export function App({ bridge }: { bridge: MapBridge }) {
     tools.label_boxes ||
     tools.inspect ||
     state.telemetry.enabled ||
-    state.compare;
+    state.compare ||
+    state.capDrapeMemory;
 
   const [, , , bearing, pitch] = state.camera;
   const compassActive = Math.abs(bearing) > 0.5 || Math.abs(pitch) > 0.5;
@@ -469,6 +471,16 @@ export function App({ bridge }: { bridge: MapBridge }) {
                   active={state.compare}
                   fullWidth
                   onClick={() => bridge.actions.setCompare(!state.compare)}
+                />
+
+                <ToolTile
+                  icon={<Gauge className="size-3.5" />}
+                  label="Cap drape memory"
+                  active={state.capDrapeMemory}
+                  fullWidth
+                  onClick={() =>
+                    bridge.actions.setCapDrapeMemory(!state.capDrapeMemory)
+                  }
                 />
 
                 {state.canSwitchBackend && (

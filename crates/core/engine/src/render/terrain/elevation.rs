@@ -12,6 +12,7 @@ use mln_style::geometry::Point;
 use mln_style::hash::HashMap;
 use mln_style::sort;
 use mln_style::tile_id::CanonicalTileID;
+use smallvec::SmallVec;
 
 use crate::camera::{Elevation, TileCoordinate, TileProjector, VerticalPerspectiveProjection, View};
 use crate::geo::ScreenCoordinate;
@@ -27,12 +28,32 @@ struct DrawnDem {
     id: OverscaledTileID,
     /// The DEM tile's bordered image, `dim + 2` texels a side.
     image: Arc<PremultipliedImage>,
+    /// Monotonic identity of `image`'s contents.
+    image_id: u64,
     dim: u32,
     coords: DemCoords,
     /// The lowest and highest heights of the DEM tile's own pixels, in
     /// meters, not exaggerated.
     min: f32,
     max: f32,
+}
+
+/// Identity of one drawn terrain tile's DEM binding in [`TileGroundStamp`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DrawnTileStamp {
+    tile: OverscaledTileID,
+    dem: Option<(OverscaledTileID, DemCoords, u64)>,
+}
+
+/// Identity of the subset of a [`TerrainElevation`] surface that overlaps one
+/// tile's sampled points, so adding or dropping distant terrain tiles does not
+/// invalidate unaffected tiles' cached ground heights.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct TileGroundStamp {
+    unpack: DemUnpack,
+    exaggeration_bits: u32,
+    valid_y_bits: (u64, u64),
+    tiles: SmallVec<[DrawnTileStamp; 4]>,
 }
 
 /// A terrain tile as a frame drew it.
@@ -96,7 +117,7 @@ fn drawn_dem(dem: Option<&SourceTiles>, bound: Option<(OverscaledTileID, DemCoor
     let data = dem_contents(dem?.tile(&id)?)?.dem();
     let dim = u32::try_from(data.dim).ok()?;
     let (min, max) = data.range();
-    Some(DrawnDem { id, image: Arc::clone(data.shared_image()), dim, coords, min, max })
+    Some(DrawnDem { id, image: Arc::clone(data.shared_image()), image_id: data.image_id(), dim, coords, min, max })
 }
 
 impl TerrainElevation {
@@ -134,7 +155,7 @@ impl TerrainElevation {
         let (tiles, mask) = ((1u32 << dz) as f32, (1u32 << dz) - 1);
         let (x, y) = ((tile.canonical.x & mask) as f32, (tile.canonical.y & mask) as f32);
         let coords = DemCoords { scale: 1.0 / tiles, offset: [x / tiles, y / tiles] };
-        let dem_tile = DrawnDem { id: dem_id, image, dim, coords, min, max };
+        let dem_tile = DrawnDem { id: dem_id, image, image_id: dem.image_id(), dim, coords, min, max };
         let tiles = vec![DrawnTile { id: tile, dem: Some(dem_tile), drawn: true }];
         TerrainElevation::of_drawn(tiles, DemUnpack::of(dem.encoding), exaggeration, WorldMapping::default())
     }
@@ -181,6 +202,38 @@ impl TerrainElevation {
     #[must_use]
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Identity of the drawn terrain tiles overlapping the inclusive tile-unit
+    /// bounding box `bounds = ([min_x, min_y], [max_x, max_y])` inside `tile`.
+    pub(crate) fn tile_stamp(&self, tile: UnwrappedTileID, bounds: ([i16; 2], [i16; 2])) -> TileGroundStamp {
+        let tiles = (1u64 << tile.canonical.z) as f64;
+        let extent = f64::from(mln_style::constants::EXTENT);
+        let qx0 = f64::from(tile.wrap) + (f64::from(tile.canonical.x) + f64::from(bounds.0[0]) / extent) / tiles;
+        let qx1 = f64::from(tile.wrap) + (f64::from(tile.canonical.x) + f64::from(bounds.1[0]) / extent) / tiles;
+        let qy0 = ((f64::from(tile.canonical.y) + f64::from(bounds.0[1]) / extent) / tiles).clamp(0.0, 1.0);
+        let qy1 = ((f64::from(tile.canonical.y) + f64::from(bounds.1[1]) / extent) / tiles).clamp(0.0, 1.0);
+
+        let mut matched: SmallVec<[DrawnTileStamp; 4]> = SmallVec::new();
+        for drawn in self.tiles.iter().filter(|drawn| drawn.drawn) {
+            let dtiles = (1u64 << drawn.id.canonical.z) as f64;
+            let dx0 = f64::from(drawn.id.wrap) + f64::from(drawn.id.canonical.x) / dtiles;
+            let dx1 = f64::from(drawn.id.wrap) + (f64::from(drawn.id.canonical.x) + 1.0) / dtiles;
+            let dy0 = f64::from(drawn.id.canonical.y) / dtiles;
+            let dy1 = (f64::from(drawn.id.canonical.y) + 1.0) / dtiles;
+            if dx0 <= qx1 && dx1 >= qx0 && dy0 <= qy1 && dy1 >= qy0 {
+                let dem = drawn.dem.as_ref().map(|d| (d.id, d.coords, d.image_id));
+                matched.push(DrawnTileStamp { tile: drawn.id, dem });
+            }
+        }
+        sort::sort_by(&mut matched, |a, b| a.tile.cmp(&b.tile));
+        let valid = self.world.valid_world_box();
+        TileGroundStamp {
+            unpack: self.unpack,
+            exaggeration_bits: self.exaggeration.to_bits(),
+            valid_y_bits: (valid.min.y.to_bits(), valid.max.y.to_bits()),
+            tiles: matched,
+        }
     }
 
     /// This ground, with the DEM tiles with data that `dem`, the terrain's
@@ -654,5 +707,45 @@ mod tests {
         state.set_size(mln_style::size::Size::new(256, 256));
         let vis = tile_ground.visibility(state.view(), Point::new(0.0, 0.0), 0.0);
         assert!(vis.is_finite() && (0.0..=1.0).contains(&vis), "unexpected visibility {vis}");
+    }
+
+    /// `tile_stamp` depends only on the drawn terrain tiles overlapping the
+    /// queried tile's point bounds, ignoring unrelated terrain tiles entering
+    /// or leaving the cover and cover ordering changes.
+    #[test]
+    fn tile_stamp_ignores_unrelated_terrain_tiles_and_detects_overlapping_changes() {
+        let tile = |z, x, y| TerrainTile { id: OverscaledTileID::new(z, 0, CanonicalTileID::new(z, x, y)), dem: None };
+        let cover_of = |tiles| TerrainCover {
+            source_id: "dem".to_owned(),
+            tile_size: 512,
+            tiles,
+            center: None,
+            dem_tiles: Vec::new(),
+            ranges: ElevationRanges::default(),
+            world: WorldMapping::default(),
+        };
+        let target = UnwrappedTileID::with_wrap(0, CanonicalTileID::new(2, 0, 0));
+        let bounds = ([0, 0], [8192, 8192]);
+
+        let g1 =
+            TerrainElevation::new(&cover_of(vec![tile(2, 0, 0)]), None, DemUnpack::of(RasterEncoding::Terrarium), 1.0);
+        let g2 = TerrainElevation::new(
+            &cover_of(vec![tile(2, 3, 3), tile(2, 0, 0)]),
+            None,
+            DemUnpack::of(RasterEncoding::Terrarium),
+            1.0,
+        );
+        let g3 = TerrainElevation::new(
+            &cover_of(vec![tile(2, 0, 0), tile(2, 1, 0)]),
+            None,
+            DemUnpack::of(RasterEncoding::Terrarium),
+            1.0,
+        );
+        let g4 =
+            TerrainElevation::new(&cover_of(vec![tile(2, 0, 0)]), None, DemUnpack::of(RasterEncoding::Terrarium), 2.0);
+
+        assert_eq!(g1.tile_stamp(target, bounds), g2.tile_stamp(target, bounds), "unrelated tile keeps stamp");
+        assert_ne!(g1.tile_stamp(target, bounds), g3.tile_stamp(target, bounds), "adjacent tile on edge changes stamp");
+        assert_ne!(g1.tile_stamp(target, bounds), g4.tile_stamp(target, bounds), "exaggeration changes stamp");
     }
 }

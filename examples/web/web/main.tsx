@@ -191,6 +191,7 @@ toMap({ type: "preload", style: initialStyle, ratio, zoom: initialCamera[2] });
 
 const panic = params.get("panic");
 const panicMessage = "panic=<map|tile> asked for this panic";
+const capDrapeMemory = params.has("drape-cap");
 
 compiling.then(
   (module) => {
@@ -216,6 +217,7 @@ compiling.then(
         fallbackFontFaces,
         camera: initialCamera,
         localIdeographs,
+        capDrapeMemory,
         panic: panic === "map" ? panicMessage : undefined,
       },
       [offscreen, ...controls],
@@ -422,6 +424,7 @@ const bridge = new MapBridge(
     ratio,
     lab: null,
     compare: false,
+    capDrapeMemory,
     telemetry: {
       enabled: false,
       fps: null,
@@ -497,6 +500,13 @@ const bridge = new MapBridge(
     },
     setCompare(on) {
       void setComparing(on);
+    },
+    setCapDrapeMemory(on) {
+      const url = new URL(location.href);
+      if (on) url.searchParams.set("drape-cap", "");
+      else url.searchParams.delete("drape-cap");
+      url.hash = hashFromCamera(latestCamera);
+      location.assign(url);
     },
     setTelemetry(on) {
       setTelemetry(on);

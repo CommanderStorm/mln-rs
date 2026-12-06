@@ -63,10 +63,11 @@ impl DemContents {
     }
 
     /// Copies the edge of `border`, the tile's neighbour at `offset`, into
-    /// the DEM's border.
+    /// the DEM's border, advancing `generation` only if pixels changed.
     pub(crate) fn backfill(&mut self, border: &DemContents, offset: Offset) {
-        self.dem.backfill_border(&border.dem, offset.dx, offset.dy);
-        self.generation += 1;
+        if self.dem.backfill_border(&border.dem, offset.dx, offset.dy) {
+            self.generation += 1;
+        }
     }
 }
 

@@ -10,6 +10,7 @@ use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{AttributeDataType, Rgba, Size};
 
+use super::elevation::TileGroundStamp;
 use super::{TerrainElevation, TileGround};
 use crate::draw::context::Context;
 use crate::draw::objects::Mesh;
@@ -70,32 +71,109 @@ pub fn point_center(a1: [i16; 2]) -> [i16; 2] {
     a1.map(|value| value >> 1)
 }
 
+/// Inclusive `[min, max]` tile-unit bounds of a set of sampled points.
+pub(crate) fn point_bounds(mut points: impl Iterator<Item = [i16; 2]>) -> ([i16; 2], [i16; 2]) {
+    let Some(first) = points.next() else {
+        return ([0, 0], [0, 0]);
+    };
+    let (mut min, mut max) = (first, first);
+    for [x, y] in points {
+        min[0] = min[0].min(x);
+        min[1] = min[1].min(y);
+        max[0] = max[0].max(x);
+        max[1] = max[1].max(y);
+    }
+    (min, max)
+}
+
+struct CachedTileGround {
+    tile: UnwrappedTileID,
+    bounds: ([i16; 2], [i16; 2]),
+    stamp: TileGroundStamp,
+}
+
+struct CachedGroundHeights {
+    of: Weak<TerrainElevation>,
+    /// Per-tile terrain coverage stamp when the caller supplies the tile and
+    /// point bounds; avoids re-sampling unaffected tiles when distant terrain
+    /// tiles enter or leave the cover.
+    tile: Option<CachedTileGround>,
+    vertices: VertexBuffer,
+}
+
 /// The heights of the ground under a draw's vertices, which an attribute or
 /// storage buffer of its reads, and the ground they are of.
 #[derive(Default)]
-pub struct GroundHeights(Option<(Weak<TerrainElevation>, VertexBuffer)>);
+pub struct GroundHeights(Option<CachedGroundHeights>);
 
 impl GroundHeights {
     /// Whether they are of `ground`, which stays the frame's ground while
     /// its `Arc` does.
     #[must_use]
     pub fn are_of(&self, ground: &FrameGround) -> bool {
-        self.0.as_ref().is_some_and(|(of, _)| Weak::ptr_eq(of, &Arc::downgrade(ground.elevation())))
+        self.0.as_ref().is_some_and(|cached| Weak::ptr_eq(&cached.of, &Arc::downgrade(ground.elevation())))
+    }
+
+    /// Whether they are valid for `tile` under `ground`: O(1) when the global
+    /// `TerrainElevation` pointer is unchanged, otherwise compares only the
+    /// terrain tiles overlapping `tile`'s sampled point bounds.
+    pub fn is_valid_for(&mut self, ground: &FrameGround, tile: UnwrappedTileID) -> bool {
+        let Some(cached) = &mut self.0 else {
+            return false;
+        };
+        let current = Arc::downgrade(ground.elevation());
+        if Weak::ptr_eq(&cached.of, &current) {
+            return cached.tile.as_ref().is_none_or(|cached| cached.tile == tile);
+        }
+        if let Some(cached_tile) = &cached.tile
+            && cached_tile.tile == tile
+            && ground.elevation().tile_stamp(tile, cached_tile.bounds) == cached_tile.stamp
+        {
+            cached.of = current;
+            return true;
+        }
+        false
     }
 
     /// Makes them `heights`, of `ground`, through `res`: written over those
     /// they were where they fit, which their readers read still, else in a
     /// new buffer, which it returns for the readers to read.
     pub fn write(&mut self, res: &mut Resources<'_>, ground: &FrameGround, heights: &[f32]) -> Option<VertexBuffer> {
+        self.write_inner(res, ground, None, heights)
+    }
+
+    /// Like [`write`](Self::write), recording the per-tile terrain coverage
+    /// stamp for `tile` and the inclusive point `bounds` so future frames can
+    /// skip re-sampling when only unrelated terrain tiles change.
+    pub fn write_for(
+        &mut self,
+        res: &mut Resources<'_>,
+        ground: &FrameGround,
+        tile: UnwrappedTileID,
+        bounds: ([i16; 2], [i16; 2]),
+        heights: &[f32],
+    ) -> Option<VertexBuffer> {
+        let stamp = ground.elevation().tile_stamp(tile, bounds);
+        self.write_inner(res, ground, Some(CachedTileGround { tile, bounds, stamp }), heights)
+    }
+
+    fn write_inner(
+        &mut self,
+        res: &mut Resources<'_>,
+        ground: &FrameGround,
+        tile: Option<CachedTileGround>,
+        heights: &[f32],
+    ) -> Option<VertexBuffer> {
         let of = Arc::downgrade(ground.elevation());
-        if let Some((_, vertices)) = &self.0
-            && res.update_vertices(vertices, heights)
+        if let Some(cached) = &mut self.0
+            && res.update_vertices(&cached.vertices, heights)
         {
-            self.0 = Some((of, vertices.clone()));
+            cached.of = of;
+            cached.tile = tile;
             return None;
         }
         let vertices = res.dynamic_vertices(heights);
-        self.0 = Some((of, vertices.clone()));
+        self.0 = Some(CachedGroundHeights { of, tile, vertices: vertices.clone() });
         Some(vertices)
     }
 }
@@ -135,13 +213,14 @@ impl StandingDraw {
         name: &'static str,
         centers: &[[i16; 2]],
     ) {
-        let Some(ground) = ground.filter(|ground| !self.heights.are_of(ground)) else {
+        let Some(ground) = ground.filter(|ground| !self.heights.is_valid_for(ground, tile)) else {
             return;
         };
+        let bounds = point_bounds(centers.iter().copied());
         let tile_ground = ground.tile(tile);
         let heights: Vec<f32> =
             centers.iter().map(|&[x, y]| tile_ground.height(glam::Vec2::new(f32::from(x), f32::from(y)))).collect();
-        if let Some(vertices) = self.heights.write(res, ground, &heights)
+        if let Some(vertices) = self.heights.write_for(res, ground, tile, bounds, &heights)
             && let Some(attrs) = self.mesh.vertex_attributes_mut(res.context)
         {
             height_binding(&vertices, name).bind(attrs);
@@ -161,9 +240,11 @@ pub(crate) struct GroundDepth {
 }
 
 impl GroundDepth {
-    /// The texture of a frame of `size` device pixels, made in `context`'s
-    /// store when the frame's size changes.
+    /// The texture of a frame of `size` device pixels, rendered at half
+    /// resolution per axis (4× fewer pixels and 4× less attachment VRAM; all
+    /// shaders map NDC using the texture's actual dimensions).
     pub(crate) fn texture(&mut self, context: &mut Context, size: Size) -> Texture {
+        let size = Size::new(size.width.div_ceil(2).max(1), size.height.div_ceil(2).max(1));
         match &self.texture {
             Some((texture, made)) if *made == size => texture.clone(),
             _ => {

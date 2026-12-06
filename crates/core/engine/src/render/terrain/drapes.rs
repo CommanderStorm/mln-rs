@@ -93,9 +93,13 @@ const ZOOM_DRAPE_STEP: f64 = 0.5;
 /// all deferred drapes mid-motion while still refining when motion pauses.
 const ZOOM_SETTLE_DELAY: Duration = Duration::from_millis(100);
 /// Maximum number of staggerable drapes (already-textured stale drapes during
-/// motion/refinement, and brand-new child drapes backed by a retired ancestor
-/// stand-in) to render in one frame, nearest-tile-first.
+/// motion/refinement, tile-arrival redraws, and brand-new drapes entering
+/// during motion or backed by a retired ancestor stand-in) to render in one
+/// frame, nearest-tile-first.
 const MAX_DRAPES_PER_FRAME: usize = 2;
+/// Maximum number of dropped drape textures kept in the recycle pool while
+/// terrain is actively panning or zooming.
+const MAX_POOLED_TEXTURES: usize = 6;
 
 /// Follow-up repaint requested by deferred drapes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -172,6 +176,14 @@ pub(crate) fn drape_size(tile_size: u16, max_texture_size: u32) -> u32 {
     (u32::from(tile_size) * 2).min(max_texture_size).max(1)
 }
 
+/// The most texels a side of a surface-lit hillshade drape of terrain tiles of
+/// `tile_size` pixels: `tile_size` (half of [`drape_size`], 4× fewer texels
+/// while keeping globe and pitched hillshade slopes sharp), capped to
+/// `max_texture_size`.
+fn lit_drape_size(tile_size: u16, max_texture_size: u32) -> u32 {
+    u32::from(tile_size).min(max_texture_size).max(1)
+}
+
 /// The bytes of a drape's texture of `side` texels a side, with its mips,
 /// as [`Texture2D::bytes`](crate::draw::texture2d::Texture2D::bytes)
 /// counts them.
@@ -180,19 +192,59 @@ fn texture_bytes(side: u32) -> u64 {
     bytes + bytes / 3
 }
 
+/// The bytes held by plain drapes (at `sizes[i]`) and surface-lit drapes (at
+/// `sizes[i].min(largest_lit)`), plus one depth-stencil attachment per distinct
+/// side in use.
+fn held_bytes_with_lit(sizes: &[u32], held_plain: &[usize], held_lit: &[usize], largest_lit: u32) -> u64 {
+    let mut sides: SmallVec<[u32; 8]> = SmallVec::new();
+    let mut bytes = 0u64;
+    for i in 0..sizes.len() {
+        let size = sizes[i];
+        let plain = held_plain[i];
+        if plain > 0 {
+            bytes = bytes.saturating_add((plain as u64).saturating_mul(texture_bytes(size)));
+            if !sides.contains(&size) {
+                sides.push(size);
+            }
+        }
+        let lit = held_lit[i];
+        if lit > 0 {
+            let lit_side = size.min(largest_lit);
+            bytes = bytes.saturating_add((lit as u64).saturating_mul(texture_bytes(lit_side)));
+            if !sides.contains(&lit_side) {
+                sides.push(lit_side);
+            }
+        }
+    }
+    let ds: u64 = sides.iter().map(|&side| attachment_bytes(Size::new(side, side), DEPTH_STENCIL)).sum();
+    bytes.saturating_add(ds)
+}
+
+/// Lowers `sizes`, nearest the view's center first, until plain and surface-lit
+/// drapes hold at most `cap` bytes ([`held_bytes_with_lit`]).
+fn cap_sizes_with_lit(sizes: &mut [u32], held_plain: &[usize], held_lit: &[usize], largest_lit: u32, cap: u64) {
+    let mut limit = sizes.iter().copied().max().unwrap_or(0);
+    while held_bytes_with_lit(sizes, held_plain, held_lit, largest_lit) > cap && limit > 1 {
+        let lower = limit / 2;
+        for tile in (0..sizes.len()).rev() {
+            if sizes[tile] > lower {
+                sizes[tile] = lower;
+                if held_bytes_with_lit(sizes, held_plain, held_lit, largest_lit) <= cap {
+                    return;
+                }
+            }
+        }
+        limit = lower;
+    }
+}
+
 /// The bytes that the drapes of tiles whose drapes take `sizes` hold, where
 /// `held` drapes of each tile have a texture, with a depth and stencil of
 /// each side they have.
+#[cfg(test)]
 fn held_bytes(sizes: &[u32], held: &[usize]) -> u64 {
-    let mut sides: SmallVec<[u32; 8]> = SmallVec::new();
-    let mut bytes = 0;
-    for (&size, &held) in sizes.iter().zip(held).filter(|&(_, &held)| held > 0) {
-        bytes += held as u64 * texture_bytes(size);
-        if !sides.contains(&size) {
-            sides.push(size);
-        }
-    }
-    bytes + sides.iter().map(|&side| attachment_bytes(Size::new(side, side), DEPTH_STENCIL)).sum::<u64>()
+    let no_lit = vec![0usize; sizes.len()];
+    held_bytes_with_lit(sizes, held, &no_lit, 0)
 }
 
 /// Lowers `sizes`, each the side of the drapes of a tile of which `held`
@@ -200,20 +252,10 @@ fn held_bytes(sizes: &[u32], held: &[usize]) -> u64 {
 /// most `cap` bytes ([`held_bytes`]): the largest side allowed halves a
 /// step at a time, for the tiles farthest from the center first, down to a
 /// texel.
+#[cfg(test)]
 fn cap_sizes(sizes: &mut [u32], held: &[usize], cap: u64) {
-    let mut limit = sizes.iter().copied().max().unwrap_or(0);
-    while held_bytes(sizes, held) > cap && limit > 1 {
-        let lower = limit / 2;
-        for tile in (0..sizes.len()).rev() {
-            if sizes[tile] > lower {
-                sizes[tile] = lower;
-                if held_bytes(sizes, held) <= cap {
-                    return;
-                }
-            }
-        }
-        limit = lower;
-    }
+    let no_lit = vec![0usize; sizes.len()];
+    cap_sizes_with_lit(sizes, held, &no_lit, 0, cap);
 }
 
 /// What a drape keeps of a layer: its draws there, with the style they
@@ -363,6 +405,8 @@ struct StackDrape {
     /// The texture, and its side in texels, while the stack's layers draw
     /// something in the tile.
     texture: Option<(Texture, u32)>,
+    /// The settled target side in texels of this stack's drape in the frame.
+    size: u32,
     /// An ancestor's texture, UV transform, and tile id used as a temporary
     /// stand-in while this brand-new drape waits for its turn to render.
     stand_in: Option<(Texture, [f32; 4], OverscaledTileID)>,
@@ -381,6 +425,9 @@ struct StackDrape {
     key: DrapeKey,
     /// Whether any layer in this stack draws by the map's zoom in this frame.
     by_zoom: bool,
+    /// Whether any layer in this stack is actively cross-fading a pattern or
+    /// dasharray in this frame.
+    crossfading: bool,
     /// Whether this drape deferred a redraw because zoom is within
     /// [`ZOOM_DRAPE_STEP`].
     zoom_deferred: bool,
@@ -423,6 +470,9 @@ pub(crate) struct Drapes {
     globe: bool,
     /// The most texels a side of a drape ([`drape_size`]).
     largest: u32,
+    /// The most texels a side of a surface-lit hillshade drape
+    /// ([`lit_drape_size`]).
+    largest_lit: u32,
     /// The most bytes the drapes' textures and depths and stencils hold
     /// before the tiles farthest from the view's center take fewer texels.
     byte_cap: u64,
@@ -431,6 +481,15 @@ pub(crate) struct Drapes {
     /// Recently dropped ancestor drapes retained only while active child
     /// drapes sample them as temporary stand-ins.
     retired: Vec<RetiredDrape>,
+    /// Recently released drape textures kept briefly for same-side reuse during
+    /// panning and zooming so GPU textures are not destroyed and reallocated
+    /// every time a tile scrolls across the viewport edge.
+    pool: Vec<(Texture, u32)>,
+    /// Deadline by which unused textures in `pool` are released once motion
+    /// pauses, ensuring an idle map retains no extra GPU memory.
+    pool_deadline: Option<Instant>,
+    /// Frame clock passed to the most recent [`choose`](Self::choose) call.
+    last_time_point: Option<Instant>,
     /// Camera state of the previous frame and motion tracking, to detect
     /// continuous camera/zoom movement even when driven by `jump_to`.
     last_camera: Option<CameraStamp>,
@@ -462,11 +521,16 @@ impl Drapes {
         (byte_cap, max_texture_size): (u64, u32),
     ) {
         self.largest = drape_size(cover.tile_size, max_texture_size);
+        self.largest_lit = lit_drape_size(cover.tile_size, max_texture_size);
         self.globe = view.is_globe();
         self.byte_cap = byte_cap;
         let prev_stacks = self.stacks();
         if prev_stacks != stacks {
-            self.retired.clear();
+            for retired in self.retired.drain(..) {
+                for stack in retired.stacks.into_iter().flatten() {
+                    recycle_into(&mut self.pool, stack.texture, stack.side);
+                }
+            }
         }
         let mut kept = std::mem::take(&mut self.drapes);
         self.drapes.reserve(cover.tiles.len());
@@ -495,6 +559,7 @@ impl Drapes {
                 drape.key.lit = false;
                 drape.key.has_transition = false;
                 drape.by_zoom = false;
+                drape.crossfading = false;
                 drape.zoom_deferred = false;
                 drape.budget_deferred = false;
                 drape.stand_in = None;
@@ -502,24 +567,42 @@ impl Drapes {
             self.drapes.push(drape);
         }
         // Keep dropped tiles' textured drapes in `retired` as candidate
-        // ancestor stand-ins for any newly entered child tiles this frame.
+        // ancestor stand-ins for any newly entered child tiles this frame, or
+        // recycle their textures into `pool` when stacks changed / undrawn.
         if prev_stacks == stacks {
             for dropped in kept {
                 let mut retired_stacks: Vec<Option<RetiredStack>> = Vec::with_capacity(dropped.stacks.len());
                 let mut any = false;
                 for stack in dropped.stacks {
-                    if let (Some((texture, side)), Some(drawn)) = (stack.texture, stack.drawn) {
-                        retired_stacks.push(Some(RetiredStack { texture, side, drawn }));
-                        any = true;
-                    } else {
-                        retired_stacks.push(None);
+                    match (stack.texture, stack.drawn) {
+                        (Some((texture, side)), Some(drawn)) => {
+                            retired_stacks.push(Some(RetiredStack { texture, side, drawn }));
+                            any = true;
+                        }
+                        (texture, _) => {
+                            if let Some((texture, side)) = texture {
+                                recycle_into(&mut self.pool, texture, side);
+                            }
+                            retired_stacks.push(None);
+                        }
                     }
                 }
                 if any {
                     if let Some(existing) = self.retired.iter_mut().find(|r| r.tile == dropped.tile) {
-                        existing.stacks = retired_stacks;
+                        let replaced = std::mem::replace(&mut existing.stacks, retired_stacks);
+                        for stack in replaced.into_iter().flatten() {
+                            recycle_into(&mut self.pool, stack.texture, stack.side);
+                        }
                     } else {
                         self.retired.push(RetiredDrape { tile: dropped.tile, stacks: retired_stacks });
+                    }
+                }
+            }
+        } else {
+            for dropped in kept {
+                for stack in dropped.stacks {
+                    if let Some((texture, side)) = stack.texture {
+                        recycle_into(&mut self.pool, texture, side);
                     }
                 }
             }
@@ -555,9 +638,12 @@ impl Drapes {
         let by_bearing = !lit && base.evaluation.drapes_by_bearing;
         let by_zoom = !lit && base.evaluation.drapes_by_zoom;
         let transitioning = layer.has_transition() || layer.needs_repaint() || layer.repaint_at().is_some();
+        let crossfading = layer.has_crossfade();
         let found = source.zip(layer.found());
         for drape in &mut self.drapes {
-            let Some(StackDrape { key, by_zoom: stack_by_zoom, .. }) = drape.stacks.get_mut(stack) else {
+            let Some(StackDrape { key, by_zoom: stack_by_zoom, crossfading: stack_crossfading, .. }) =
+                drape.stacks.get_mut(stack)
+            else {
                 continue;
             };
             let start = key.tiles.len();
@@ -571,6 +657,7 @@ impl Drapes {
             key.lit = lit;
             key.has_transition |= transitioning;
             *stack_by_zoom |= by_zoom;
+            *stack_crossfading |= crossfading;
             key.layers.push(LayerKey {
                 style: Arc::clone(&base.style),
                 evaluated: Arc::clone(&base.evaluated_properties),
@@ -630,6 +717,10 @@ impl Drapes {
         self.zoom_changing = (zoom_moved && !motion_ended) || within_settle;
         self.camera_changing = camera_moved;
         self.last_camera = Some(camera);
+        self.last_time_point = time_point;
+        if camera_moved {
+            self.pool_deadline = time_point.map(|now| now + ZOOM_SETTLE_DELAY);
+        }
         self.repaint = DrapeRepaint::None;
 
         // Rank tiles nearest-to-view-center in normalized world coordinates so
@@ -649,8 +740,11 @@ impl Drapes {
 
         let mut budget = MAX_DRAPES_PER_FRAME;
         let retired = &self.retired;
-        let mut held = vec![0usize; self.drapes.len()];
-        let mut live_held = vec![0usize; self.drapes.len()];
+        let n = self.drapes.len();
+        let mut held_plain: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
+        let mut held_lit: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
+        let mut live_plain: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
+        let mut live_lit: SmallVec<[usize; 16]> = smallvec::smallvec![0; n];
         for &tile_idx in &order {
             let Drape { tile, transform, stacks, .. } = &mut self.drapes[tile_idx];
             let paint = stacks.iter().any(|drape| drape.by_zoom).then(|| {
@@ -658,8 +752,10 @@ impl Drapes {
                 let drape = parameters.drape(transform, clip_masks, composite, Size::new(0, 0), tile.to_unwrapped());
                 drape.global_paint_params()
             });
-            let mut tile_held = 0;
-            let mut tile_live_held = 0;
+            let mut tile_held_plain = 0;
+            let mut tile_held_lit = 0;
+            let mut tile_live_plain = 0;
+            let mut tile_live_lit = 0;
             for (stack_idx, drape) in stacks.iter_mut().enumerate() {
                 drape.key.global_state = Some(Arc::clone(global_state));
                 drape.key.paint = if drape.by_zoom { paint } else { None };
@@ -667,6 +763,7 @@ impl Drapes {
                 let exact = drape.drawn.as_ref().is_some_and(|drawn| drape.key.same(drawn));
                 let zoom_defer =
                     !exact && zooming && drape.drawn.as_ref().is_some_and(|drawn| drape.key.same_except_zoom(drawn));
+                let tiles_changed = drape.drawn.as_ref().is_some_and(|drawn| drape.key.tiles != drawn.tiles);
                 let budget_defer = if exact || zoom_defer {
                     false
                 } else if allow_defer && drape.texture.is_none() && drape.drawn.is_none() {
@@ -692,10 +789,22 @@ impl Drapes {
                             drape.stand_in = Some((texture, coords, ancestor_tile));
                             true
                         }
+                    } else if parameters.camera_moving {
+                        // Brand-new tile panning in at the edge during active
+                        // motion: render nearest tiles first up to budget and
+                        // drain far-edge tiles on the next frame.
+                        if budget > 0 {
+                            budget -= 1;
+                            false
+                        } else {
+                            true
+                        }
                     } else {
+                        budget = budget.saturating_sub(1);
                         false
                     }
-                } else if stagger
+                } else if allow_defer
+                    && (stagger || tiles_changed || drape.crossfading)
                     && drape.texture.is_some()
                     && drape.drawn.as_ref().is_some_and(|drawn| drape.key.can_stand_in(drawn))
                 {
@@ -706,6 +815,7 @@ impl Drapes {
                         true
                     }
                 } else {
+                    budget = budget.saturating_sub(1);
                     false
                 };
                 drape.zoom_deferred = zoom_defer;
@@ -713,21 +823,30 @@ impl Drapes {
                 let kept = exact || zoom_defer || budget_defer;
                 drape.updated = !kept;
                 let live = !kept || drape.texture.is_some();
-                tile_live_held += usize::from(live);
-                // Count waiting stand-in children in `tile_held` too so
-                // `cap_sizes` stays stable as they drain instead of shrinking
-                // active drapes on later frames.
-                tile_held += usize::from(live || drape.stand_in.is_some());
+                // Count waiting stand-in and deferred new children in `held`
+                // too so `cap_sizes` stays stable as they drain instead of
+                // shrinking active drapes on later frames.
+                let reserved = live || drape.stand_in.is_some() || drape.budget_deferred;
+                if drape.key.lit {
+                    tile_live_lit += usize::from(live);
+                    tile_held_lit += usize::from(reserved);
+                } else {
+                    tile_live_plain += usize::from(live);
+                    tile_held_plain += usize::from(reserved);
+                }
             }
-            held[tile_idx] = tile_held;
-            live_held[tile_idx] = tile_live_held;
+            held_plain[tile_idx] = tile_held_plain;
+            held_lit[tile_idx] = tile_held_lit;
+            live_plain[tile_idx] = tile_live_plain;
+            live_lit[tile_idx] = tile_live_lit;
         }
-        let mut sizes = vec![self.largest; self.drapes.len()];
-        cap_sizes(&mut sizes, &held, self.byte_cap);
-        // Prune retired stacks not referenced by any stand-in, and drop all
-        // stand-ins only if the textures and attachments that actually coexist
-        // this frame (`live_held` + `retired_bytes`) would exceed `byte_cap`.
-        // `held` already counts waiting children, so `sizes` remains unchanged.
+        let mut sizes: SmallVec<[u32; 16]> = smallvec::smallvec![self.largest; n];
+        cap_sizes_with_lit(&mut sizes, &held_plain, &held_lit, self.largest_lit, self.byte_cap);
+        // Prune retired stacks not referenced by any stand-in (recycling their
+        // textures into `pool`), and drop all stand-ins only if the textures
+        // and attachments that actually coexist this frame (`live` +
+        // `retired_bytes`) would exceed `byte_cap`. `held` already counts
+        // waiting children, so `sizes` remains unchanged.
         let mut retired_bytes = 0u64;
         for ancestor in &mut self.retired {
             for (stack_idx, slot) in ancestor.stacks.iter_mut().enumerate() {
@@ -738,16 +857,16 @@ impl Drapes {
                         .is_some_and(|stack| stack.stand_in.as_ref().is_some_and(|(_, _, tile)| *tile == ancestor.tile))
                 });
                 if !referenced {
-                    *slot = None;
+                    if let Some(stack) = slot.take() {
+                        recycle_into(&mut self.pool, stack.texture, stack.side);
+                    }
                 } else if let Some(stack) = slot {
                     retired_bytes = retired_bytes.saturating_add(texture_bytes(stack.side));
                 }
             }
         }
-        if self.byte_cap < u64::MAX
-            && retired_bytes > 0
-            && held_bytes(&sizes, &live_held).saturating_add(retired_bytes) > self.byte_cap
-        {
+        let live_bytes = held_bytes_with_lit(&sizes, &live_plain, &live_lit, self.largest_lit);
+        if self.byte_cap < u64::MAX && retired_bytes > 0 && live_bytes.saturating_add(retired_bytes) > self.byte_cap {
             for drape in &mut self.drapes {
                 for stack in &mut drape.stacks {
                     if stack.stand_in.take().is_some() {
@@ -762,18 +881,40 @@ impl Drapes {
         }
         let mut any_budget_deferred = false;
         let mut any_zoom_deferred = false;
-        for (drape, size) in self.drapes.iter_mut().zip(sizes) {
+        for &tile_idx in &order {
+            let size = sizes[tile_idx];
+            let drape = &mut self.drapes[tile_idx];
             drape.size = size;
-            for drape in &mut drape.stacks {
-                drape.updated |= drape.texture.as_ref().is_some_and(|&(_, side)| side != size);
-                if drape.updated {
-                    drape.zoom_deferred = false;
-                    drape.budget_deferred = false;
-                    drape.stand_in = None;
-                    drape.previous = std::mem::take(&mut drape.layers);
+            for stack in &mut drape.stacks {
+                let stack_size = if stack.key.lit { size.min(self.largest_lit) } else { size };
+                stack.size = stack_size;
+                if let Some(&(_, side)) = stack.texture.as_ref()
+                    && side != stack_size
+                    && !stack.updated
+                {
+                    // Shrinking must happen immediately to stay within
+                    // `byte_cap`, while growing a drape that moved closer to
+                    // the center can stagger behind the per-frame budget during
+                    // active motion.
+                    if side < stack_size && allow_defer && stagger {
+                        if budget > 0 {
+                            budget -= 1;
+                            stack.updated = true;
+                        } else {
+                            stack.budget_deferred = true;
+                        }
+                    } else {
+                        stack.updated = true;
+                    }
                 }
-                any_budget_deferred |= drape.budget_deferred;
-                any_zoom_deferred |= drape.zoom_deferred;
+                if stack.updated {
+                    stack.zoom_deferred = false;
+                    stack.budget_deferred = false;
+                    stack.stand_in = None;
+                    stack.previous = std::mem::take(&mut stack.layers);
+                }
+                any_budget_deferred |= stack.budget_deferred;
+                any_zoom_deferred |= stack.zoom_deferred;
             }
         }
         self.repaint = if any_budget_deferred {
@@ -812,8 +953,9 @@ impl Drapes {
         // The draws' updates don't read what the layers composite with, which
         // the upload makes.
         let layer_composite = &mut LayerComposite::default();
-        for Drape { tile, transform, size, clip_masks, stacks, .. } in &mut self.drapes {
-            let Some(StackDrape { layers, previous, .. }) = stacks.get_mut(stack).filter(|drape| drape.updated) else {
+        for Drape { tile, transform, clip_masks, stacks, .. } in &mut self.drapes {
+            let Some(StackDrape { size, layers, previous, .. }) = stacks.get_mut(stack).filter(|drape| drape.updated)
+            else {
                 continue;
             };
             // What was made for another style of the layer goes, as the
@@ -834,11 +976,12 @@ impl Drapes {
 
     /// Ends the frame's update of the drapes: what they kept of layers that
     /// no longer drape in their stack goes. An updated drape whose layers draw
-    /// something has a texture of its tile's side, made in the stores of
-    /// `context`, which it draws again; one whose layers draw nothing lets
-    /// go of its texture and draws no pass.
+    /// something has a texture of its stack's side, recycled from the pool or
+    /// made in the stores of `context`, which it draws again; one whose layers
+    /// draw nothing lets go of its texture and draws no pass.
     pub(crate) fn finish_update(&mut self, context: &mut Context) {
-        for Drape { size, stacks, .. } in &mut self.drapes {
+        let pool_len_before = self.pool.len();
+        for Drape { stacks, .. } in &mut self.drapes {
             for drape in stacks.iter_mut() {
                 drape.previous.clear();
                 if !drape.updated {
@@ -849,13 +992,73 @@ impl Drapes {
                     layer.draws.visit_groups(&mut |group| draws |= group.draws());
                 }
                 if !draws {
-                    drape.texture = None;
+                    if let Some((texture, side)) = drape.texture.take() {
+                        recycle_into(&mut self.pool, texture, side);
+                    }
                     drape.updated = false;
                     drape.drawn = Some(std::mem::take(&mut drape.key));
-                } else if drape.texture.as_ref().is_none_or(|&(_, side)| side != *size) {
-                    drape.texture = Some((drape_texture(context, *size), *size));
+                } else if drape.texture.as_ref().is_none_or(|&(_, side)| side != drape.size) {
+                    if let Some((texture, side)) = drape.texture.take() {
+                        recycle_into(&mut self.pool, texture, side);
+                    }
+                    let texture = take_or_create_texture(&mut self.pool, context, drape.size);
+                    drape.texture = Some((texture, drape.size));
                 }
             }
+        }
+        if self.pool.len() != pool_len_before {
+            self.pool_deadline = self.last_time_point.map(|now| now + ZOOM_SETTLE_DELAY);
+        }
+        let active_motion =
+            self.was_camera_moving || self.camera_changing || self.zoom_changing || self.repaint != DrapeRepaint::None;
+        if !active_motion {
+            self.pool.clear();
+            self.pool_deadline = None;
+            return;
+        }
+        // Keep pooled textures within the configured byte cap.
+        if self.byte_cap < u64::MAX && !self.pool.is_empty() {
+            let mut sides: SmallVec<[u32; 8]> = SmallVec::new();
+            let mut used = 0u64;
+            for drape in self.drapes.iter().flat_map(|d| &d.stacks) {
+                if let Some(&(_, side)) = drape.texture.as_ref() {
+                    used = used.saturating_add(texture_bytes(side));
+                    if !sides.contains(&side) {
+                        sides.push(side);
+                    }
+                }
+            }
+            for stack in self.retired.iter().flat_map(|r| &r.stacks).flatten() {
+                used = used.saturating_add(texture_bytes(stack.side));
+            }
+            for &side in &sides {
+                used = used.saturating_add(attachment_bytes(Size::new(side, side), DEPTH_STENCIL));
+            }
+            let mut pooled = 0u64;
+            let cap = self.byte_cap;
+            self.pool.retain(|&(_, side)| {
+                let bytes = texture_bytes(side);
+                if used.saturating_add(pooled).saturating_add(bytes) <= cap {
+                    pooled = pooled.saturating_add(bytes);
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        if self.pool.is_empty() {
+            self.pool_deadline = None;
+        } else if let Some(now) = self.last_time_point {
+            let deadline = *self.pool_deadline.get_or_insert(now + ZOOM_SETTLE_DELAY);
+            if now >= deadline {
+                self.pool.clear();
+                self.pool_deadline = None;
+            } else if self.repaint == DrapeRepaint::None {
+                self.repaint = DrapeRepaint::At(deadline);
+            }
+        } else if self.repaint == DrapeRepaint::None {
+            self.pool.clear();
+            self.pool_deadline = None;
         }
     }
 
@@ -971,7 +1174,11 @@ impl Drapes {
     /// their keys don't tell, such as the style's images, or the frame that
     /// drew them failed.
     pub(crate) fn redraw(&mut self) {
-        self.repaint = DrapeRepaint::None;
+        self.repaint = if self.pool.is_empty() {
+            DrapeRepaint::None
+        } else {
+            self.pool_deadline.map_or(DrapeRepaint::None, DrapeRepaint::At)
+        };
         self.last_zoom_moved_at = None;
         self.retired.clear();
         for drape in self.drapes.iter_mut().flat_map(|drape| &mut drape.stacks) {
@@ -980,9 +1187,16 @@ impl Drapes {
         }
     }
 
+    /// How many textures are currently retained in the recycle pool.
+    #[cfg(test)]
+    pub(crate) fn pooled_count(&self) -> usize {
+        self.pool.len()
+    }
+
     /// Counts in the rendering stats of `context` the drapes whose textures
-    /// are made, and the bytes of their textures and of the depths, stencils
-    /// and composites they draw with.
+    /// are made, and the bytes of their textures (including any pooled drape
+    /// textures still resident on the GPU) and of the depths, stencils and
+    /// composites they draw with.
     pub(crate) fn count(&self, context: &mut Context) {
         let (mut drapes, mut bytes) = (0, 0);
         let active_textures = self
@@ -998,6 +1212,11 @@ impl Drapes {
         for texture in active_textures.chain(retired_textures) {
             if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
                 drapes += 1;
+                bytes += texture.bytes();
+            }
+        }
+        for (texture, _) in &self.pool {
+            if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
                 bytes += texture.bytes();
             }
         }
@@ -1181,6 +1400,24 @@ impl Drapes {
                 }
             }
         }
+    }
+}
+
+/// Stores a dropped drape texture in `pool` for same-side reuse while below
+/// [`MAX_POOLED_TEXTURES`].
+fn recycle_into(pool: &mut Vec<(Texture, u32)>, texture: Texture, side: u32) {
+    if pool.len() < MAX_POOLED_TEXTURES {
+        pool.push((texture, side));
+    }
+}
+
+/// Reuses a pooled drape texture of `side` texels if available, otherwise
+/// allocates a new one in `context`.
+fn take_or_create_texture(pool: &mut Vec<(Texture, u32)>, context: &mut Context, side: u32) -> Texture {
+    if let Some(index) = pool.iter().position(|&(_, pooled_side)| pooled_side == side) {
+        pool.swap_remove(index).0
+    } else {
+        drape_texture(context, side)
     }
 }
 

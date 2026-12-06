@@ -79,9 +79,16 @@ mod tests {
         Context::new(*crate::tests::fake_gpu::FakeGpu::default().caps(), 1.0)
     }
 
-    fn dem() -> DemContents {
-        let image = PremultipliedImage::new(Size::new(4, 4));
+    fn dem_filled(pixel: [u8; 4]) -> DemContents {
+        let mut image = PremultipliedImage::new(Size::new(4, 4));
+        for chunk in image.data.as_chunks_mut::<4>().0 {
+            *chunk = pixel;
+        }
         DemContents::new(DEMData::new(&image, RasterEncoding::Terrarium).unwrap())
+    }
+
+    fn dem() -> DemContents {
+        dem_filled([0, 0, 0, 0])
     }
 
     #[test]
@@ -93,7 +100,12 @@ mod tests {
         assert_eq!(context.texture(&first).unwrap().size(), mln_gfx::Size::new(6, 6), "with its border");
         assert_eq!(textures.texture(&mut context, &dem), first);
 
+        // Identical neighbor pixels do not trigger a re-upload.
         dem.backfill(&self::dem(), Offset { dx: 1, dy: 0 });
+        assert_eq!(textures.texture(&mut context, &dem), first);
+
+        // Distinct neighbor pixels backfill the border and upload a new texture.
+        dem.backfill(&dem_filled([128, 0, 0, 255]), Offset { dx: 1, dy: 0 });
         let second = textures.texture(&mut context, &dem);
         assert_ne!(second, first);
         assert_eq!(textures.texture(&mut context, &dem), second);

@@ -41,6 +41,7 @@ export interface BridgeState {
   ratio: number;
   lab: LabSnapshot | null;
   compare: boolean;
+  capDrapeMemory: boolean;
   telemetry: TelemetryState;
   initialShowcaseId: string | null;
   fixedViewport: boolean;
@@ -59,6 +60,7 @@ export interface BridgeActions {
   zoomBy(delta: number): void;
   resetNorth(): void;
   setCompare(on: boolean): void;
+  setCapDrapeMemory(on: boolean): void;
   setTelemetry(on: boolean): void;
   switchBackend(): void;
   getPreviewModule(): Promise<WebAssembly.Module>;

@@ -518,6 +518,11 @@ impl RenderOrchestrator {
         &mut self.terrain
     }
 
+    #[cfg(test)]
+    pub(crate) fn layer_evaluated(&self, id: &str) -> Option<&Arc<dyn ErasedEvaluatedLayer>> {
+        self.layers.iter().find(|layer| layer.id() == id).map(|layer| &layer.base().evaluated_properties)
+    }
+
     pub(crate) fn dump_debug_logs(&self) {
         for source in self.render_sources.values() {
             source.dump_debug_logs();

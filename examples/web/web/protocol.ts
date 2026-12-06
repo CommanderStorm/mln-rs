@@ -256,6 +256,8 @@ export interface Start {
    * downloading them.
    */
   localIdeographs: boolean;
+  /** Whether to enable the demo's optional terrain drape GPU memory cap. */
+  capDrapeMemory: boolean;
   /** A message to panic with once the map exists, for check/check.mjs. */
   panic: string | undefined;
 }

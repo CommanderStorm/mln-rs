@@ -500,6 +500,7 @@ impl RenderOrchestrator {
 
             if layer_added_or_changed
                 || zoom_changed_and_matters
+                || (clock.zoom_changed && layer.uses_crossfade())
                 || camera_changed_and_matters
                 || host_changed_and_matters
                 || global_state_changed_and_matters
@@ -769,8 +770,11 @@ impl RenderOrchestrator {
         }
 
         // What cross-fades follows the zoom history rather than a property's
-        // transition: the map draws until the fade ends.
-        if self.zoom_history.cross_fading(time_point, self.cross_fade_duration) {
+        // transition: the map draws until the fade ends, only when a visible
+        // layer actually uses cross-faded properties.
+        if self.zoom_history.cross_fading(time_point, self.cross_fade_duration)
+            && self.layers.iter().any(|layer| is_visible_at(layer.as_ref(), zoom) && layer.uses_crossfade())
+        {
             return true;
         }
 

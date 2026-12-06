@@ -982,3 +982,125 @@ fn new_child_drapes_sample_retired_ancestor_while_rendering_progressively() {
     assert!((terrain2.mem_drapes as u64) <= limit, "frame 2 within cap: {terrain2:?}");
     assert_eq!(0, map.renderer.renderer.terrain().drapes().retired_count());
 }
+
+/// Panning new terrain tiles into view while `camera_moving` is true caps even
+/// ancestorless drapes to 2/frame and drains the rest on subsequent frames.
+#[test]
+fn panning_new_tiles_during_motion_staggers_drape_draws() {
+    let mut map = DrapedMap::new(Tiles::default());
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 0.0).unwrap()),
+        zoom: Some(2.0),
+        ..Default::default()
+    });
+    map.settle();
+
+    // Jump to an unrelated longitude (no shared tiles or retired ancestors)
+    // while camera_moving is active: all 4 tiles are brand-new with no ancestor.
+    map.camera_moving = true;
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 180.0).unwrap()),
+        zoom: Some(2.0),
+        ..Default::default()
+    });
+    let (_, repaint1, drawn1) = map.frame_status();
+    assert_eq!(2, drawn1.len(), "caps brand-new drapes during motion to 2: {drawn1:?}");
+    assert!(repaint1, "requests immediate repaint to drain remaining tiles");
+
+    let (_, _, drawn2) = map.frame_status();
+    assert_eq!(2, drawn2.len(), "drains remaining 2 drapes on next frame: {drawn2:?}");
+    assert_eq!(4, (&drawn1 | &drawn2).len());
+    assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
+}
+
+/// A standalone viewport-lit hillshade stack renders into a tile-size drape
+/// (half the side, 4× fewer texels than plain vector drapes).
+#[test]
+fn surface_lit_hillshade_drapes_use_tile_resolution() {
+    let (mut map, _) = settled(Tiles::default());
+    map.add_layer(VIEWPORT_LIT_HILLSHADE, Some("fill"));
+    map.settle();
+    let stats = map.renderer.renderer.rendering_stats().terrain;
+    // Stack 0 (background + raster): 4 plain 1024 drapes.
+    // Stack 1 (viewport-lit hillshade): 4 lit 512 drapes.
+    // Stack 2 (fill + line in north-west): 1 plain 1024 drape.
+    // Plus depth/stencil attachments for sides 1024 and 512.
+    let plain_bytes = 5 * DRAPE_BYTES;
+    let lit_bytes = 4 * (512 * 512 * 4 * 4 / 3);
+    let ds_bytes = DEPTH_STENCIL_BYTES + 512 * 512 * 4;
+    assert_eq!(stats.mem_drapes as u64, plain_bytes + lit_bytes + ds_bytes);
+}
+
+/// Pooled drape textures are counted in `mem_drapes` while retained during
+/// active motion, schedule a settle cleanup when motion pauses, and are
+/// released once the cleanup deadline passes so an idle map retains none.
+#[test]
+fn pooled_drape_textures_are_counted_and_released_when_idle() {
+    let mut map = DrapedMap::new(Tiles::default());
+    let start = crate::tests::start_time();
+    map.time_point = Some(start);
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 0.0).unwrap()),
+        zoom: Some(3.0),
+        ..Default::default()
+    });
+    map.settle();
+    assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count());
+
+    // Jump to an unrelated tile neighborhood (without crossing the antimeridian)
+    // while `camera_moving` is true: the 4 old tiles recycle into the pool; 2
+    // are reused immediately and 2 remain pooled.
+    map.camera_moving = true;
+    map.time_point = Some(start + Duration::from_millis(16));
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 90.0).unwrap()),
+        zoom: Some(3.0),
+        ..Default::default()
+    });
+    let (_, repaint1, drawn1) = map.frame_status();
+    assert_eq!(2, drawn1.len());
+    assert!(repaint1);
+    assert_eq!(2, map.renderer.renderer.terrain().drapes().pooled_count());
+    let stats1 = map.renderer.renderer.rendering_stats().terrain;
+    assert_eq!(2, stats1.drapes);
+    // 2 active + 2 pooled drapes + depth/stencil.
+    assert_eq!(4 * DRAPE_BYTES + DEPTH_STENCIL_BYTES, stats1.mem_drapes as u64);
+
+    // Next frame drains the remaining 2 tiles using the 2 pooled textures.
+    map.time_point = Some(start + Duration::from_millis(32));
+    let (_, _, _, drawn2) = map.frame_info();
+    assert_eq!(2, drawn2.len());
+    assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count());
+
+    // Pan onto the interior of one of those 4 tiles while `camera_moving` stays
+    // true (simulating a paused gesture): 3 tiles leave the viewport into the
+    // pool with no remaining drape draws, scheduling a cleanup deadline that
+    // clears the pool once it elapses.
+    let pause_at = start + Duration::from_millis(50);
+    map.time_point = Some(pause_at);
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(21.0, 67.5).unwrap()),
+        zoom: Some(3.0),
+        ..Default::default()
+    });
+    let (_, repaint_after_drop, repaint_at, drawn_after_drop) = map.frame_info();
+    assert!(drawn_after_drop.is_empty());
+    assert!(!repaint_after_drop);
+    let pooled_now = map.renderer.renderer.terrain().drapes().pooled_count();
+    assert_eq!(3, pooled_now, "dropped tile textures enter the pool during motion");
+    let expected_deadline = pause_at + Duration::from_millis(100);
+    assert_eq!(Some(expected_deadline), repaint_at, "schedules idle cleanup for pooled textures");
+    let stats_pooled = map.renderer.renderer.rendering_stats().terrain;
+    assert_eq!(1, stats_pooled.drapes);
+    assert_eq!(
+        (stats_pooled.drapes + pooled_now) as u64 * DRAPE_BYTES + DEPTH_STENCIL_BYTES,
+        stats_pooled.mem_drapes as u64,
+        "mem_drapes includes pooled GPU textures"
+    );
+
+    map.time_point = Some(expected_deadline);
+    let (_, repaint_done, repaint_at_done, _) = map.frame_info();
+    assert!(!repaint_done);
+    assert_eq!(None, repaint_at_done);
+    assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count(), "pool cleared at deadline");
+}

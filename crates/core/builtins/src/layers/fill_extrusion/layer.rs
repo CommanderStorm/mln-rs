@@ -143,9 +143,18 @@ impl ExtrusionTile {
         centroids: &[([i16; 2], u32)],
         walls: Walls,
     ) {
-        if self.heights.are_of(ground) {
+        if self.heights.is_valid_for(ground, tile) {
             return;
         }
+        let bounds = centroids.first().map_or(([0, 0], [0, 0]), |&(first, _)| {
+            centroids.iter().fold((first, first), |(mut min, mut max), &([x, y], _)| {
+                min[0] = min[0].min(x);
+                min[1] = min[1].min(y);
+                max[0] = max[0].max(x);
+                max[1] = max[1].max(y);
+                (min, max)
+            })
+        });
         let tile_ground = ground.tile(tile);
         let heights: Vec<f32> = centroids
             .iter()
@@ -156,8 +165,8 @@ impl ExtrusionTile {
             .collect();
         let quad_heights = (walls == Walls::Quads)
             .then(|| heights.iter().flat_map(|&height| [height; 4]).collect::<Vec<f32>>())
-            .and_then(|quad_heights| self.quad_heights.write(res, ground, &quad_heights));
-        let heights = self.heights.write(res, ground, &heights);
+            .and_then(|quad_heights| self.quad_heights.write_for(res, ground, tile, bounds, &quad_heights));
+        let heights = self.heights.write_for(res, ground, tile, bounds, &heights);
         // Draws read heights that were written over still.
         for draw in &mut self.draws {
             match (draw.walls, walls) {
@@ -398,7 +407,10 @@ fn composite(
 impl Layer for RenderFillExtrusionLayer {
     type Style = FillExtrusion;
     type Input = Features<PatternLayout<FillExtrusionLayoutSpec>>;
-    const CROSSFADES: bool = true;
+    fn crossfades(values: &LayerValues<FillExtrusion>) -> bool {
+        !values.transitioning.fill_extrusion_pattern.is_undefined()
+            || values.transitioning.fill_extrusion_pattern.has_transition()
+    }
 
     fn query_radius(_data: TileData<'_, RenderFillExtrusionLayer>, layer: &EvaluatedLayer<FillExtrusion>) -> f32 {
         let translate = layer.paint.fill_extrusion_translate.uniform();

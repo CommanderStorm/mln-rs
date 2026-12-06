@@ -2,6 +2,7 @@
 // from the workers, so it is Send, and textures live on the render thread. A
 // backfill copies the image first if anything else holds it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use mln_style::bitmap::PremultipliedImage;
@@ -9,6 +10,11 @@ use mln_style::size::Size;
 use mln_style::tileset::RasterEncoding;
 
 use crate::tile::dem::DemUnpack;
+
+fn next_image_id() -> u64 {
+    static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// A raster-dem tile's elevations, a pixel of border on each side. It reads
 /// back only as `new` can make it (`from_parts`).
@@ -21,6 +27,9 @@ pub struct DEMData {
     /// without terrain never decodes its DEM tiles' heights.
     range: OnceLock<(f32, f32)>,
     image: Arc<PremultipliedImage>,
+    /// Monotonic identity of `image`'s contents, bumped on creation and any
+    /// border backfill that changes pixels.
+    image_id: u64,
 }
 
 impl mln_wire::Wire for DEMData {
@@ -93,7 +102,7 @@ impl DEMData {
         // bottom horizontal border with corners
         data.copy_within(dim_u * stride_u * 4..(dim_u + 1) * stride_u * 4, (dim_u + 1) * stride_u * 4);
 
-        Ok(DEMData { dim, stride, encoding, range: OnceLock::new(), image: Arc::new(out) })
+        Ok(DEMData { dim, stride, encoding, range: OnceLock::new(), image: Arc::new(out), image_id: next_image_id() })
     }
 
     /// A DEM as another `DEMData` was (its members), as it reads back.
@@ -116,7 +125,7 @@ impl DEMData {
                 image.data.len()
             ));
         }
-        Ok(DEMData { dim, stride, encoding, range: OnceLock::new(), image: Arc::new(image) })
+        Ok(DEMData { dim, stride, encoding, range: OnceLock::new(), image: Arc::new(image), image_id: next_image_id() })
     }
 
     /// The lowest and highest elevation of the tile's own pixels, without
@@ -155,14 +164,17 @@ impl DEMData {
     /// the hillshade formula calculates the dx/dz, dy/dz derivatives at each
     /// pixel of the tile by querying the 8 surrounding pixels, and if we
     /// don't have the pixel buffer we get seams at tile boundaries.
-    pub(crate) fn backfill_border(&mut self, border_tile_data: &DEMData, dx: i8, dy: i8) {
+    ///
+    /// Returns `true` if any border pixel changed; when the border already
+    /// matches the neighbor, avoids copy-on-write cloning the image.
+    pub(crate) fn backfill_border(&mut self, border_tile_data: &DEMData, dx: i8, dy: i8) -> bool {
         let o = border_tile_data;
 
         // Tiles from the same source should always be of the same
         // dimensions. Where they aren't (tiles of different sizes, or an
         // empty one from a corrupt image), the border stays as it is.
         if self.dim != o.dim || self.dim == 0 {
-            return;
+            return false;
         }
 
         // We determine the pixel range to backfill based which corner/edge
@@ -193,13 +205,36 @@ impl DEMData {
         let oy = -dy * dim;
 
         debug_assert!(self.idx(x_min, y_min) <= self.idx(x_max - 1, y_max - 1));
-        let (stride, image) = (self.stride, Arc::make_mut(&mut self.image));
+        let stride = self.stride;
+        let mut changed = false;
+        'scan: for y in y_min..y_max {
+            for x in x_min..x_max {
+                let dst = ((y + 1) * stride + (x + 1)) as usize;
+                let value = pixel(&o.image.data, o.idx(x + ox, y + oy));
+                if pixel(&self.image.data, dst) != value {
+                    changed = true;
+                    break 'scan;
+                }
+            }
+        }
+        if !changed {
+            return false;
+        }
+        let image = Arc::make_mut(&mut self.image);
         for y in y_min..y_max {
             for x in x_min..x_max {
                 let value = pixel(&o.image.data, o.idx(x + ox, y + oy));
                 set_pixel(&mut image.data, ((y + 1) * stride + (x + 1)) as usize, value);
             }
         }
+        self.image_id = next_image_id();
+        true
+    }
+
+    /// Monotonic identity of [`shared_image`](Self::shared_image)'s contents.
+    #[must_use]
+    pub(crate) fn image_id(&self) -> u64 {
+        self.image_id
     }
 
     /// The height in meters of the pixel at `x`, `y`, each from -1 to
