@@ -1,0 +1,5 @@
+error: a layout set's stage parameter defaults to `Unevaluated`
+ --> tests/property_set_derive/fail/wrong_stage_default.rs:5:30
+  |
+5 | pub struct Layout<S: Stage = Transitionable> {
+  |                              ^^^^^^^^^^^^^^

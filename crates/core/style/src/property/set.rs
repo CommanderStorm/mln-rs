@@ -1,9 +1,10 @@
 //! The values a property holds on its way from the style to the screen.
 //!
-//! [`Transitionable`] is a value as the style sets it, [`Transitioning`] is
-//! one moving from an earlier value, and [`Evaluated`] is one evaluated at a
-//! zoom. A property set's struct holds these through `property::stage`, and
-//! `derive(PropertySet)` writes the code that moves it between them.
+//! [`TransitionableValue`] is a value as the style sets it,
+//! [`TransitioningValue`] is one moving from an earlier value, and
+//! [`Evaluated`] is one evaluated at a zoom. A property set's struct holds
+//! these through `property::stage`, and `derive(PropertySet)` writes the code
+//! that moves it between them.
 
 use std::fmt::Debug;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use crate::unitbezier::UnitBezier;
 
 /// A value, and the values it transitions from.
 #[derive(Clone, Debug, Default)]
-pub struct Transitioning<V> {
+pub struct TransitioningValue<V> {
     /// The value transitioned from, until the transition ends: evaluating
     /// after that drops it.
     prior: Option<Box<Prior<V>>>,
@@ -37,7 +38,7 @@ pub struct Transitioning<V> {
 /// The value a transition comes from, and how it eases from it.
 #[derive(Clone, Debug)]
 struct Prior<V> {
-    value: Transitioning<V>,
+    value: TransitioningValue<V>,
     easing: UnitBezier,
 }
 
@@ -50,21 +51,21 @@ enum Stage {
     Ended,
 }
 
-impl<V: StyleValue> Transitioning<V> {
+impl<V: StyleValue> TransitioningValue<V> {
     #[must_use]
     pub fn new(value: V) -> Self {
-        Transitioning { prior: None, start: None, delay: Duration::ZERO, duration: Duration::ZERO, value }
+        TransitioningValue { prior: None, start: None, delay: Duration::ZERO, duration: Duration::ZERO, value }
     }
 
     /// A transition from `prior` that starts at `now`, or one that has
     /// already ended for `None`.
     pub(crate) fn with_prior(
         value: V,
-        prior: Transitioning<V>,
+        prior: TransitioningValue<V>,
         transition: &TransitionOptions,
         now: Option<Instant>,
     ) -> Self {
-        Transitioning {
+        TransitioningValue {
             prior: transition.is_defined().then(|| {
                 let [x1, y1, x2, y2] = transition.easing.unwrap_or(DEFAULT_STYLE_TRANSITION_EASE);
                 Box::new(Prior { value: prior, easing: UnitBezier::new(x1, y1, x2, y2) })
@@ -179,29 +180,29 @@ impl<V: StyleValue> Transitioning<V> {
 
 /// A value as the style sets it, and how it transitions.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
-pub struct Transitionable<V> {
+pub struct TransitionableValue<V> {
     pub value: V,
     pub(crate) options: PropertyTransition,
 }
 
-impl<V: StyleValue> Transitionable<V> {
+impl<V: StyleValue> TransitionableValue<V> {
     /// A value that transitions with the style's default transition.
     #[must_use]
     pub fn new(value: V) -> Self {
-        Transitionable { value, options: PropertyTransition::default() }
+        TransitionableValue { value, options: PropertyTransition::default() }
     }
 
     /// The value, in transition from `prior` as `params` and the value's
     /// own options say.
     #[inline(never)]
-    pub fn transition(&self, params: &TransitionParameters, mut prior: Transitioning<V>) -> Transitioning<V> {
+    pub fn transition(&self, params: &TransitionParameters, mut prior: TransitioningValue<V>) -> TransitioningValue<V> {
         if let Some(change) = &params.global_state_change {
             prior.retain_prior_global_state(change);
             if change.state_only && !self.value.transitions_on_global_state_change(Some(&change.changed_keys)) {
                 return prior;
             }
         }
-        Transitioning::with_prior(self.value.clone(), prior, &self.options.merged(&params.transition), params.now)
+        TransitioningValue::with_prior(self.value.clone(), prior, &self.options.merged(&params.transition), params.now)
     }
 }
 

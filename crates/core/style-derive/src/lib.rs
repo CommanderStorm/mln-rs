@@ -22,7 +22,7 @@
 //! a zoom it is `PossiblyEvaluated`.
 //!
 //! A layout set starts as `Unevaluated`. It is `PossiblyEvaluated` at a zoom
-//! and `Evaluated` once evaluated for a single feature.
+//! and `Values` once evaluated for a single feature.
 //!
 //! The stage parameter defaults to the first stage, `Transitionable` for
 //! paint and `Unevaluated` for layout.
@@ -32,8 +32,8 @@
 //! - `S::Of<T>` holds a property whose values evaluate to `T`.
 //! - `S::ColorRamp` holds a colour ramp. Only paint sets have them.
 //! - `S::Derived<T>` holds a value the style doesn't set. It copies another
-//!   paint property, named with `derived_from`, and transitions with the
-//!   style's default transition. It takes no space at `Transitionable`.
+//!   paint property, named with `derived_from`, and transitions with that
+//!   property's transition options. It takes no space at `Transitionable`.
 //!
 //! # What the derive writes
 //!
@@ -107,6 +107,22 @@ pub fn derive_property_set(input: TokenStream) -> TokenStream {
 enum Scope {
     Paint,
     Layout,
+}
+
+impl Scope {
+    fn name(self) -> &'static str {
+        match self {
+            Scope::Paint => "paint",
+            Scope::Layout => "layout",
+        }
+    }
+
+    fn default_stage(self) -> &'static str {
+        match self {
+            Scope::Paint => "Transitionable",
+            Scope::Layout => "Unevaluated",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -217,7 +233,7 @@ fn parse(input: &DeriveInput) -> syn::Result<PropertySet> {
         Some(krate) => krate,
         None => style_path()?,
     };
-    let stage = stage_parameter(input)?;
+    let stage = stage_parameter(input, scope)?;
 
     let Data::Struct(data) = &input.data else {
         return Err(Error::new_spanned(&name, "a property set is a struct"));
@@ -247,19 +263,51 @@ fn parse(input: &DeriveInput) -> syn::Result<PropertySet> {
             return Err(Error::new_spanned(&property.field, message));
         }
     }
+    if scope == Scope::Paint {
+        for property in &styled {
+            if let Some(base) = property.name.strip_suffix("-transition")
+                && styled.iter().any(|other| other.name == base)
+            {
+                let message = format!("property `{}` collides with `{base}`'s transition", property.name);
+                return Err(Error::new_spanned(&property.field, message));
+            }
+        }
+    }
     Ok(PropertySet { name, scope, krate, properties })
 }
 
-/// The struct's one type parameter, the stage.
-fn stage_parameter(input: &DeriveInput) -> syn::Result<Ident> {
+/// The struct's one type parameter, the stage, with the default stage for its
+/// scope.
+fn stage_parameter(input: &DeriveInput, scope: Scope) -> syn::Result<Ident> {
     let message = "a property set has one type parameter, the stage: `<S: Stage = Transitionable>` for paint or \
                    `<S: Stage = Unevaluated>` for layout";
     let mut params = input.generics.params.iter();
-    match (params.next(), params.next()) {
-        (Some(GenericParam::Type(param)), None) => Ok(param.ident.clone()),
-        (_, Some(param)) | (Some(param), None) => Err(Error::new_spanned(param, message)),
-        (None, None) => Err(Error::new_spanned(&input.ident, message)),
+    let param = match (params.next(), params.next()) {
+        (Some(GenericParam::Type(param)), None) => param,
+        (_, Some(param)) | (Some(param), None) => return Err(Error::new_spanned(param, message)),
+        (None, None) => return Err(Error::new_spanned(&input.ident, message)),
+    };
+    let expected = scope.default_stage();
+    let Some(default_ty) = &param.default else {
+        let ident = &param.ident;
+        return Err(Error::new_spanned(
+            param,
+            format!("a {} set's stage parameter needs a default: `<{ident}: Stage = {expected}>`", scope.name()),
+        ));
+    };
+    let matches_expected = matches!(
+        default_ty,
+        Type::Path(path)
+            if path.qself.is_none()
+                && path.path.segments.last().is_some_and(|seg| seg.ident == expected && seg.arguments.is_none())
+    );
+    if !matches_expected {
+        return Err(Error::new_spanned(
+            default_ty,
+            format!("a {} set's stage parameter defaults to `{expected}`", scope.name()),
+        ));
     }
+    Ok(param.ident.clone())
 }
 
 fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> syn::Result<Property> {
@@ -458,7 +506,7 @@ fn default_fn(property: &Property) -> Ident {
 fn defaults(krate: &TokenStream2, properties: &[Property]) -> TokenStream2 {
     let defaults = properties.iter().map(|property| {
         let (name, ty, default) = (default_fn(property), value_type(krate, property), &property.default);
-        let doc = format!("The default of `{}`.", property.field.to_string().replace('_', "-"));
+        let doc = format!("The default of `{}`.", property.name);
         quote! {
             #[doc = #doc]
             #[must_use]
@@ -635,8 +683,7 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
     let Paths { stage, dependency, refs, parameters } = Paths::new(krate);
     let PerProperty { fields, evaluations, default_fns } = PerProperty::new(krate, properties);
     let transition_parameters = quote! { #krate::property::transition::TransitionParameters };
-    let transitionable = quote! { #krate::property::set::Transitionable };
-    let transitioning = quote! { #krate::property::set::Transitioning };
+    let transitioning = quote! { #krate::property::set::TransitioningValue };
 
     let styled: Vec<&Property> = properties.iter().filter(|property| property.source.is_none()).collect();
     let styled_fields: Vec<_> = styled.iter().map(|property| &property.field).collect();
@@ -646,7 +693,7 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
         match &property.source {
             None => quote! { #field: self.#field.transition(parameters, prior.#field) },
             Some(source) => quote_spanned! {source.span()=>
-                #field: #transitionable::new(self.#source.value.clone()).transition(parameters, prior.#field)
+                #field: self.#source.transition(parameters, prior.#field)
             },
         }
     });
@@ -677,12 +724,6 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
             /// The set's values, with nothing to transition from.
             pub fn untransitioned(&self) -> #name<#stage::Transitioning> {
                 #name { #(#untransitioned,)* }
-            }
-
-            /// Whether a property is data-driven in one set and not the
-            /// other, or data-driven in both with different values.
-            pub fn has_data_driven_property_difference(&self, other: &Self) -> bool {
-                #(self.#styled_fields.value.has_data_driven_property_difference(&other.#styled_fields.value))||*
             }
 
             /// The combined dependencies of the values.
@@ -798,7 +839,6 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
             }
 
             #methods
-            #constants_mask
         }
 
         #[automatically_derived]
@@ -819,7 +859,7 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
 
         impl #name<#stage::PossiblyEvaluated> {
             /// The value of each property for the feature in `context`.
-            pub fn evaluate_all(&self, context: &#krate::expression::EvaluationContext<'_>) -> #name<#stage::Evaluated> {
+            pub fn evaluate_all(&self, context: &#krate::expression::EvaluationContext<'_>) -> #name<#stage::Values> {
                 #name { #(#fields: self.#fields.evaluate(context),)* }
             }
 

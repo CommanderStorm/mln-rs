@@ -188,18 +188,22 @@ impl Layer {
 
     /// Sets the property `name` (a property of the layer's type, its
     /// `<name>-transition`, or a member every layer has) from a style JSON
-    /// value. Returns why it fails.
+    /// value. When `scope` is `Some`, only properties of that scope match
+    /// (`visibility` is in `Layout`, and root members like `minzoom` match
+    /// only when `scope` is `None`). Returns why it fails.
     pub fn set_property(&mut self, name: &str, value: &Convertible<'_>, scope: Option<PropertyScope>) -> Option<Error> {
         let layer_type = self.style.layer_type();
-        let mut error = match layer_type.set_property(&mut self.style, name, scope, value, &self.functions) {
+        match layer_type.set_property(&mut self.style, name, scope, value, &self.functions) {
             Ok(()) => return None,
-            Err(SetPropertyError::Invalid(error)) => error,
-            Err(SetPropertyError::Unknown) => {
-                Error::new(format!("layer '{}' doesn't support property '{}'", self.id(), name))
-            }
-        };
-        if name == "visibility" {
+            Err(SetPropertyError::Invalid(error)) => return Some(error),
+            Err(SetPropertyError::Unknown) => {}
+        }
+        if name == "visibility" && scope != Some(PropertyScope::Paint) {
             return self.set_visibility_value(value);
+        }
+        let mut error = Error::new(format!("layer '{}' doesn't support property '{}'", self.id(), name));
+        if scope.is_some() {
+            return Some(error);
         }
         if name == "minzoom" {
             if let Some(zoom) = convert::<f64>(value, &mut error) {

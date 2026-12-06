@@ -15,7 +15,7 @@
 //!
 //! A paint set goes from [`Transitionable`] through [`Transitioning`] to
 //! [`PossiblyEvaluated`]. A layout set goes from [`Unevaluated`] to
-//! [`PossiblyEvaluated`] and then [`Evaluated`].
+//! [`PossiblyEvaluated`] and then [`Values`].
 
 /// Derives a property set's stages. The `mln_style_derive` crate documents
 /// its attributes.
@@ -23,8 +23,9 @@ pub use mln_style_derive::PropertySet;
 
 use crate::color::Color;
 use crate::property::color_ramp::ColorRampPropertyValue;
+use crate::property::evaluated::Evaluated;
+use crate::property::set::{TransitionableValue, TransitioningValue};
 use crate::property::value::PropertyValue;
-use crate::property::{evaluated, set};
 
 /// What a field of a property set holds at one stage.
 pub trait Stage {
@@ -54,24 +55,24 @@ pub struct Unevaluated;
 
 /// Layout, evaluated for one feature.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Evaluated;
+pub struct Values;
 
 impl Stage for Transitionable {
-    type Of<T> = set::Transitionable<PropertyValue<T>>;
-    type ColorRamp = set::Transitionable<ColorRampPropertyValue>;
+    type Of<T> = TransitionableValue<PropertyValue<T>>;
+    type ColorRamp = TransitionableValue<ColorRampPropertyValue>;
     type Derived<T> = ();
 }
 
 impl Stage for Transitioning {
-    type Of<T> = set::Transitioning<PropertyValue<T>>;
-    type ColorRamp = set::Transitioning<ColorRampPropertyValue>;
-    type Derived<T> = set::Transitioning<PropertyValue<T>>;
+    type Of<T> = TransitioningValue<PropertyValue<T>>;
+    type ColorRamp = TransitioningValue<ColorRampPropertyValue>;
+    type Derived<T> = TransitioningValue<PropertyValue<T>>;
 }
 
 impl Stage for PossiblyEvaluated {
-    type Of<T> = evaluated::Evaluated<T>;
-    type ColorRamp = evaluated::Evaluated<Color>;
-    type Derived<T> = evaluated::Evaluated<T>;
+    type Of<T> = Evaluated<T>;
+    type ColorRamp = Evaluated<Color>;
+    type Derived<T> = Evaluated<T>;
 }
 
 impl Stage for Unevaluated {
@@ -80,7 +81,7 @@ impl Stage for Unevaluated {
     type Derived<T> = ();
 }
 
-impl Stage for Evaluated {
+impl Stage for Values {
     type Of<T> = T;
     type ColorRamp = ();
     type Derived<T> = ();

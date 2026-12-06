@@ -21,7 +21,7 @@ fn parameters(elapsed: Duration, global_state: Option<Arc<GlobalStateMap>>) -> P
     parameters
 }
 
-fn evaluate(property: &mut Transitioning<PropertyValue<f32>>, elapsed: Duration) -> f32 {
+fn evaluate(property: &mut TransitioningValue<PropertyValue<f32>>, elapsed: Duration) -> f32 {
     *property.evaluate(Evaluated::plain, &parameters(elapsed, None), 0.0).uniform()
 }
 
@@ -30,15 +30,19 @@ fn ms(millis: u64) -> Duration {
 }
 
 /// A constant set with `options` after a constant 0.
-fn from_zero_to_one(options: TransitionOptions) -> Transitioning<PropertyValue<f32>> {
-    let zero =
-        Transitioning::with_prior(PropertyValue::Constant(0.0), Transitioning::default(), &options, Some(start()));
-    Transitioning::with_prior(PropertyValue::Constant(1.0), zero, &options, Some(start()))
+fn from_zero_to_one(options: TransitionOptions) -> TransitioningValue<PropertyValue<f32>> {
+    let zero = TransitioningValue::with_prior(
+        PropertyValue::Constant(0.0),
+        TransitioningValue::default(),
+        &options,
+        Some(start()),
+    );
+    TransitioningValue::with_prior(PropertyValue::Constant(1.0), zero, &options, Some(start()))
 }
 
 #[test]
 fn a_constant_transitions_after_its_delay_easing_in_and_out() {
-    let mut unset = Transitioning::<PropertyValue<f32>>::default();
+    let mut unset = TransitioningValue::<PropertyValue<f32>>::default();
     assert_eq!(evaluate(&mut unset, Duration::ZERO), 0.0);
 
     let untransitioned = TransitionOptions::default();
@@ -76,8 +80,8 @@ fn a_transition_eases_with_the_styles_curve() {
     let style = |easing| TransitionOptions { duration: Some(ms(1000)), easing, ..TransitionOptions::default() };
     // (the style's transition, progress after 250 ms)
     for (style, expected) in [(style(None), 0.0708), (style(Some([0.0, 0.0, 0.25, 1.0])), 0.5481)] {
-        let property = Transitionable::new(PropertyValue::Constant(1.0_f32));
-        let prior = Transitioning::new(PropertyValue::Constant(0.0_f32));
+        let property = TransitionableValue::new(PropertyValue::Constant(1.0_f32));
+        let prior = TransitioningValue::new(PropertyValue::Constant(0.0_f32));
         let mut property = property.transition(&TransitionParameters::new(Some(start()), style), prior);
         let progress = evaluate(&mut property, ms(250));
         assert!((progress - expected).abs() < 1e-3, "{style:?}: {progress}");
@@ -89,10 +93,10 @@ fn a_transition_eases_with_the_styles_curve() {
 fn a_transition_to_a_data_driven_value_ends_at_once() {
     let transition =
         TransitionOptions { delay: Some(ms(1000)), duration: Some(ms(1000)), ..TransitionOptions::default() };
-    let zero = Transitioning::new(PropertyValue::Constant(0.0_f32));
+    let zero = TransitioningValue::new(PropertyValue::Constant(0.0_f32));
     let expression = PropertyExpression::<f32>::from_expr(dsl::number(dsl::get_str("property_name"), None));
     let mut property =
-        Transitioning::with_prior(PropertyValue::Expression(expression), zero, &transition, Some(start()));
+        TransitioningValue::with_prior(PropertyValue::Expression(expression), zero, &transition, Some(start()));
     assert!(!property.evaluate(Evaluated::plain, &parameters(Duration::ZERO, None), 0.0).is_constant());
 }
 
@@ -136,7 +140,11 @@ fn untransitioned() -> TransitionParameters {
     TransitionParameters::new(Some(start()), TransitionOptions::default())
 }
 
-fn evaluate_with(property: &mut Transitioning<PropertyValue<f32>>, state: Arc<GlobalStateMap>, elapsed: u64) -> f32 {
+fn evaluate_with(
+    property: &mut TransitioningValue<PropertyValue<f32>>,
+    state: Arc<GlobalStateMap>,
+    elapsed: u64,
+) -> f32 {
     *property.evaluate(Evaluated::plain, &parameters(ms(elapsed), Some(state)), 0.0).uniform()
 }
 
@@ -146,8 +154,8 @@ fn evaluate_with(property: &mut Transitioning<PropertyValue<f32>>, state: Arc<Gl
 #[test]
 fn a_global_state_change_transitions_from_the_value_shown() {
     for state_only in [true, false] {
-        let set = Transitionable::new(global_state_value::<f32>(r#"["global-state", "width"]"#));
-        let mut property = set.transition(&untransitioned(), Transitioning::default());
+        let set = TransitionableValue::new(global_state_value::<f32>(r#"["global-state", "width"]"#));
+        let mut property = set.transition(&untransitioned(), TransitioningValue::default());
         assert_eq!(evaluate_with(&mut property, width(0.0), 0), 0.0);
 
         property = set.transition(&state_change(width(0.0), "width", 0, true), property);
@@ -162,8 +170,8 @@ fn a_global_state_change_transitions_from_the_value_shown() {
 
 #[test]
 fn a_global_state_change_leaves_a_property_that_doesnt_read_the_key() {
-    let set = Transitionable::new(global_state_value::<f32>(r#"["global-state", "width"]"#));
-    let mut property = set.transition(&untransitioned(), Transitioning::default());
+    let set = TransitionableValue::new(global_state_value::<f32>(r#"["global-state", "width"]"#));
+    let mut property = set.transition(&untransitioned(), TransitioningValue::default());
     property = set.transition(&state_change(width(0.0), "color", 0, true), property);
     assert!(!property.has_transition());
     assert_eq!(evaluate_with(&mut property, width(1.0), 0), 1.0);
@@ -180,8 +188,8 @@ fn a_global_state_change_leaves_a_property_that_doesnt_read_the_key() {
 /// change applies at once.
 #[test]
 fn a_global_state_change_switches_a_pattern_at_once() {
-    let set = Transitionable::new(global_state_value::<Image>(r#"["image", ["global-state", "pattern"]]"#));
-    let mut property = set.transition(&untransitioned(), Transitioning::default());
+    let set = TransitionableValue::new(global_state_value::<Image>(r#"["image", ["global-state", "pattern"]]"#));
+    let mut property = set.transition(&untransitioned(), TransitioningValue::default());
     let prior_state = Arc::new(GlobalStateMap::from_iter([("pattern".to_owned(), Value::String("a".to_owned()))]));
     property = set.transition(&state_change(prior_state, "pattern", 0, true), property);
     assert!(!property.has_transition());

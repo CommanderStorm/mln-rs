@@ -58,38 +58,34 @@ pub struct LayerTypeInfo {
 /// A set of layout properties as the style sets them, or [`NoProperties`].
 pub trait LayoutSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send + Sync + 'static {
     /// The set's properties.
-    const TABLE: SetTable = SetTable::EMPTY;
+    const TABLE: SetTable;
 
     /// Calls `visitor` with the field of the property in `slot` of
     /// [`TABLE`](Self::TABLE).
     fn visit<L: StyleLayerType<LayoutProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
-        _slot: usize,
-        _visitor: V,
-    ) -> Option<V::Output> {
-        None
-    }
+        slot: usize,
+        visitor: V,
+    ) -> Option<V::Output>;
 
     /// The combined dependencies of the expressions.
     fn dependencies(&self) -> Dependency;
 
     fn collect_global_state_refs(&self, refs: &mut VecSet<String>);
 
-    fn collect_host_function_refs(&self, _refs: &mut VecSet<String>) {}
+    fn collect_host_function_refs(&self, refs: &mut VecSet<String>);
 }
 
 /// A set of paint properties as the style sets them, or [`NoProperties`].
 pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send + Sync + 'static {
     /// The set's properties.
-    const TABLE: SetTable = SetTable::EMPTY;
+    const TABLE: SetTable;
 
     /// Calls `visitor` with the field of the property in `slot` of
     /// [`TABLE`](Self::TABLE).
     fn visit<L: StyleLayerType<PaintProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
-        _slot: usize,
-        _visitor: V,
-    ) -> Option<V::Output> {
-        None
-    }
+        slot: usize,
+        visitor: V,
+    ) -> Option<V::Output>;
 
     /// The set evaluated for a frame: a value per property, which for a
     /// data-driven one can still differ by feature.
@@ -133,7 +129,7 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
 
     /// Adds the host-dependent expression function names that the values in
     /// `evaluated` still call to `refs`.
-    fn collect_evaluated_host_function_refs(_evaluated: &Self::PossiblyEvaluated, _refs: &mut VecSet<String>) {}
+    fn collect_evaluated_host_function_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut VecSet<String>);
 }
 
 /// The property set of a layer type that has no properties of a scope.
@@ -149,14 +145,34 @@ impl Wire for NoProperties {
 }
 
 impl LayoutSet for NoProperties {
+    const TABLE: SetTable = SetTable::EMPTY;
+
+    fn visit<L: StyleLayerType<LayoutProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
+        _slot: usize,
+        _visitor: V,
+    ) -> Option<V::Output> {
+        None
+    }
+
     fn dependencies(&self) -> Dependency {
         Dependency::NONE
     }
 
     fn collect_global_state_refs(&self, _refs: &mut VecSet<String>) {}
+
+    fn collect_host_function_refs(&self, _refs: &mut VecSet<String>) {}
 }
 
 impl PaintSet for NoProperties {
+    const TABLE: SetTable = SetTable::EMPTY;
+
+    fn visit<L: StyleLayerType<PaintProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
+        _slot: usize,
+        _visitor: V,
+    ) -> Option<V::Output> {
+        None
+    }
+
     type PossiblyEvaluated = NoProperties;
     type Transitioning = NoProperties;
 
@@ -193,34 +209,19 @@ impl PaintSet for NoProperties {
     }
 
     fn collect_evaluated_global_state_refs(_evaluated: &NoProperties, _refs: &mut VecSet<String>) {}
+
+    fn collect_evaluated_host_function_refs(_evaluated: &NoProperties, _refs: &mut VecSet<String>) {}
 }
 
 /// A layer type: what its layers hold and how they differ.
 pub trait StyleLayerType: Sized + Send + Sync + 'static {
     const INFO: LayerTypeInfo;
 
-    /// The paint properties followed by the layout properties.
-    const PROPERTIES: &'static PropertyTable = &PropertyTable::joined(
-        &<Self::PaintProperties as PaintSet>::TABLE,
-        &<Self::LayoutProperties as LayoutSet>::TABLE,
-    );
-
     type LayoutProperties: LayoutSet;
     type PaintProperties: PaintSet;
 
     /// Data of a layer that isn't a property.
     type Extra: Clone + Default + Send + Sync + 'static;
-
-    /// Calls `visitor` with the field of the property in `slot` of
-    /// [`PROPERTIES`](Self::PROPERTIES).
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output> {
-        let paint = <Self::PaintProperties as PaintSet>::TABLE.len();
-        if slot < paint {
-            <Self::PaintProperties as PaintSet>::visit::<Self, V>(slot, visitor)
-        } else {
-            <Self::LayoutProperties as LayoutSet>::visit::<Self, V>(slot - paint, visitor)
-        }
-    }
 
     fn populate_font_stack(_style: &LayerStyle<Self>, _out: &mut VecSet<FontStack>) {}
 
@@ -407,10 +408,16 @@ impl<T: StyleLayerType> std::ops::DerefMut for LayerStyle<T> {
 }
 
 impl<T: StyleLayerType> Properties for LayerStyle<T> {
-    const TABLE: &'static PropertyTable = T::PROPERTIES;
+    const TABLE: &'static PropertyTable =
+        &PropertyTable::joined(&<T::PaintProperties as PaintSet>::TABLE, &<T::LayoutProperties as LayoutSet>::TABLE);
 
     fn visit<V: PropertyVisitor<Self>>(slot: usize, visitor: V) -> Option<V::Output> {
-        T::visit_property(slot, visitor)
+        let paint = <T::PaintProperties as PaintSet>::TABLE.len();
+        if slot < paint {
+            <T::PaintProperties as PaintSet>::visit::<T, V>(slot, visitor)
+        } else {
+            <T::LayoutProperties as LayoutSet>::visit::<T, V>(slot - paint, visitor)
+        }
     }
 }
 
@@ -561,12 +568,14 @@ pub trait ErasedStyleLayerType: Send + Sync + 'static {
 
     /// Sets the property `name` (or a paint property's `<name>-transition`)
     /// of `style`, which must be of the type, from a style JSON value whose
-    /// expressions parse against `functions`. `style` is copied only when
-    /// the value changes it and it is shared.
+    /// expressions parse against `functions`. When `scope` is `Some`, only
+    /// properties of that scope match. `style` is copied only when the value
+    /// changes it and it is shared.
     ///
     /// # Errors
     ///
-    /// When the type has no such property, or the value doesn't convert.
+    /// When the type has no such property in `scope`, or the value doesn't
+    /// convert.
     fn set_property(
         &self,
         style: &mut Arc<dyn ErasedLayerStyle>,

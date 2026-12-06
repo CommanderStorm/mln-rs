@@ -12,7 +12,7 @@ use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFe
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::padding::Padding;
-use mln_style::property::stage;
+use mln_style::property::stage::Values;
 use mln_style::types::{
     IconTextFitType, SymbolPlacementType, TextRotationAlignmentType, VariableAnchorOffsetCollection,
 };
@@ -38,7 +38,7 @@ struct FeatureSymbols<'a> {
     shaped: &'a ShapedFeature,
     /// The icon fitted to the vertical text.
     vertical_icon: Option<&'a PositionedIcon>,
-    values: &'a SymbolLayoutProperties<stage::Evaluated>,
+    values: &'a SymbolLayoutProperties<Values>,
     icons: &'a ImagePositions,
     text_placement: SymbolPlacementType,
     /// Whether the feature's icon turns with the map.

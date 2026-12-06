@@ -41,8 +41,8 @@ fn one_second_transition() -> TransitionParameters {
     )
 }
 
-fn constant(value: f32) -> set::Transitionable<PropertyValue<f32>> {
-    set::Transitionable::new(PropertyValue::Constant(value))
+fn constant(value: f32) -> TransitionableValue<PropertyValue<f32>> {
+    TransitionableValue::new(PropertyValue::Constant(value))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -61,7 +61,7 @@ fn a_paint_value_goes_from_its_prior_value_to_its_new_one_over_its_transition() 
 
         let possibly_evaluated = transitioning.evaluate(&parameters_at(10.0, millis));
 
-        assert_eq!(possibly_evaluated.opacity, evaluated::Evaluated::Constant(opacity), "{millis} ms");
+        assert_eq!(possibly_evaluated.opacity, Evaluated::Constant(opacity), "{millis} ms");
     }
 }
 
@@ -102,7 +102,7 @@ fn a_paint_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_feature
     let paint = Paint {
         width: constant(2.0),
         opacity: constant(0.5),
-        color: set::Transitionable::new(parsed(r#"["to-color", ["get", "color"]]"#)),
+        color: TransitionableValue::new(parsed(r#"["to-color", ["get", "color"]]"#)),
     };
 
     let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.0, 0));
@@ -126,7 +126,7 @@ fn an_evaluated_paint_set_crosses_the_wire() {
     let bytes = mln_wire::to_vec(&possibly_evaluated).unwrap();
 
     let back: Opacity<PossiblyEvaluated> = mln_wire::from_slice(&bytes).unwrap();
-    assert_eq!(back.opacity, evaluated::Evaluated::Constant(0.25));
+    assert_eq!(back.opacity, Evaluated::Constant(0.25));
 }
 
 #[test]
@@ -152,12 +152,12 @@ fn a_cross_faded_image_fades_from_the_lower_integer_zoom_s_image() {
         #[property(cross_faded, default = Image::default())]
         pattern: S::Of<Image>,
     }
-    let paint = Paint { pattern: set::Transitionable::new(parsed(r#"["step", ["zoom"], "low", 10, "high"]"#)) };
+    let paint = Paint { pattern: TransitionableValue::new(parsed(r#"["step", ["zoom"], "low", 10, "high"]"#)) };
 
     let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.5, 0));
 
     let faded = Faded { from: Image::new("low"), to: Image::new("high") };
-    assert_eq!(possibly_evaluated.pattern, evaluated::Evaluated::CrossFaded(faded));
+    assert_eq!(possibly_evaluated.pattern, Evaluated::CrossFaded(faded));
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn a_dash_array_that_doesnt_read_the_feature_cross_fades() {
         dasharray: S::Of<Vec<f32>>,
     }
     let paint = Paint {
-        dasharray: set::Transitionable::new(parsed(
+        dasharray: TransitionableValue::new(parsed(
             r#"["step", ["zoom"], ["literal", [1, 2]], 10, ["literal", [3, 4]]]"#,
         )),
     };
@@ -177,7 +177,7 @@ fn a_dash_array_that_doesnt_read_the_feature_cross_fades() {
     let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.5, 0));
 
     let faded = Faded { from: vec![1.0, 2.0], to: vec![3.0, 4.0] };
-    assert_eq!(possibly_evaluated.dasharray, evaluated::Evaluated::CrossFaded(faded));
+    assert_eq!(possibly_evaluated.dasharray, Evaluated::CrossFaded(faded));
 }
 
 #[test]
@@ -196,12 +196,42 @@ fn an_integer_zoom_value_derived_from_another_evaluates_its_source_at_the_intege
         floor_width: S::Derived<f32>,
     }
     let paint =
-        Width { width: set::Transitionable::new(parsed(r#"["step", ["zoom"], 1, 10.5, 2]"#)), ..Width::default() };
+        Width { width: TransitionableValue::new(parsed(r#"["step", ["zoom"], 1, 10.5, 2]"#)), ..Width::default() };
 
     let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.7, 0));
 
-    assert_eq!(possibly_evaluated.width, evaluated::Evaluated::Constant(2.0));
-    assert_eq!(possibly_evaluated.floor_width, evaluated::Evaluated::Constant(1.0));
+    assert_eq!(possibly_evaluated.width, Evaluated::Constant(2.0));
+    assert_eq!(possibly_evaluated.floor_width, Evaluated::Constant(1.0));
+}
+
+#[test]
+fn a_derived_value_transitions_with_its_source_s_transition_options() {
+    use crate::property::transition::PropertyTransition;
+
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Width<S: Stage = Transitionable> {
+        #[property(data_driven, default = 1.0_f32)]
+        width: S::Of<f32>,
+        #[property(integer_zoom, default = 1.0_f32, derived_from = width)]
+        floor_width: S::Derived<f32>,
+    }
+
+    let prior = Width { width: constant(0.0), ..Width::default() };
+    let paint = Width {
+        width: TransitionableValue {
+            value: PropertyValue::Constant(2.0),
+            options: PropertyTransition { duration: Some(Duration::from_secs(2)), ..PropertyTransition::default() },
+        },
+        ..Width::default()
+    };
+    let mut transitioning = paint.transitioned(&one_second_transition(), prior.untransitioned());
+
+    // At 1000 ms, a 1 s default transition would have finished (2.0), whereas
+    // the 2 s per-property transition is halfway (1.0) for both fields.
+    let mid = transitioning.evaluate(&parameters_at(10.0, 1000));
+    assert_eq!(mid.width, Evaluated::Constant(1.0));
+    assert_eq!(mid.floor_width, Evaluated::Constant(1.0));
 }
 
 #[test]

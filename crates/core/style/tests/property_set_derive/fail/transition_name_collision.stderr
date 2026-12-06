@@ -1,0 +1,5 @@
+error: property `width-transition` collides with `width`'s transition
+ --> tests/property_set_derive/fail/transition_name_collision.rs:9:9
+  |
+9 |     pub width_transition: S::Of<f32>,
+  |         ^^^^^^^^^^^^^^^^

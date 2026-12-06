@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mln_style::layer::{LayerStyle, LayerTypeInfo, NoProperties, SourceKind, StyleLayerType};
-use mln_style::property::table::{PropertyTable, PropertyVisitor};
 use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::VisibilityType;
@@ -49,19 +48,12 @@ struct ProbeHandle(Arc<Mutex<ProbeState>>);
 
 struct ProbeStyle;
 
-static PROPERTIES: PropertyTable = PropertyTable::new(&[], &[]);
-
 impl StyleLayerType for ProbeStyle {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "test.probe", source: SourceKind::None, from_json: false };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
     type LayoutProperties = NoProperties;
     type PaintProperties = NoProperties;
     type Extra = ProbeHandle;
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-        None
-    }
 }
 
 struct ProbeLayer {
@@ -106,15 +98,10 @@ struct DefaultEvalStyle;
 
 impl StyleLayerType for DefaultEvalStyle {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "test.default-eval", source: SourceKind::None, from_json: false };
-    const PROPERTIES: &'static PropertyTable = &PROPERTIES;
 
     type LayoutProperties = NoProperties;
     type PaintProperties = NoProperties;
     type Extra = ();
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(_slot: usize, _visitor: V) -> Option<V::Output> {
-        None
-    }
 }
 
 struct DefaultEvalLayer;

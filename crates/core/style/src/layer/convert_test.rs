@@ -113,6 +113,25 @@ fn an_invalid_layer_is_refused_with_a_reason() {
         (symbol(r#""icon-rotation-alignment": "viewport-glyph""#), "value must be a valid enumeration value"),
         (symbol(r#""icon-pitch-alignment": "viewport-glyph""#), "value must be a valid enumeration value"),
         (symbol(r#""symbol-height-anchor": "sky""#), "value must be a valid enumeration value"),
+        // Properties placed in the wrong scope are rejected.
+        (symbol(r#""text-color": "red""#), "layer 'symbol' doesn't support property 'text-color'"),
+        (
+            symbol(r#""text-color-transition": {"duration": 100}"#),
+            "layer 'symbol' doesn't support property 'text-color-transition'",
+        ),
+        (symbol(r#""minzoom": 5"#), "layer 'symbol' doesn't support property 'minzoom'"),
+        (
+            r#"{"id": "symbol", "type": "symbol", "source": "s", "paint": {"text-size": 12}}"#.to_owned(),
+            "layer 'symbol' doesn't support property 'text-size'",
+        ),
+        (
+            r#"{"id": "symbol", "type": "symbol", "source": "s", "paint": {"visibility": "none"}}"#.to_owned(),
+            "layer 'symbol' doesn't support property 'visibility'",
+        ),
+        (
+            r#"{"id": "symbol", "type": "symbol", "source": "s", "paint": {"minzoom": 5}}"#.to_owned(),
+            "layer 'symbol' doesn't support property 'minzoom'",
+        ),
     ] {
         assert_eq!(Err(error.to_owned()), convert(&json).map(|_| ()), "{json}");
     }
