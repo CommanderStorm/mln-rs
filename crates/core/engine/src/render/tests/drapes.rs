@@ -63,7 +63,7 @@ fn a_drape_clears_its_stencil_over_its_whole_target() {
                 composites_with_frame_depth: false,
             },
         );
-        assert!(!parameters.context.caps().clear_stencil_with_pass);
+        assert_eq!(parameters.context.caps().stencil_clear, mln_gfx::gpu::StencilClearMethod::Draw);
         let drape = tile(1, 3, 5, 2);
         let transform = TransformParameters::for_drape(view, 1.0, &drape);
         let (mut drape_masks, mut drape_composite) = (ClipMasks::default(), LayerComposite::default());

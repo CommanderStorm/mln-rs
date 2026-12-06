@@ -9,16 +9,16 @@ use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, ColorAttachment, DepthState,
     DepthStencilAttachment, Draw, DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc,
-    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats,
-    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout,
-    VertexStep, read_texels,
+    PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilClearMethod, StencilState, StoreOp,
+    TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute,
+    VertexBufferLayout, VertexStep, read_texels,
 };
 use mln_gfx::shaders::bindings::{PAINT_PARAMS_ID, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::Program;
-use mln_gfx::stencil_mode::StencilMode;
+use mln_gfx::stencil_mode::{StencilMode, Test};
 use mln_gfx::texture2d::SamplerState;
-use mln_gfx::types::{CompareFunction, TextureFilterType};
+use mln_gfx::types::{CompareFunction, StencilOpType, TextureFilterType};
 use mln_gfx::{Rgba, Size};
 
 use super::{EXTENT, SIZE, buffer, draw, dynamic, fixed, location, position_layout, quad, slot, tile_matrix, whole};
@@ -496,6 +496,80 @@ pub fn depth_only(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         assert_eq!(texel(&pixels, SIZE.width / 2 - 1, y), black);
         assert_eq!(texel(&pixels, SIZE.width / 2, y), red, "the other half keeps the cleared depth");
         assert_eq!(texel(&pixels, SIZE.width - 1, y), red);
+    }
+    Ok(())
+}
+
+/// Checks [`Gpu::clear_stencil`] on a backend that clears the stencil
+/// inside a pass ([`StencilClearMethod::Command`]); passes on others. The
+/// left half is drawn at depth 0.25 with stencil 1, the stencil cleared to
+/// 0 in the same pass, and then the background at depth 0.5 where the
+/// stencil is 0 and the depth held is no farther: the left half alone, as
+/// the clear zeroed its stencil and kept its depth. A clear outside a pass
+/// fails. Returns the error of a call that should succeed.
+///
+/// # Panics
+///
+/// Where a check doesn't hold.
+pub fn stencil_cleared_in_pass(gpu: &mut impl Gpu) -> Result<(), GpuError> {
+    if gpu.caps().stencil_clear != StencilClearMethod::Command {
+        return Ok(());
+    }
+    assert!(invalid(&gpu.clear_stencil(0)), "a stencil clear outside a pass");
+    let format = TextureFormat::Depth24PlusStencil8;
+    let depth_stencil = gpu.create_texture(&TextureDesc {
+        label: "depth-stencil",
+        size: SIZE,
+        format,
+        usage: TextureUsage { render_target: true, ..TextureUsage::default() },
+        mipmapped: false,
+    })?;
+    let targets = TargetFormats { depth_stencil: Some(format), ..RGBA8 };
+    let frame = solid_at(gpu, TextureFormat::Rgba8Unorm, [1.0, 0.0, 0.0, 1.0], at_depth(tile_matrix(1.0), 0.5))?;
+    let left = solid_at(gpu, TextureFormat::Rgba8Unorm, [0.0; 4], at_depth(tile_matrix(0.0), 0.25))?;
+
+    // The left half at depth 0.25 and stencil 1, writing no color.
+    let mut marking = background(left.shader, targets);
+    marking.state.color_mask = ColorMode::disabled().mask;
+    marking.state.depth = DepthState { compare: CompareFunction::Always, write: true };
+    marking.state.stencil = StencilState {
+        test: Test::Always,
+        write_mask: 0xFF,
+        fail: StencilOpType::Keep,
+        depth_fail: StencilOpType::Keep,
+        pass: StencilOpType::Replace,
+    };
+    let marking = gpu.create_pipeline(&marking)?;
+    // The background where the stencil is 0 and its depth no nearer than
+    // what the depth holds.
+    let mut tested = background(frame.shader, targets);
+    tested.state.depth = DepthState { compare: CompareFunction::GreaterEqual, write: false };
+    tested.state.stencil = StencilState {
+        test: Test::Equal { mask: 0xFF },
+        write_mask: 0,
+        fail: StencilOpType::Keep,
+        depth_fail: StencilOpType::Keep,
+        pass: StencilOpType::Keep,
+    };
+    let tested = gpu.create_pipeline(&tested)?;
+
+    gpu.begin_pass(&PassDesc {
+        depth_stencil: Some(DepthStencilAttachment::cleared(depth_stencil, StoreOp::Discard)),
+        ..frame.pass()
+    })?;
+    let mut mark = left.draw(marking);
+    mark.dynamic.stencil_reference = 1;
+    let drawn = gpu.draw(&mark).and_then(|()| gpu.clear_stencil(0)).and_then(|()| gpu.draw(&frame.draw(tested)));
+    gpu.end_pass()?;
+    drawn?;
+
+    let pixels = read(gpu, frame.target)?;
+    let (red, black) = ([255, 0, 0, 255], [0, 0, 0, 255]);
+    for y in [0, SIZE.height / 2, SIZE.height - 1] {
+        assert_eq!(texel(&pixels, 0, y), red, "the cleared stencil and kept depth pass the left half");
+        assert_eq!(texel(&pixels, SIZE.width / 2 - 1, y), red);
+        assert_eq!(texel(&pixels, SIZE.width / 2, y), black, "the other half keeps the cleared depth");
+        assert_eq!(texel(&pixels, SIZE.width - 1, y), black);
     }
     Ok(())
 }

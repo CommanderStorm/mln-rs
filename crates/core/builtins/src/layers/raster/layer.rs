@@ -7,14 +7,15 @@
 // has none: its render tests expect the sharpness of its full-size texels,
 // which mips blur. While a tile fades with its parent's image, its value
 // also keeps a draw of the same geometry that binds that image as the
-// second.
+// second. A texture keeps whether every texel of its image is opaque, which
+// lets a draw of it at full opacity draw in the opaque pass.
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
+    Composite, Draws, Group, LayerFrame, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding,
 };
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, FrameTile, ImageId, ImageQuad, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -34,6 +35,7 @@ use mln_style::types::{RasterResamplingType, ResamplingType};
 use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
 use crate::layers::raster::programs;
 use crate::layers::raster::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
+use crate::layers::{opaque_2d, opaque_image};
 
 /// The slots of the programs' textures that the draws bind.
 const IMAGE0_SLOT: usize = programs::RASTER.texture_slot("image0");
@@ -47,7 +49,14 @@ pub(crate) struct RenderRasterLayer {
     geometry: MaskedTileGeometry,
     /// The textures of the images that the frame's tiles fade with, of
     /// parents that the layer doesn't draw, by image.
-    parent_textures: HashMap<ImageId, Texture>,
+    parent_textures: HashMap<ImageId, ImageTexture>,
+}
+
+/// The texture of an image, and whether every texel of the image is opaque.
+#[derive(Clone)]
+struct ImageTexture {
+    texture: Texture,
+    opaque: bool,
 }
 
 /// What the layer keeps of a tile: the draw of its image, and the image's
@@ -55,15 +64,15 @@ pub(crate) struct RenderRasterLayer {
 pub(crate) struct ImageDraw {
     mesh: Mesh,
     image: ImageId,
-    texture: Texture,
+    texture: ImageTexture,
     mipmapped: bool,
     /// The draw's program and geometry, which the draw that fades with a
     /// parent's image draws too.
     shader: ShaderKey,
     geometry: TileGeometry,
     /// While the tile fades with a parent's image, the draw that blends with
-    /// it, with the image's id.
-    faded: Option<(ImageId, Mesh)>,
+    /// it, with the image's id and whether that image is opaque.
+    faded: Option<(ImageId, bool, Mesh)>,
 }
 
 impl RenderRasterLayer {
@@ -75,24 +84,36 @@ impl RenderRasterLayer {
         mipmapped: bool,
         res: &mut Resources<'_>,
         data: RasterTile<'_>,
-    ) -> Texture {
+    ) -> ImageTexture {
         match previous {
             Some(previous) if previous.image == data.id() => {
-                res.set_sampler(&previous.texture, sampler);
+                res.set_sampler(&previous.texture.texture, sampler);
                 previous.texture
             }
             _ => {
+                let opaque = opaque_image(data.image());
                 let image = Rc::new(data.image().clone());
-                if mipmapped { res.mipmapped_image_texture(image, sampler) } else { res.image_texture(image, sampler) }
+                let texture = if mipmapped {
+                    res.mipmapped_image_texture(image, sampler)
+                } else {
+                    res.image_texture(image, sampler)
+                };
+                ImageTexture { texture, opaque }
             }
         }
     }
 
     /// How the draws of the layer of `values` composite onto the frame: as
     /// one surface, for a `raster-layer-blend` other than `normal`.
-    fn composite(values: &LayerValues<Raster>) -> Option<Composite> {
-        let paint = &values.evaluated.paint;
-        Composite::of(1.0, *paint.raster_layer_blend.uniform())
+    fn composite(values: &EvaluatedLayer<Raster>) -> Option<Composite> {
+        Composite::of(1.0, *values.paint.raster_layer_blend.uniform())
+    }
+
+    /// Whether the layer of `values` draws opaque images opaque: at full
+    /// opacity, straight onto the frame rather than through a layer
+    /// composite, which a layer draws only in the translucent pass.
+    fn draws_opaque(values: &EvaluatedLayer<Raster>) -> bool {
+        *values.paint.raster_opacity.uniform() >= 1.0 && Self::composite(values).is_none()
     }
 
     /// The sampler of the layer's tile textures for the evaluated
@@ -144,7 +165,7 @@ impl RenderRasterLayer {
         cx: &mut PrepareCx<'_, '_, Self>,
         parent: OverscaledTileID,
         image: RasterTile<'_>,
-    ) -> Texture {
+    ) -> ImageTexture {
         if let Some(kept) = cx.tiles.get_mut(&parent).filter(|kept| kept.image == image.id()) {
             return kept.texture.clone();
         }
@@ -155,7 +176,7 @@ impl RenderRasterLayer {
             .entry(image.id())
             .or_insert_with(|| Self::texture(None, sampler, mipmapped, &mut cx.res, image))
             .clone();
-        cx.res.set_sampler(&texture, sampler);
+        cx.res.set_sampler(&texture.texture, sampler);
         texture
     }
 
@@ -163,7 +184,7 @@ impl RenderRasterLayer {
     /// they share: how they composite, and their block, which puts their
     /// vertices on `quad`.
     fn share_frame_draws(values: &LayerValues<Raster>, group: &mut Group, quad: &ImageQuad) {
-        let composite = Self::composite(values);
+        let composite = Self::composite(&values.evaluated);
         let evaluated = &values.evaluated.paint;
         let props = RasterEvaluatedPropsUBO {
             spin_weights: spin_weights(*evaluated.raster_hue_rotate.uniform()),
@@ -185,9 +206,19 @@ impl RenderRasterLayer {
 }
 
 /// Pushes the frame's draw of the tile `tile_id` with `mesh`, a draw the
-/// layer keeps of it, which fades as `fade` says, into `group`.
-fn raster_draw(mesh: &Mesh, tile_id: OverscaledTileID, fade: Fade, frame: &LayerFrame<'_>, group: &mut Group) {
-    let draw = Draw { order: mesh.seq(), ..Draw::DEFAULT };
+/// layer keeps of it, which fades as `fade` says and draws `opaque` or not
+/// ([`opaque_2d`]), into `group`.
+fn raster_draw(
+    res: &mut Resources<'_>,
+    mesh: &Mesh,
+    opaque: bool,
+    tile_id: OverscaledTileID,
+    fade: Fade,
+    frame: &LayerFrame<'_>,
+    group: &mut Group,
+) {
+    let (color_mode, draw) = opaque_2d(opaque, mesh.seq());
+    mesh.set_color_mode(res, color_mode);
     let (drawable, projection) = RenderRasterLayer::uniforms(&tile_id.to_unwrapped(), fade, frame);
     group.push_at(mesh, tile_id, &projection, draw, drawable);
 }
@@ -243,7 +274,8 @@ fn contrast_factor(contrast: f32) -> f32 {
 
 /// The mesh of a raster draw of `geometry` with `shader`, which binds
 /// `texture` as its first image and `parent`, the image it fades with, as
-/// its second.
+/// its second. It blends until a frame's draw of it says otherwise
+/// ([`raster_draw`]).
 fn new_mesh(
     res: &mut Resources<'_>,
     shader: &ShaderKey,
@@ -284,13 +316,16 @@ impl Layer for RenderRasterLayer {
         Duration::try_from_secs_f64(milliseconds / 1000.0).unwrap_or(Duration::MAX)
     }
 
+    /// The layer may draw in the opaque pass where it draws opaque images
+    /// opaque ([`draws_opaque`](Self::draws_opaque)): each draw of an image
+    /// with a transparent texel still blends in the translucent pass.
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &*cx.evaluated;
-        if *evaluated.paint.raster_opacity.uniform() > 0.0 {
-            Evaluation { drapes_by_zoom: false, ..Evaluation::TRANSLUCENT }
-        } else {
-            Evaluation::NONE
+        if *evaluated.paint.raster_opacity.uniform() <= 0.0 {
+            return Evaluation::NONE;
         }
+        let evaluation = if Self::draws_opaque(evaluated) { Evaluation::OPAQUE } else { Evaluation::TRANSLUCENT };
+        Evaluation { drapes_by_zoom: false, ..evaluation }
     }
 
     /// The draw of a tile's image, with the texture of the tile's previous
@@ -324,7 +359,7 @@ impl Layer for RenderRasterLayer {
             }
         };
         let texture = Self::texture(previous, sampler, mipmapped, res, data);
-        let mesh = new_mesh(res, &raster_shader, &draw_geometry, &texture, &texture);
+        let mesh = new_mesh(res, &raster_shader, &draw_geometry, &texture.texture, &texture.texture);
         Some(ImageDraw {
             mesh,
             image: data.id(),
@@ -346,6 +381,7 @@ impl Layer for RenderRasterLayer {
     ) {
         self.geometry.prepare(cx.base.projection_variant);
         let duration = Self::tile_fade(&cx.values.evaluated);
+        let draws_opaque = Self::draws_opaque(&cx.values.evaluated);
         let mut parent_images = Vec::new();
         for tile in render_tiles {
             let fade = tile.fade();
@@ -358,25 +394,31 @@ impl Layer for RenderRasterLayer {
             };
             // Kept draws keep their textures, so a changed filter is applied
             // to the textures themselves.
-            cx.res.set_sampler(&kept.texture, Self::sampler_state(cx.values, kept.mipmapped));
+            cx.res.set_sampler(&kept.texture.texture, Self::sampler_state(cx.values, kept.mipmapped));
             let fade = fade.map_or(Fade::NONE, |fade| {
                 Fade::new(&tile.id(), parent.as_ref().map(|(id, ..)| id), fade.shown(duration))
             });
-            let mesh = match parent {
+            // The draw covers what is under it where each image it shows is
+            // opaque, and it shows them at full opacity.
+            let opaque = draws_opaque && kept.texture.opaque && fade.opacity >= 1.0;
+            let (mesh, opaque) = match parent {
                 Some((_, image, texture)) if fade.fade_t > 0.0 => {
-                    if kept.faded.as_ref().is_some_and(|(faded, _)| *faded != image) {
+                    if kept.faded.as_ref().is_some_and(|(faded, ..)| *faded != image) {
                         kept.faded = None;
                     }
                     let res = &mut cx.res;
-                    let (shader, geometry, own) = (&kept.shader, &kept.geometry, &kept.texture);
-                    &kept.faded.get_or_insert_with(|| (image, new_mesh(res, shader, geometry, own, &texture))).1
+                    let (shader, geometry, own) = (&kept.shader, &kept.geometry, &kept.texture.texture);
+                    let (_, parent_opaque, mesh) = kept.faded.get_or_insert_with(|| {
+                        (image, texture.opaque, new_mesh(res, shader, geometry, own, &texture.texture))
+                    });
+                    (&*mesh, opaque && *parent_opaque)
                 }
                 _ => {
                     kept.faded = None;
-                    &kept.mesh
+                    (&kept.mesh, opaque)
                 }
             };
-            raster_draw(mesh, tile.draw_id(), fade, cx.frame, out.main());
+            raster_draw(&mut cx.res, mesh, opaque, tile.draw_id(), fade, cx.frame, out.main());
         }
         self.parent_textures.retain(|image, _| parent_images.contains(image));
 

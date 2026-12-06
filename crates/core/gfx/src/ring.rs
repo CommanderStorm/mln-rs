@@ -785,7 +785,8 @@ mod tests {
     use crate::export::{ExportedImage, NativeTexture};
     use crate::gpu::{
         BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, Draw, GeometryDesc, GeometryId, PassDesc,
-        PipelineDesc, PipelineId, ReadbackId, SamplerId, ShaderId, ShaderKey, SlotMap, TextureFormat, TextureRegion,
+        PipelineDesc, PipelineId, ReadbackId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod,
+        TextureFormat, TextureRegion,
     };
     use crate::texture2d::SamplerState;
     use crate::util_hash::HashMap;
@@ -834,7 +835,7 @@ mod tests {
                 half_float_render_targets: false,
                 clip_depth: ClipDepthRange::ZeroToOne,
                 render_target_depth: None,
-                clear_stencil_with_pass: false,
+                stencil_clear: StencilClearMethod::Draw,
                 cpu_rasterizer: false,
                 max_line_width: 1.0,
                 binds_vertex_buffers: false,

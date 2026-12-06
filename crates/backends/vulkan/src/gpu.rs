@@ -19,8 +19,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StoreOp, TargetFormats, TextureDesc,
-    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
+    ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp, TargetFormats,
+    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
@@ -287,6 +287,9 @@ struct OpenPass {
     extent: vk::Extent2D,
     color_format: vk::Format,
     depth_stencil_format: vk::Format,
+    /// Whether the depth attachment has a stencil, which
+    /// [`Gpu::clear_stencil`] clears.
+    has_stencil: bool,
     sets: [vk::DescriptorSet; DescriptorSetType::COUNT],
 }
 
@@ -510,7 +513,7 @@ impl VulkanGpu {
             half_float_render_targets: true,
             clip_depth: ClipDepthRange::ZeroToOne,
             render_target_depth: None,
-            clear_stencil_with_pass: true,
+            stencil_clear: StencilClearMethod::Command,
             cpu_rasterizer: properties.device_type == vk::PhysicalDeviceType::CPU,
             max_line_width: line_widths.map_or(1.0, |(_, max)| max),
             binds_vertex_buffers: limits.max_per_stage_descriptor_storage_buffers as usize
@@ -2418,6 +2421,10 @@ impl Gpu for VulkanGpu {
             extent,
             color_format: format(desc.color.map(|attachment| attachment.texture)),
             depth_stencil_format: format(desc.depth_stencil.map(|attachment| attachment.texture)),
+            has_stencil: desc
+                .depth_stencil
+                .and_then(|attachment| self.textures.get(attachment.texture))
+                .is_some_and(|texture| texture.format.has_stencil()),
             sets: [vk::DescriptorSet::null(); DescriptorSetType::COUNT],
         });
         Ok(())
@@ -2521,6 +2528,38 @@ impl Gpu for VulkanGpu {
                 draw.first_instance,
             );
         }
+        Ok(())
+    }
+
+    /// Clears the stencil aspect alone over the pass's whole render area,
+    /// which is the framebuffer's single layer. A clear inside a render
+    /// pass runs in rasterization order with the draws around it, as their
+    /// stencil writes do, so it needs no barrier; it ignores the bound
+    /// pipeline and dynamic state (scissor, write mask), and leaves them
+    /// bound for the draws after it.
+    fn clear_stencil(&mut self, value: u32) -> Result<(), GpuError> {
+        let open = self.pass.as_ref().ok_or_else(|| no_pass("a stencil clear"))?;
+        let Some(command_buffer) = self.frame else {
+            return Err(no_pass("a stencil clear"));
+        };
+        let extent = open.extent;
+        if !open.has_stencil || extent.width == 0 || extent.height == 0 {
+            return Ok(());
+        }
+        let attachment = vk::ClearAttachment {
+            aspect_mask: vk::ImageAspectFlags::STENCIL,
+            color_attachment: 0,
+            clear_value: vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 0.0, stencil: value } },
+        };
+        let rect = vk::ClearRect {
+            rect: vk::Rect2D { offset: vk::Offset2D::default(), extent },
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        // SAFETY: the command buffer is recording inside the pass's render
+        // pass, whose subpass's depth attachment has a stencil; the rect is
+        // its render area, and the framebuffer has one layer.
+        unsafe { self.vk().cmd_clear_attachments(command_buffer, &[attachment], &[rect]) };
         Ok(())
     }
 

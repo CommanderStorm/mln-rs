@@ -14,8 +14,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId,
-    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StoreOp, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing, destroy_unused,
+    ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp,
+    TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing, destroy_unused,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
@@ -392,7 +392,7 @@ impl D3d12Gpu {
             // `fill-extrusion-multiple/stencil-wrap` fails. It isn't ours to
             // fix: the debug layer reports no error, WARP draws the test right
             // under it, and so does the Adreno without it.
-            clear_stencil_with_pass: true,
+            stencil_clear: StencilClearMethod::NewPass,
             cpu_rasterizer: device.is_software(),
             max_line_width: 1.0,
             // A vertex buffer is a buffer in GPU memory that shaders may

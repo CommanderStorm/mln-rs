@@ -114,6 +114,10 @@ struct ExtrusionDraw {
 /// were built for the tile's bucket.
 pub(crate) struct ExtrusionTile {
     draws: Vec<ExtrusionDraw>,
+    /// Whether the draws were built to draw opaque ([`opaque`]): in color
+    /// only, straight onto the frame. They draw in the opaque pass while the
+    /// layer stays opaque, and blend otherwise.
+    opaque: bool,
     /// Where the pulled walls' shader finds a vertex's paint values
     /// (`FillExtrusionDrawableUBO::paint_layout`).
     paint_layout: u32,
@@ -360,6 +364,20 @@ fn translucent(evaluated: &EvaluatedLayer<FillExtrusion>) -> bool {
     opacity(evaluated) < 1.0 || !evaluated.paint.fill_extrusion_opacity.is_constant()
 }
 
+/// Whether the layer of the values `evaluated`, with or without a pattern,
+/// covers what is behind its surfaces: at full opacity, whatever the alpha
+/// of its colors, which its shaders leave out, and without a pattern, whose
+/// images may be transparent.
+fn opaque(evaluated: &EvaluatedLayer<FillExtrusion>, has_pattern: bool) -> bool {
+    !translucent(evaluated) && !has_pattern
+}
+
+/// How an extrusion's draw in color blends: an opaque one replaces what is
+/// behind it, which its alpha of 1 makes the same as blending it.
+fn extrusion_color_mode(opaque: bool) -> ColorMode {
+    if opaque { ColorMode::unblended() } else { ColorMode::alpha_blended() }
+}
+
 /// The composite the layer of the values `evaluated`, with or without a
 /// pattern, draws into in `frame`: one at a constant
 /// `fill-extrusion-opacity`, where it is translucent without a pattern and
@@ -394,9 +412,19 @@ impl Layer for RenderFillExtrusionLayer {
         RenderFillExtrusionLayer { static_data_vertices: None, strip_indices: None, wall_indices: None }
     }
 
+    /// The layer may draw in the opaque pass where it is opaque
+    /// ([`opaque`]). Its 3D draws there come before the 2D layers under it,
+    /// which their depth hides behind its surfaces as drawing over them did.
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &*cx.evaluated;
-        if opacity(evaluated) > 0.0 { Evaluation::TRANSLUCENT } else { Evaluation::NONE }
+        let has_pattern = !cx.values.unevaluated.fill_extrusion_pattern.is_undefined();
+        if opacity(evaluated) <= 0.0 {
+            Evaluation::NONE
+        } else if opaque(evaluated, has_pattern) {
+            Evaluation::OPAQUE
+        } else {
+            Evaluation::TRANSLUCENT
+        }
     }
 
     /// The draws of a tile's roofs and walls.
@@ -447,6 +475,7 @@ impl Layer for RenderFillExtrusionLayer {
             // is translucent or has a pattern, unless it composites.
             depth_pass: composite.is_none() && (translucent(layer) || has_pattern),
             composites: composite.is_some(),
+            opaque: opaque(layer, has_pattern),
         };
         Some(builder.build(res, render_data, binders, &layer.paint))
     }
@@ -463,6 +492,7 @@ impl Layer for RenderFillExtrusionLayer {
         let layer = &*cx.values.evaluated;
         let opacity = opacity(layer);
         let composite = composite(layer, has_pattern, cx.frame);
+        let layer_opaque = opaque(layer, has_pattern);
 
         let layer_id = cx.base.style.base().id.as_str();
         let cull_face_mode = CullFaceMode::back_ccw();
@@ -494,13 +524,19 @@ impl Layer for RenderFillExtrusionLayer {
                 binders,
                 paint_layout: cached.paint_layout,
             };
+            // A tile built opaque draws in color alone, which blends again
+            // while the layer is translucent.
+            let opaque = cached.opaque && layer_opaque;
             for draw in &cached.draws {
                 draw.mesh.set_cull_face_mode(res, cull_face_mode);
+                if cached.opaque {
+                    draw.mesh.set_color_mode(res, extrusion_color_mode(opaque));
+                }
                 let frame_draw = Draw {
                     // By priority, then in the order the meshes were made: a
                     // mesh's seq stays far below 2^56.
                     order: (draw.priority << 56) + draw.mesh.seq(),
-                    opaque: RENDER_PASS & RenderPass::OPAQUE != RenderPass::NONE,
+                    opaque,
                     depth: Depth::Volume { mask: DepthMaskType::ReadWrite },
                     clip: draw.clip,
                 };
@@ -566,6 +602,9 @@ struct TileBuilder<'a> {
     /// Whether the layer draws into its composite, where the nearest
     /// surface's color replaces the others rather than blends over them.
     composites: bool,
+    /// Whether the layer is opaque ([`opaque`]), which neither draws into
+    /// depth first nor composites.
+    opaque: bool,
 }
 
 impl TileBuilder<'_> {
@@ -585,6 +624,7 @@ impl TileBuilder<'_> {
         else {
             return ExtrusionTile {
                 draws: Vec::new(),
+                opaque: self.opaque,
                 paint_layout: 0,
                 heights: GroundHeights::default(),
                 quad_heights: GroundHeights::default(),
@@ -644,7 +684,7 @@ impl TileBuilder<'_> {
             wall_shader = wall_shader.with_define(ELEVATION_COLOR_DEFINE);
             colors.texture(res)
         });
-        let color = Some(if self.composites { ColorMode::unblended() } else { ColorMode::alpha_blended() });
+        let color = Some(extrusion_color_mode(self.composites || self.opaque));
 
         let roof_vertices: Vec<VertexBinding> =
             paint_binding.iter().cloned().chain([VertexBinding::of::<FillExtrusionLayoutVertex>(&vertices)]).collect();
@@ -694,7 +734,13 @@ impl TileBuilder<'_> {
             }
         }
 
-        ExtrusionTile { draws, paint_layout, heights: GroundHeights::default(), quad_heights: GroundHeights::default() }
+        ExtrusionTile {
+            draws,
+            opaque: self.opaque,
+            paint_layout,
+            heights: GroundHeights::default(),
+            quad_heights: GroundHeights::default(),
+        }
     }
 }
 

@@ -25,6 +25,9 @@ pub mod symbol;
 mod tessellator;
 
 use mln_engine::RegistryBuilder;
+use mln_engine::draw::{Depth, Draw};
+use mln_gfx::{ColorMode, DepthMaskType};
+use mln_style::bitmap::PremultipliedImage;
 use mln_style::expression::functions::RegisterError;
 use mln_style::sort;
 
@@ -53,6 +56,26 @@ fn sort_by_sort_key<T>(features: &mut [T], sort_key: impl Fn(&T) -> f32) {
         let (a, b) = (sort_key(a), sort_key(b));
         a.partial_cmp(&b).unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
     });
+}
+
+/// Whether every texel of `image` is opaque, so that a draw of it at full
+/// opacity covers what is under it.
+fn opaque_image(image: &PremultipliedImage) -> bool {
+    !image.data.is_empty() && image.data.as_chunks::<4>().0.iter().all(|texel| texel[3] == u8::MAX)
+}
+
+/// How a draw of a 2D layer that is `opaque` blends and draws: an opaque
+/// one draws unblended, which its alpha of 1 makes the same as blending it,
+/// and writes the layer's depth, in the opaque pass where its layer draws
+/// there; another blends, in the translucent pass.
+fn opaque_2d(opaque: bool, order: i64) -> (ColorMode, Draw) {
+    let (color_mode, mask) = if opaque {
+        (ColorMode::unblended(), DepthMaskType::ReadWrite)
+    } else {
+        (ColorMode::alpha_blended(), DepthMaskType::ReadOnly)
+    };
+    let draw = Draw { order, opaque, depth: Depth::Layer { sub_layer: 0, mask }, ..Draw::DEFAULT };
+    (color_mode, draw)
 }
 
 #[cfg(test)]

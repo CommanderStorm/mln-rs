@@ -123,8 +123,15 @@ impl Target {
                 return;
             }
         };
-        let frame = (parameters.scissor_rect, parameters.pass, parameters.depth_range_size, parameters.current_layer);
+        let frame = (
+            parameters.scissor_rect,
+            parameters.pass,
+            parameters.depth_range_size,
+            parameters.current_layer,
+            parameters.opaque_pass_cutoff,
+        );
         parameters.scissor_rect = Scissor::whole(pass.size);
+        parameters.opaque_pass_cutoff = 0;
         let num_sublayers = PaintParameters::NUM_SUBLAYERS as usize;
         let mut drawn = true;
         for pass in [RenderPass::OPAQUE, RenderPass::TRANSLUCENT] {
@@ -137,7 +144,13 @@ impl Target {
         if let Err(error) = &ended {
             parameters.context.fail(format!("Ending a render target's pass failed: {error}"));
         }
-        (parameters.scissor_rect, parameters.pass, parameters.depth_range_size, parameters.current_layer) = frame;
+        (
+            parameters.scissor_rect,
+            parameters.pass,
+            parameters.depth_range_size,
+            parameters.current_layer,
+            parameters.opaque_pass_cutoff,
+        ) = frame;
         if let Some(objects) = parameters.context.target_mut(self) {
             objects.drawn = ended.is_ok() && drawn;
         }

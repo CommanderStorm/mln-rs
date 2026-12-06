@@ -2,7 +2,8 @@
 // tile's mask or its DEM's border changes. The tile's value keeps the texture
 // of its DEM, which the tile's next value takes while the DEM and its border
 // are the same. The elevation stops texture is made anew when the ramp
-// changes, since its size changes with the ramp.
+// changes, since its size changes with the ramp. Where every color of the
+// ramp is opaque and so is the layer, the draws draw in the opaque pass.
 
 use std::rc::Rc;
 
@@ -31,6 +32,7 @@ use crate::layers::color_ramp::ColorRampState;
 use crate::layers::color_relief::programs;
 use crate::layers::color_relief::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
 use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
+use crate::layers::{opaque_2d, opaque_image};
 
 /// The slots of the programs' textures that the draws bind.
 const COLOR_STOPS_SLOT: usize = programs::COLOR_RELIEF.texture_slot("color_stops");
@@ -173,6 +175,13 @@ impl RenderColorReliefLayer {
         self.color_ramp_changed = true;
     }
 
+    /// Whether the layer, at `opacity`, covers what is under it: every
+    /// color of its ramp, which its draws mix between and clamp to, is
+    /// opaque.
+    fn draws_opaque(&self, opacity: f32) -> bool {
+        opacity >= 1.0 && opaque_image(&self.color_stops)
+    }
+
     /// Makes the ramps' textures again if the ramps changed since.
     fn update_ramp_textures(&mut self, res: &mut Resources<'_>) {
         if !self.color_ramp_changed {
@@ -255,12 +264,12 @@ impl Layer for RenderColorReliefLayer {
         if self.color_ramp_state.update(cx.values.unevaluated.color_relief_color.value(), cx.parameters) {
             self.update_color_ramp(cx.values);
         }
-        let evaluated = &*cx.evaluated;
-        if *evaluated.paint.color_relief_opacity.uniform() > 0.0 {
-            Evaluation { drapes_by_zoom: false, ..Evaluation::TRANSLUCENT }
-        } else {
-            Evaluation::NONE
+        let opacity = *cx.evaluated.paint.color_relief_opacity.uniform();
+        if opacity <= 0.0 {
+            return Evaluation::NONE;
         }
+        let evaluation = if self.draws_opaque(opacity) { Evaluation::OPAQUE } else { Evaluation::TRANSLUCENT };
+        Evaluation { drapes_by_zoom: false, ..evaluation }
     }
 
     /// The draw that colors a tile's DEM with the ramps, with the DEM's
@@ -333,6 +342,8 @@ impl Layer for RenderColorReliefLayer {
     ) {
         self.geometry.prepare(cx.base.projection_variant);
         self.update_ramp_textures(&mut cx.res);
+        let opacity = *cx.values.evaluated.paint.color_relief_opacity.uniform();
+        let (color_mode, draw) = opaque_2d(self.draws_opaque(opacity), 0);
         let RenderColorReliefLayer { elevation_stops_texture, color_stops_texture, .. } = self;
 
         // Skip rendering if color ramp textures aren't ready
@@ -375,12 +386,12 @@ impl Layer for RenderColorReliefLayer {
             }
             let projection = tile_projection(&tile_id.to_unwrapped(), cx.frame, TileTransform::NONE);
             let drawable = ColorReliefDrawableUBO { matrix: projection.fallback_matrix.as_mat4().to_cols_array() };
-            let draw = Draw { order: cached.mesh.seq(), ..Draw::DEFAULT };
+            cached.mesh.set_color_mode(res, color_mode);
+            let draw = Draw { order: cached.mesh.seq(), ..draw };
             let projection = projection.ubo();
             out.main().push_at(&cached.mesh, tile_id, &projection, draw, (drawable, cached.tile_props));
         }
 
-        let opacity = *cx.values.evaluated.paint.color_relief_opacity.uniform();
         let props = ColorReliefEvaluatedPropsUBO { opacity, pad_eval0: 0.0, pad_eval1: 0.0, pad_eval2: 0.0 };
         out.main().block(&props);
     }

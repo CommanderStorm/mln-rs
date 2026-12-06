@@ -1076,6 +1076,11 @@ pub trait RenderLayer {
     /// map.
     fn is_routed(&self) -> bool;
 
+    /// Whether the frame lends the layer its pass after the layer's main
+    /// group ([`LendAt::Pass`]), where the layer draws what the engine
+    /// doesn't know the depth of.
+    fn lends_in_pass(&self) -> bool;
+
     /// Whether the layer's blend with its values of the frame reads what is
     /// drawn beneath it, which a shared target's pass can't give it.
     fn reads_backdrop(&self) -> bool;
@@ -1352,6 +1357,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
 
     fn is_routed(&self) -> bool {
         self.base.route.is_some()
+    }
+
+    fn lends_in_pass(&self) -> bool {
+        self.base.is_renderable && self.draws.lends(LendAt::Pass)
     }
 
     fn reads_backdrop(&self) -> bool {

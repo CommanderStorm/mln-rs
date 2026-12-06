@@ -1730,6 +1730,10 @@ impl RenderLayer for DynamicHosted {
         self.base.route.is_some()
     }
 
+    fn lends_in_pass(&self) -> bool {
+        self.base.is_renderable && self.draws.lends(LendAt::Pass)
+    }
+
     fn reads_backdrop(&self) -> bool {
         self.base.evaluation.reads_backdrop
     }

@@ -17,7 +17,8 @@ use mln_gfx::gpu::validation::{self, BufferInfo, Dependents, TextureInfo};
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, DepthStencilAttachment, Draw,
     GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PipelineDesc, PipelineId, ReadbackId, ResourceId,
-    SamplerId, ShaderId, ShaderKey, SlotMap, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion,
+    SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc, TextureFormat, TextureId,
+    TextureRegion,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::HashMap;
@@ -30,7 +31,7 @@ const CAPS: Caps = Caps {
     half_float_render_targets: true,
     clip_depth: ClipDepthRange::ZeroToOne,
     render_target_depth: Some(TextureFormat::Depth32Float),
-    clear_stencil_with_pass: false,
+    stencil_clear: StencilClearMethod::Draw,
     cpu_rasterizer: false,
     max_line_width: 1.0,
     binds_vertex_buffers: false,

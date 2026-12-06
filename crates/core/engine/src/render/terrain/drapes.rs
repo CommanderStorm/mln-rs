@@ -71,6 +71,7 @@ use crate::layer::layer_type::ErasedEvaluatedLayer;
 use crate::layer::render_layer::{DrapeTile, FrameSourceTiles, RenderLayer};
 use crate::render::clip_masks::ClipMasks;
 use crate::render::layer_composite::LayerComposite;
+use crate::render::orchestrator::step_opaque_cutoff;
 use crate::render::paint_parameters::{OpenPass, PaintParameters, TransformParameters};
 use crate::render::pass::RenderPass;
 use crate::render::tile::TileStamp;
@@ -1130,9 +1131,18 @@ impl Drapes {
                     size,
                     targets: formats,
                 };
+                // The layers above the lowest group that draws without depth
+                // draw after the opaque pass, in their order.
+                let mut opaque_pass_cutoff = None;
+                for layer in layers.iter() {
+                    layer.draws.visit_groups(&mut |group| {
+                        step_opaque_cutoff(&mut opaque_pass_cutoff, group.bypasses_depth());
+                    });
+                }
                 let unwrapped = tile.to_unwrapped();
                 let mut drape_parameters = parameters.drape(transform, clip_masks, layer_composite, size, unwrapped);
                 drape_parameters.stencil_clear.clone_from(&groups.stencil_clear);
+                drape_parameters.opaque_pass_cutoff = opaque_pass_cutoff.unwrap_or(0);
                 let drawn_pass = drape_parameters.begin_pass(gpu, pass).and_then(|()| {
                     drape_parameters.depth_range_size = groups.depth_range_size();
                     drape_parameters.pass = RenderPass::OPAQUE;

@@ -16,8 +16,8 @@ use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState,
     DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id, IdData,
     LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey,
-    SlotMap, StencilState, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
-    VertexBufferLayout, VertexStep,
+    SlotMap, StencilClearMethod, StencilState, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion,
+    TextureUsage, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::{MAX_ACTIVE_TEXTURE_UNITS, SamplerState};
@@ -660,7 +660,7 @@ impl GlGpu {
                 half_float_render_targets,
                 clip_depth: ClipDepthRange::NegativeOneToOne,
                 render_target_depth: None,
-                clear_stencil_with_pass: false,
+                stencil_clear: StencilClearMethod::Draw,
                 cpu_rasterizer: renderer.contains("llvmpipe") || renderer.contains("softpipe"),
                 max_line_width,
                 binds_vertex_buffers: false,

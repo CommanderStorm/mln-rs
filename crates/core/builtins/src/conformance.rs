@@ -4,7 +4,9 @@
 //! buffer as an ordinary draw, then the background shader tested against
 //! it. The mask covers the left half, so the background colors only that
 //! half. [`stored_stencil`] draws the mask in one pass and the background
-//! in the next. [`invalid_calls`] checks the calls that every backend rejects, and
+//! in the next, and [`stencil_cleared_in_pass`] clears the stencil inside
+//! a pass, on a backend that clears it there. [`invalid_calls`] checks the
+//! calls that every backend rejects, and
 //! [`foreign_ids`] that a backend takes no other backend's ids,
 //! [`readbacks`] what a readback copies, [`custom_layers`] what a custom
 //! layer is lent, [`imported_textures`] textures made elsewhere, and
@@ -70,10 +72,11 @@ pub type Check<G> = fn(&mut G) -> Result<(), GpuError>;
 /// that rasterize on the CPU (`Caps::cpu_rasterizer`), which Metal never
 /// does, so it has no MSL; each other backend runs it as its own.
 #[must_use]
-pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 16] {
+pub fn checks<G: Gpu>() -> [(&'static str, Check<G>); 17] {
     [
         ("clip_mask_and_background", clip_mask_and_background),
         ("stored_stencil", stored_stencil),
+        ("stencil_cleared_in_pass", stencil_cleared_in_pass),
         ("invalid_calls", invalid_calls),
         ("transparent_replace", transparent_replace),
         ("topologies", topologies),

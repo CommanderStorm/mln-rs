@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use glam::{DMat4, DVec4};
 use mln_gfx::gpu::{
-    ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, PassDesc, Scissor, StoreOp, TargetFormats,
+    ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, PassDesc, Scissor, StencilClearMethod, StoreOp,
+    TargetFormats,
 };
 use mln_gfx::shaders::layer_ubo::GlobalPaintParamsUBO;
 use mln_gfx::stencil_mode::Test;
@@ -499,13 +500,14 @@ impl<'a> PaintParameters<'a> {
 
     /// The desc of `pass`, storing the depth and stencil that a pass that
     /// resumes it loads, whatever `pass` does with them: the depth where
-    /// [`clear_stencil`](Self::clear_stencil) restarts the pass, which
-    /// clears the stencil, and both where a composited draw group can end
-    /// the pass and resume it, where `suspends`.
+    /// [`clear_stencil`](Self::clear_stencil) restarts the pass
+    /// ([`StencilClearMethod::NewPass`]), which clears the stencil, and both
+    /// where a composited draw group can end the pass and resume it, where
+    /// `suspends`.
     fn resumable(&self, pass: &OpenPass, suspends: bool) -> PassDesc<'static> {
         let mut desc = pass.desc();
         if let Some(attachment) = &mut desc.depth_stencil {
-            if suspends || self.context.caps().clear_stencil_with_pass {
+            if suspends || self.context.caps().stencil_clear == StencilClearMethod::NewPass {
                 attachment.depth_store = StoreOp::Store;
             }
             if suspends {
@@ -637,12 +639,16 @@ impl<'a> PaintParameters<'a> {
     }
 
     /// Whether the current layer draws in the opaque pass: front to back,
-    /// with depth. On the globe, 2D layers are ordered by draw order alone;
-    /// their Z is the back-hemisphere clip. Over terrain they draw flat, on
-    /// top of it.
+    /// with depth, which the open pass must have; into a color target alone,
+    /// layers draw in their order. On the globe, 2D layers are ordered by
+    /// draw order alone; their Z is the back-hemisphere clip. Over terrain
+    /// they draw flat, on top of it.
     #[must_use]
     pub(crate) fn opaque_pass_enabled_for_layer(&self) -> bool {
-        self.current_layer >= self.opaque_pass_cutoff && !self.view.is_globe() && !self.terrain
+        self.current_layer >= self.opaque_pass_cutoff
+            && self.open_pass.is_some_and(|pass| pass.targets.depth_stencil.is_some())
+            && !self.view.is_globe()
+            && !self.terrain
     }
 
     /// Whether the current 2D layer tests and writes the sublayer depth buffer.
@@ -684,27 +690,35 @@ impl<'a> PaintParameters<'a> {
         self.next_stencil_id = 1;
         self.tile_clipping_mask_ids.clear();
 
-        if self.context.caps().clear_stencil_with_pass {
-            self.restart_pass(gpu, LoadOp::Clear(0));
-        } else {
-            let masks: SmallVec<[_; 2]> = match self.drape_tile {
-                Some(tile) => SmallVec::from_elem((tile, 0), 1),
-                None => self.stencil_clear.iter().map(|tile| (*tile, 0)).collect(),
-            };
-            self.draw_clip_masks(gpu, &masks);
+        match self.context.caps().stencil_clear {
+            StencilClearMethod::NewPass => self.restart_pass(gpu, LoadOp::Clear(0)),
+            StencilClearMethod::Command => {
+                if self.open_pass.is_some()
+                    && let Err(error) = gpu.clear_stencil(0)
+                {
+                    self.context.fail(format!("Clearing the stencil failed: {error}"));
+                }
+            }
+            StencilClearMethod::Draw => {
+                let masks: SmallVec<[_; 2]> = match self.drape_tile {
+                    Some(tile) => SmallVec::from_elem((tile, 0), 1),
+                    None => self.stencil_clear.iter().map(|tile| (*tile, 0)).collect(),
+                };
+                self.draw_clip_masks(gpu, &masks);
+            }
         }
         self.context.rendering_stats().stencil_clears += 1;
     }
 
-    /// The tiles whose masks `clear_stencil` draws zero with, where the
-    /// render pass clears the stencil buffer only where it begins, when the
+    /// The tiles whose masks `clear_stencil` draws zero with, where it
+    /// clears the stencil by drawing ([`StencilClearMethod::Draw`]), when the
     /// draws clip to the masks of `clip_tiles`: those that cover every mask,
     /// the drape's own tile in a drape and the world in each world copy of
     /// `clip_tiles` in the frame.
     #[must_use]
     pub(crate) fn stencil_clear_tiles(&self, clip_tiles: &[UnwrappedTileID]) -> StencilClear {
         let mut tiles = StencilClear::new();
-        if self.context.caps().clear_stencil_with_pass || clip_tiles.is_empty() {
+        if self.context.caps().stencil_clear != StencilClearMethod::Draw || clip_tiles.is_empty() {
             return tiles;
         }
         if let Some(tile) = self.drape_tile {

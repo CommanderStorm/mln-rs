@@ -17,8 +17,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, BufferWindows, Caps, ClipDepthRange, DepthState, Draw,
     FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilState, StoreOp,
-    TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
+    ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StencilState,
+    StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
     VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep, WindowRing,
 };
 use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
@@ -420,7 +420,7 @@ impl MetalGpu {
             half_float_render_targets: true,
             clip_depth: ClipDepthRange::ZeroToOne,
             render_target_depth: None,
-            clear_stencil_with_pass: false,
+            stencil_clear: StencilClearMethod::Draw,
             cpu_rasterizer: false,
             max_line_width: 1.0,
             // The pulled quads draw in segments of their index buffer, past

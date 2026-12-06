@@ -11,8 +11,8 @@ use mln_gfx::gpu::validation::{
 use mln_gfx::gpu::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, Draw,
     DynamicState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId,
-    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StoreOp, TextureDesc, TextureFormat,
-    TextureId, TextureRegion, TextureUsage,
+    ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc,
+    TextureFormat, TextureId, TextureRegion, TextureUsage,
 };
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -236,7 +236,7 @@ impl WebGpu {
             half_float_render_targets: true,
             clip_depth: ClipDepthRange::ZeroToOne,
             render_target_depth: Some(TextureFormat::Depth32Float),
-            clear_stencil_with_pass: false,
+            stencil_clear: StencilClearMethod::Draw,
             cpu_rasterizer: device.adapter_info().device_type == wgpu::DeviceType::Cpu,
             max_line_width: 1.0,
             binds_vertex_buffers: limits.max_storage_buffers_per_shader_stage >= VERTEX_STAGE_STORAGE_BUFFERS,

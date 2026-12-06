@@ -401,10 +401,22 @@ pub(crate) struct PassCutoffs {
     /// Draw groups above the lowest active 3D volume layer, which draw without
     /// sublayer depth testing.
     pub(crate) depth_test: u32,
-    /// Draw groups above the lowest active layer that draws 3D volume geometry
-    /// or bypasses depth testing (`Depth::Off`), which draw in the translucent
-    /// pass rather than ahead of it in the opaque pass.
+    /// Draw groups above the lowest active layer that draws 3D volume geometry,
+    /// bypasses depth testing (`Depth::Off`) or is lent the pass
+    /// ([`LendAt::Pass`](crate::draw::draws::LendAt::Pass)), which draw in the
+    /// translucent pass rather than ahead of it in the opaque pass.
     pub(crate) opaque_pass: u32,
+}
+
+/// Steps `cutoff`, the count of draw groups above the lowest that ends the
+/// opaque pass's reach ([`PassCutoffs::opaque_pass`]), past a group, which
+/// starts the count where it `ends` the reach and none did below it.
+pub(crate) fn step_opaque_cutoff(cutoff: &mut Option<u32>, ends: bool) {
+    match cutoff {
+        Some(above) => *above += 1,
+        None if ends => *cutoff = Some(0),
+        None => {}
+    }
 }
 
 /// Computes [`PassCutoffs`] for `layers`, where each `(layer, active)` pair
@@ -419,11 +431,7 @@ fn pass_cutoffs_of<'a>(layers: impl IntoIterator<Item = (&'a dyn RenderLayer, bo
         let mut groups = 0u32;
         layer.visit_draw_groups(&mut |group| {
             groups += 1;
-            match &mut opaque_pass {
-                Some(above) => *above += 1,
-                None if active && group.bypasses_depth() => opaque_pass = Some(0),
-                None => {}
-            }
+            step_opaque_cutoff(&mut opaque_pass, active && group.bypasses_depth());
         });
         let volume = active && layer.volume();
         match &mut depth_test {
@@ -431,7 +439,9 @@ fn pass_cutoffs_of<'a>(layers: impl IntoIterator<Item = (&'a dyn RenderLayer, bo
             None if groups > 0 && volume => depth_test = Some(0),
             None => {}
         }
-        if volume && groups > 0 && opaque_pass.is_none() {
+        // The lent pass draws after the layer's main group, which still draws
+        // in the opaque pass.
+        if (volume || active && layer.lends_in_pass()) && groups > 0 && opaque_pass.is_none() {
             opaque_pass = Some(0);
         }
     }

@@ -80,9 +80,8 @@ pub struct Caps {
     /// The format of the depth attachment of the passes that draw into a
     /// render target's texture, `None` for passes without one.
     pub render_target_depth: Option<TextureFormat>,
-    /// Whether the renderer clears the stencil inside a pass by ending it
-    /// and beginning one that clears it, rather than drawing zero over it.
-    pub clear_stencil_with_pass: bool,
+    /// How the renderer clears the stencil inside a pass.
+    pub stencil_clear: StencilClearMethod,
     /// Whether the device rasterizes on the CPU, as Mesa's llvmpipe and
     /// lavapipe do. Their vertex pipeline runs once per instance, so an
     /// instanced draw costs about as much as a draw of each instance.
@@ -95,6 +94,18 @@ pub struct Caps {
     /// of fill extrusions there as quads whose vertex shader reads the
     /// bucket's vertices by vertex index, rather than as instances.
     pub binds_vertex_buffers: bool,
+}
+
+/// How the renderer clears the stencil of an open pass's depth attachment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StencilClearMethod {
+    /// By drawing zero over every mask it drew.
+    Draw,
+    /// With [`Gpu::clear_stencil`], which keeps the pass open.
+    Command,
+    /// By ending the pass and beginning one that loads its depth and clears
+    /// its stencil.
+    NewPass,
 }
 
 /// How a graphics API's clip space holds depth.
@@ -807,6 +818,14 @@ pub trait Gpu {
     /// the storage buffers the bindings bind. The contents of the indices
     /// are the caller's to keep inside the vertex buffers.
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError>;
+    /// Sets the whole stencil of the open pass's depth attachment to
+    /// `value`, keeping its depth and color, as the draws after it see it;
+    /// nothing for a pass without a stencil. Fails outside a pass, and with
+    /// [`GpuError::Unsupported`] on a backend whose
+    /// [`Caps::stencil_clear`] isn't [`StencilClearMethod::Command`].
+    fn clear_stencil(&mut self, _value: u32) -> Result<(), GpuError> {
+        Err(GpuError::Unsupported("clearing the stencil inside a pass".to_owned()))
+    }
     /// Lends the backend's own commands to `f`: inside the open pass, its
     /// `CustomLayerPass`, which records into the pass after its draws so
     /// far; outside a pass, its `CustomLayerEncoder`, which records after

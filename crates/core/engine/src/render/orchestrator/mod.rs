@@ -17,6 +17,7 @@ use mln_style::property::evaluation::ZoomHistory;
 use mln_style::time::Instant;
 use mln_style::{Source, Style};
 
+pub(crate) use self::draws::step_opaque_cutoff;
 use crate::camera::View;
 use crate::draw::draws::SingleDraw;
 use crate::draw::projection::TileProjections;
