@@ -139,7 +139,7 @@ memmap2 = { version = "0.9.12" }
 # triangulation GL JS uses.
 earcut = { version = "0.4.5" }
 # MLT decoding: the Rust implementation of the MapLibre Tile spec.
-mlt-core = { version = "0.24.0" }
+mlt-core = { version = "0.25.1" }
 # The even-odd union that repairs the polygons of version 1 vector tiles.
 # mlt-core already depends on it through geo.
 i_overlay = { version = "9.2.1", default-features = false }
