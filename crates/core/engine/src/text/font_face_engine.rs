@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::text::ShapedText;
 use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
+use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
 
 /// A font file loaded for shaping: what `Shaper` does for `GlyphStore`.
 pub trait FontFaceShaper {
@@ -25,6 +26,34 @@ pub trait FontFaceShaper {
 
     /// Rasterizes the glyph: its coverage at 24 px, before the SDF transform.
     fn rasterize(&self, glyph: GlyphID) -> Glyph;
+
+    /// Shapes a batch of `(text, rtl)` runs in one call, returning one
+    /// [`ShapedText`] per run in the same order.
+    fn shape_batch(&self, runs: &[(&[char], bool)]) -> Vec<ShapedText> {
+        runs.iter()
+            .map(|&(text, rtl)| {
+                let mut shaped = ShapedText::default();
+                self.shape(text, rtl, &mut shaped);
+                shaped
+            })
+            .collect()
+    }
+
+    /// Rasterizes a batch of glyphs and converts each coverage bitmap into a
+    /// signed distance field, returning one [`Glyph`] per entry in the same
+    /// order.
+    fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
+        let mut scratch = SdfScratch::default();
+        glyphs
+            .iter()
+            .map(|&glyph_id| {
+                let mut glyph = self.rasterize(glyph_id);
+                let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
+                glyph.bitmap = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, &mut scratch);
+                glyph
+            })
+            .collect()
+    }
 }
 
 /// Loads font files as `FontFaceShaper`s.
@@ -39,6 +68,23 @@ pub trait FontFaceEngine: Send + Sync {
     /// the engine can read. The shaper may keep `data` (the response's
     /// bytes) instead of copying it.
     fn load(&self, font: GlyphFont, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>>;
+
+    /// Whether [`load_background`](Self::load_background) can decode and open
+    /// font files on a worker thread off the render thread.
+    fn supports_background_load(&self) -> bool {
+        false
+    }
+
+    /// Decodes and opens a font file on a worker thread. Only called when
+    /// [`supports_background_load`](Self::supports_background_load) is `true`.
+    fn load_background(
+        &self,
+        _font: GlyphFont,
+        _data: FontData,
+        _weight: u16,
+    ) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
+        None
+    }
 }
 
 /// The engine of a renderer that wasn't given one
@@ -88,6 +134,20 @@ mod in_process {
         fn load(&self, font: GlyphFont, data: FontData, weight: u16) -> Option<Box<dyn FontFaceShaper>> {
             let shaper = Shaper::at_weight(font, data, f32::from(weight));
             shaper.valid().then(|| -> Box<dyn FontFaceShaper> { Box::new(shaper) })
+        }
+
+        fn supports_background_load(&self) -> bool {
+            true
+        }
+
+        fn load_background(
+            &self,
+            font: GlyphFont,
+            data: FontData,
+            weight: u16,
+        ) -> Option<std::sync::Arc<dyn FontFaceShaper + Send + Sync>> {
+            let shaper = Shaper::at_weight(font, data, f32::from(weight));
+            shaper.valid().then(|| -> std::sync::Arc<dyn FontFaceShaper + Send + Sync> { std::sync::Arc::new(shaper) })
         }
     }
 

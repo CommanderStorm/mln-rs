@@ -2,6 +2,8 @@
 // the Felzenszwalb/Huttenlocher distance transform paper
 // (https://cs.brown.edu/~pff/papers/dt-final.pdf).
 
+use std::cell::Cell;
+
 use mln_style::bitmap::AlphaImage;
 
 // The distances are `f32`, which is faster than `f64` and rounds a rare
@@ -9,11 +11,13 @@ use mln_style::bitmap::AlphaImage;
 const INF: f32 = 1e20;
 
 /// One parabola of the lower envelope: rooted at `root` with the height
-/// `value`, and lowest from `start` until the next parabola's `start`.
+/// `value` (and precomputed `height = value + root * root`), and lowest from
+/// `start` until the next parabola's `start`.
 #[derive(Clone, Copy)]
 struct Parabola {
     root: f32,
     value: f32,
+    height: f32,
     start: f32,
 }
 
@@ -40,13 +44,13 @@ fn edt1d(line: &mut [f32], envelope: &mut Vec<Parabola>) {
         let height = value + q * q;
         let start = loop {
             let Some(top) = envelope.last() else { break -INF };
-            let start = (height - (top.value + top.root * top.root)) / (2.0 * q - 2.0 * top.root);
+            let start = (height - top.height) / (2.0 * (q - top.root));
             if start > top.start {
                 break start;
             }
             envelope.pop();
         };
-        envelope.push(Parabola { root: q, value, start });
+        envelope.push(Parabola { root: q, value, height, start });
     }
 
     let mut parabolas = envelope.iter();
@@ -84,22 +88,61 @@ fn edt(data: &mut [f32], width: usize, column: &mut Vec<f32>, envelope: &mut Vec
     }
 }
 
-/// Turns an alpha raster into a signed distance field of the same size.
+/// Reusable scratch buffers for [`transform_raster_to_sdf_with`].
+#[derive(Default)]
+pub struct SdfScratch {
+    grid_outer: Vec<f32>,
+    grid_inner: Vec<f32>,
+    column: Vec<f32>,
+    envelope: Vec<Parabola>,
+}
+
+thread_local! {
+    static SDF_SCRATCH: Cell<SdfScratch> = const {
+        Cell::new(SdfScratch {
+            grid_outer: Vec::new(),
+            grid_inner: Vec::new(),
+            column: Vec::new(),
+            envelope: Vec::new(),
+        })
+    };
+}
+
+/// Turns an alpha raster into a signed distance field of the same size,
+/// reusing thread-local scratch buffers.
 #[must_use]
 pub fn transform_raster_to_sdf(raster_input: &AlphaImage, radius: f64, cutoff: f64) -> AlphaImage {
-    let mut sdf = AlphaImage::new(raster_input.size);
+    SDF_SCRATCH.with(|cell| {
+        let mut scratch = cell.take();
+        let sdf = transform_raster_to_sdf_with(raster_input, radius, cutoff, &mut scratch);
+        cell.set(scratch);
+        sdf
+    })
+}
+
+/// Turns an alpha raster into a signed distance field of the same size using
+/// caller-provided `scratch` buffers.
+#[must_use]
+pub fn transform_raster_to_sdf_with(
+    raster_input: &AlphaImage,
+    radius: f64,
+    cutoff: f64,
+    scratch: &mut SdfScratch,
+) -> AlphaImage {
     let width = raster_input.size.width as usize;
     let size = width * raster_input.size.height as usize;
     if size == 0 {
-        return sdf;
+        return AlphaImage::new(raster_input.size);
     }
 
     // `grid_outer` measures the distance to the glyph, and `grid_inner` the
     // distance to its outside: each starts at 0 where a pixel is what it
     // measures the distance to, at INF where it isn't, and in between where
     // the pixel is partly covered.
-    let mut grid_outer = Vec::with_capacity(size);
-    let mut grid_inner = Vec::with_capacity(size);
+    scratch.grid_outer.clear();
+    scratch.grid_inner.clear();
+    scratch.grid_outer.reserve(size);
+    scratch.grid_inner.reserve(size);
     for &alpha in &raster_input.data[..size] {
         let (outer, inner) = match alpha {
             255 => (0.0, INF),
@@ -109,22 +152,22 @@ pub fn transform_raster_to_sdf(raster_input: &AlphaImage, radius: f64, cutoff: f
                 ((0.5 - a).max(0.0).powi(2) as f32, (a - 0.5).max(0.0).powi(2) as f32)
             }
         };
-        grid_outer.push(outer);
-        grid_inner.push(inner);
+        scratch.grid_outer.push(outer);
+        scratch.grid_inner.push(inner);
     }
 
     let max_dimension = width.max(raster_input.size.height as usize);
-    let mut column = Vec::with_capacity(max_dimension);
-    let mut envelope = Vec::with_capacity(max_dimension);
-    edt(&mut grid_outer, width, &mut column, &mut envelope);
-    edt(&mut grid_inner, width, &mut column, &mut envelope);
+    scratch.column.reserve(max_dimension.saturating_sub(scratch.column.capacity()));
+    scratch.envelope.reserve(max_dimension.saturating_sub(scratch.envelope.capacity()));
+    edt(&mut scratch.grid_outer, width, &mut scratch.column, &mut scratch.envelope);
+    edt(&mut scratch.grid_inner, width, &mut scratch.column, &mut scratch.envelope);
 
-    for ((pixel, &outer), &inner) in sdf.data.iter_mut().zip(&grid_outer).zip(&grid_inner) {
+    let mut data = Vec::with_capacity(size);
+    for (&outer, &inner) in scratch.grid_outer.iter().zip(&scratch.grid_inner) {
         let distance = f64::from(outer - inner);
-        *pixel = round_to_alpha(255.0 - 255.0 * (distance / radius + cutoff));
+        data.push(round_to_alpha(255.0 - 255.0 * (distance / radius + cutoff)));
     }
-
-    sdf
+    AlphaImage::from_vec(raster_input.size, data)
 }
 
 /// Rounds to the nearest integer, halfway cases away from zero, clamped to

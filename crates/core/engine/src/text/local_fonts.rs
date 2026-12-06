@@ -46,6 +46,13 @@ pub trait LocalGlyphRasterizer: Send + Sync {
     /// `GlyphMetrics::is_double_resolution`, with the metrics of 24 px.
     /// `None` when the device can't draw it.
     fn rasterize_glyph(&self, font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph>;
+
+    /// Rasterizes a batch of glyphs for `font_stack`, returning one result per
+    /// entry in `glyph_ids` in the same order. Defaults to calling
+    /// [`rasterize_glyph`](Self::rasterize_glyph) for each glyph.
+    fn rasterize_glyphs(&self, font_stack: &FontStack, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
+        glyph_ids.iter().map(|&glyph_id| self.rasterize_glyph(font_stack, glyph_id)).collect()
+    }
 }
 
 /// How a renderer draws glyphs from local fonts. The default draws none,

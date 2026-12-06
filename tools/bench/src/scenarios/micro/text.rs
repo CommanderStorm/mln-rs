@@ -51,6 +51,18 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         run: glyph_sdf_dense,
     },
     Scenario {
+        name: "micro/text/font-shape/sparse",
+        kind: Kind::Micro,
+        question: "What does shaping a sparse tile's Japanese labels with a font face cost?",
+        run: font_shape_sparse,
+    },
+    Scenario {
+        name: "micro/text/font-shape/dense",
+        kind: Kind::Micro,
+        question: "What does shaping a dense tile's Japanese labels with a font face cost?",
+        run: font_shape_dense,
+    },
+    Scenario {
         name: "micro/text/shape/sparse",
         kind: Kind::Micro,
         question: "What does shaping a sparse tile's labels into lines of glyphs cost?",
@@ -205,6 +217,39 @@ fn glyph_sdf(bench: &mut Bench, tile: LabelTile, repeats: u64) {
         });
     }
     bench.per("glyph", repeats * glyphs.len() as u64);
+}
+
+/// The Japanese names of a sparse Tokyo tile ([`SPARSE`]), shaped through
+/// HarfRust with Noto Sans JP, as `GlyphStore` shapes font-face text.
+fn font_shape_sparse(bench: &mut Bench) {
+    font_shape(bench, SPARSE, 20);
+}
+
+/// [`font_shape_sparse`] for the dense Tokyo tile ([`DENSE`]).
+fn font_shape_dense(bench: &mut Bench) {
+    font_shape(bench, DENSE, 2);
+}
+
+fn font_shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
+    let fixtures = Fixtures::open(bench);
+    let face = GlyphFont::face(NonZeroU16::MIN);
+    let shaper = Shaper::new(face, fixtures.read("fonts/NotoSansJP-Regular.otf"));
+    assert!(shaper.valid(), "Noto Sans JP opens");
+    let texts: Vec<Vec<char>> = labels(&fixtures, tile).into_iter().filter_map(|label| label.japanese).collect();
+    assert!(!texts.is_empty(), "the tile has Japanese labels");
+    for _ in 0..repeats {
+        let glyphs = bench.measure(|| {
+            let mut total = 0usize;
+            for text in &texts {
+                let mut shaped = ShapedText::default();
+                shaper.shape(text, false, &mut shaped);
+                total += shaped.glyphs.len();
+            }
+            black_box(total)
+        });
+        assert!(glyphs > 0, "the labels shape to glyphs");
+    }
+    bench.per("label", repeats * texts.len() as u64);
 }
 
 /// The labels of a sparse tile of the Tokyo tiles ([`SPARSE`]), each

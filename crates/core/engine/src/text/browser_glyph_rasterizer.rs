@@ -27,6 +27,13 @@ const BITMAP_SIZE: u32 = LOGICAL_SIZE * TEXTURE_SCALE;
 const RASTER_BUFFER: f64 = Glyph::BORDER_SIZE as f64 * TEXTURE_SCALE as f64;
 const TOP_ADJUSTMENT: f64 = 26.5;
 
+// Tiled batch grid: up to 128 glyphs (960 × 480) read back in one `getImageData`.
+const TILE_COLS: usize = 16;
+const TILE_ROWS: usize = 8;
+const BATCH_CAPACITY: usize = TILE_COLS * TILE_ROWS;
+const CANVAS_WIDTH: u32 = BITMAP_SIZE * TILE_COLS as u32;
+const CANVAS_HEIGHT: u32 = BITMAP_SIZE * TILE_ROWS as u32;
+
 /// Draws glyphs with the browser's fonts.
 #[derive(Debug)]
 pub struct BrowserGlyphRasterizer {
@@ -80,7 +87,13 @@ impl BrowserGlyphRasterizer {
 
 impl LocalGlyphRasterizer for BrowserGlyphRasterizer {
     fn rasterize_glyph(&self, font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph> {
-        let text = char::from_u32(u32::from(glyph_id.code))?;
+        self.rasterize_glyphs(font_stack, &[glyph_id]).into_iter().next().flatten()
+    }
+
+    fn rasterize_glyphs(&self, font_stack: &FontStack, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
+        if glyph_ids.is_empty() {
+            return Vec::new();
+        }
         let font = self.font(font_stack);
         CANVAS.with_borrow_mut(|state| {
             if matches!(state, CanvasState::Unmade) {
@@ -92,21 +105,17 @@ impl LocalGlyphRasterizer for BrowserGlyphRasterizer {
                     }
                 };
             }
-            let CanvasState::Made(canvas) = state else { return None };
-            match canvas.draw(&font, &text.to_string()) {
-                Ok((bitmap, metrics)) => Some(Glyph { id: glyph_id, bitmap, metrics }),
-                Err(error) => {
-                    tracing::warn!(target: log_target::GLYPH, glyph = glyph_id.code, error = ?error, "Unable to draw a glyph");
-                    None
-                }
-            }
+            let CanvasState::Made(canvas) = state else {
+                return vec![None; glyph_ids.len()];
+            };
+            canvas.draw_batch(&font, glyph_ids)
         })
     }
 }
 
 impl Canvas {
     fn new() -> Result<Self, JsValue> {
-        let canvas = OffscreenCanvas::new(BITMAP_SIZE, BITMAP_SIZE)?;
+        let canvas = OffscreenCanvas::new(CANVAS_WIDTH, CANVAS_HEIGHT)?;
         let options = js_sys::Object::new();
         Reflect::set(&options, &"willReadFrequently".into(), &true.into())?;
         let context: OffscreenCanvasRenderingContext2d = canvas
@@ -119,31 +128,116 @@ impl Canvas {
         Ok(Canvas { _canvas: canvas, context, font: String::new() })
     }
 
-    /// Draws `text` in `font`, its baseline `RASTER_BUFFER` below the top of
-    /// its ink, and returns the bitmap's alpha and the glyph's metrics.
-    fn draw(&mut self, font: &str, text: &str) -> Result<(AlphaImage, GlyphMetrics), JsValue> {
-        let context = &self.context;
+    /// Draws `glyph_ids` in `font` in tiled batches of up to [`BATCH_CAPACITY`]
+    /// cells, issuing one `getImageData` readback per batch.
+    fn draw_batch(&mut self, font: &str, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
         if self.font != font {
-            context.set_font(font);
+            self.context.set_font(font);
             self.font = font.to_owned();
         }
-        let measured = context.measure_text(text)?;
-        let glyph_top = measured.actual_bounding_box_ascent().ceil().max(0.0);
-        let size = f64::from(BITMAP_SIZE);
-        context.clear_rect(0.0, 0.0, size, size);
-        context.fill_text(text, 0.0, RASTER_BUFFER + glyph_top)?;
-        let rgba = context.get_image_data(0.0, 0.0, size, size)?.data().0;
-        let alpha = rgba.as_chunks::<4>().0.iter().map(|texel| texel[3]).collect();
+        let mut results: Vec<Option<Glyph>> = (0..glyph_ids.len()).map(|_| None).collect();
+        let mut base = 0;
+        while base < glyph_ids.len() {
+            let chunk = &glyph_ids[base..(base + BATCH_CAPACITY).min(glyph_ids.len())];
+            if let Err(error) = self.draw_chunk(chunk, &mut results[base..base + chunk.len()]) {
+                tracing::warn!(target: log_target::GLYPH, error = ?error, "Unable to draw a batch of local glyphs");
+            }
+            base += chunk.len();
+        }
+        results
+    }
 
+    fn draw_chunk(&self, glyph_ids: &[GlyphID], out: &mut [Option<Glyph>]) -> Result<(), JsValue> {
+        let context = &self.context;
+        let valid: Vec<(usize, GlyphID, char)> = glyph_ids
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &id)| char::from_u32(u32::from(id.code)).map(|ch| (idx, id, ch)))
+            .collect();
+        if valid.is_empty() {
+            return Ok(());
+        }
+        let cols = valid.len().min(TILE_COLS);
+        let rows = valid.len().div_ceil(TILE_COLS);
+        let read_w = cols as u32 * BITMAP_SIZE;
+        let read_h = rows as u32 * BITMAP_SIZE;
+        let size = f64::from(BITMAP_SIZE);
         let scale = f64::from(TEXTURE_SCALE);
-        let metrics = GlyphMetrics {
-            width: LOGICAL_SIZE,
-            height: LOGICAL_SIZE,
-            left: f32::from(Glyph::BORDER_SIZE) + 0.5,
-            top: (glyph_top / scale - TOP_ADJUSTMENT) as f32,
-            advance: (measured.width() / scale).round() as u32,
-            is_double_resolution: true,
-        };
-        Ok((AlphaImage::from_vec(Size::new(BITMAP_SIZE, BITMAP_SIZE), alpha), metrics))
+
+        context.clear_rect(0.0, 0.0, f64::from(read_w), f64::from(read_h));
+
+        let mut placed: Vec<(usize, usize, usize, GlyphID, GlyphMetrics)> = Vec::with_capacity(valid.len());
+        let mut utf8_buf = [0u8; 4];
+        for (slot, (orig_idx, glyph_id, ch)) in valid.into_iter().enumerate() {
+            let col = slot % TILE_COLS;
+            let row = slot / TILE_COLS;
+            let x0 = f64::from(col as u32 * BITMAP_SIZE);
+            let y0 = f64::from(row as u32 * BITMAP_SIZE);
+            let text = ch.encode_utf8(&mut utf8_buf);
+            let measured = match context.measure_text(text) {
+                Ok(m) => m,
+                Err(error) => {
+                    tracing::warn!(target: log_target::GLYPH, glyph = glyph_id.code, error = ?error, "Unable to measure a glyph");
+                    continue;
+                }
+            };
+            let glyph_top = measured.actual_bounding_box_ascent().ceil().max(0.0);
+            let glyph_bottom = measured.actual_bounding_box_descent().ceil().max(0.0);
+            let needs_clip = measured.actual_bounding_box_left() > 0.0
+                || measured.actual_bounding_box_right() > size
+                || RASTER_BUFFER + glyph_top + glyph_bottom > size;
+            if needs_clip {
+                context.save();
+                context.begin_path();
+                context.rect(x0, y0, size, size);
+                context.clip();
+            }
+            let draw_result = context.fill_text(text, x0, y0 + RASTER_BUFFER + glyph_top);
+            if needs_clip {
+                context.restore();
+            }
+            if let Err(error) = draw_result {
+                tracing::warn!(target: log_target::GLYPH, glyph = glyph_id.code, error = ?error, "Unable to draw a glyph");
+                continue;
+            }
+            let metrics = GlyphMetrics {
+                width: LOGICAL_SIZE,
+                height: LOGICAL_SIZE,
+                left: f32::from(Glyph::BORDER_SIZE) + 0.5,
+                top: (glyph_top / scale - TOP_ADJUSTMENT) as f32,
+                advance: (measured.width() / scale).round() as u32,
+                is_double_resolution: true,
+            };
+            placed.push((orig_idx, col, row, glyph_id, metrics));
+        }
+
+        if placed.is_empty() {
+            return Ok(());
+        }
+
+        let rgba = context.get_image_data(0.0, 0.0, f64::from(read_w), f64::from(read_h))?.data().0;
+        let cell_w = BITMAP_SIZE as usize;
+        let cell_h = BITMAP_SIZE as usize;
+        let stride = read_w as usize;
+        for (orig_idx, col, row, glyph_id, metrics) in placed {
+            let mut alpha = Vec::with_capacity(cell_w * cell_h);
+            let base_y = row * cell_h;
+            let base_x = col * cell_w;
+            for y in 0..cell_h {
+                let row_start = ((base_y + y) * stride + base_x) * 4;
+                let row_end = row_start + cell_w * 4;
+                if let Some(slice) = rgba.get(row_start..row_end) {
+                    alpha.extend(slice.as_chunks::<4>().0.iter().map(|texel| texel[3]));
+                }
+            }
+            if alpha.len() == cell_w * cell_h {
+                out[orig_idx] = Some(Glyph {
+                    id: glyph_id,
+                    bitmap: AlphaImage::from_vec(Size::new(BITMAP_SIZE, BITMAP_SIZE), alpha),
+                    metrics,
+                });
+            }
+        }
+        Ok(())
     }
 }

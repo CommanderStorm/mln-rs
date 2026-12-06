@@ -12,6 +12,7 @@
 use std::num::NonZeroU16;
 
 use mln_engine::text::glyph::{FontData, GlyphFont, GlyphID};
+use mln_engine::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
 use mln_engine::text::{ShapedText, Shaper};
 use wasm_bindgen::prelude::*;
 
@@ -92,5 +93,70 @@ impl Face {
         let metrics = js_sys::Float64Array::from(&metrics[..]);
         let bitmap = js_sys::Uint8Array::from(&glyph.bitmap.data[..]);
         js_sys::Array::of2(&metrics, &bitmap)
+    }
+
+    /// Shapes a batch of concatenated UTF-8 runs in one Wasm call, returning
+    /// `[counts: Uint32Array, glyphs: Float32Array]` where each glyph takes
+    /// 4 floats (`[code, x_offset, y_offset, advance]`).
+    #[wasm_bindgen(js_name = shapeBatch)]
+    pub fn shape_batch(&self, texts: &str, byte_lengths: &[u32], rtls: &[u8]) -> js_sys::Array {
+        let mut counts = Vec::with_capacity(byte_lengths.len());
+        let mut glyphs = Vec::new();
+        let mut chars = Vec::new();
+        let mut shaped = ShapedText::default();
+        let mut offset = 0usize;
+        for (&len, &rtl) in byte_lengths.iter().zip(rtls) {
+            let end = offset.saturating_add(len as usize);
+            chars.clear();
+            shaped.glyphs.clear();
+            shaped.adjusts.clear();
+            if let Some(slice) = texts.get(offset..end) {
+                chars.extend(slice.chars());
+                self.shaper.shape(&chars, rtl != 0, &mut shaped);
+            }
+            offset = end;
+            counts.push(shaped.glyphs.len() as u32);
+            glyphs.reserve(shaped.glyphs.len() * 4);
+            for (id, adjust) in shaped.glyphs.iter().zip(&shaped.adjusts) {
+                glyphs.push(f32::from(id.code));
+                glyphs.push(adjust.x_offset);
+                glyphs.push(adjust.y_offset);
+                glyphs.push(adjust.advance);
+            }
+        }
+        let counts = js_sys::Uint32Array::from(&counts[..]);
+        let glyphs = js_sys::Float32Array::from(&glyphs[..]);
+        js_sys::Array::of2(&counts, &glyphs)
+    }
+
+    /// Rasterizes and SDF-transforms a batch of glyph codes in one Wasm call,
+    /// returning `[metrics: Float64Array, bitmaps: Uint8Array]` with 8 metric
+    /// values per glyph and all SDF bitmaps concatenated.
+    #[wasm_bindgen(js_name = rasterizeSdfBatch)]
+    pub fn rasterize_sdf_batch(&self, codes: &[u16]) -> js_sys::Array {
+        let mut metrics = Vec::with_capacity(codes.len() * 8);
+        let mut bitmaps = Vec::new();
+        let mut scratch = SdfScratch::default();
+        for &code in codes {
+            let glyph = self.shaper.rasterize_glyph(GlyphID::with_type(code, self.font));
+            let radius = if glyph.metrics.is_double_resolution { 16.0 } else { 8.0 };
+            let sdf = transform_raster_to_sdf_with(&glyph.bitmap, radius, 0.25, &mut scratch);
+            let m = &glyph.metrics;
+            let size = sdf.size;
+            metrics.extend_from_slice(&[
+                f64::from(m.width),
+                f64::from(m.height),
+                f64::from(m.left),
+                f64::from(m.top),
+                f64::from(m.advance),
+                f64::from(u8::from(m.is_double_resolution)),
+                f64::from(size.width),
+                f64::from(size.height),
+            ]);
+            bitmaps.extend_from_slice(&sdf.data);
+        }
+        let metrics = js_sys::Float64Array::from(&metrics[..]);
+        let bitmaps = js_sys::Uint8Array::from(&bitmaps[..]);
+        js_sys::Array::of2(&metrics, &bitmaps)
     }
 }

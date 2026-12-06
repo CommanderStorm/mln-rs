@@ -45,6 +45,12 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     fn rasterize(this: &Face, code: u16) -> Result<js_sys::Array, JsValue>;
 
+    #[wasm_bindgen(method, catch, js_name = shapeBatch)]
+    fn shape_batch(this: &Face, texts: &str, byte_lengths: &[u32], rtls: &[u8]) -> Result<js_sys::Array, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = rasterizeSdfBatch)]
+    fn rasterize_sdf_batch(this: &Face, codes: &[u16]) -> Result<js_sys::Array, JsValue>;
+
     #[wasm_bindgen(method, catch)]
     fn free(this: &Face) -> Result<(), JsValue>;
 }
@@ -216,17 +222,18 @@ impl FontFaceShaper for ShaperFace {
                 return empty;
             }
         };
-        let metrics = js_sys::Float64Array::new(&parts.get(0)).to_vec();
-        let bitmap = js_sys::Uint8Array::new(&parts.get(1)).to_vec();
+        let metrics = parts.get(0).unchecked_into::<js_sys::Float64Array>().to_vec();
+        let bitmap = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
         let [width, height, left, top, advance, double_resolution, bitmap_width, bitmap_height] = metrics[..] else {
             return empty;
         };
-        let Ok(bitmap) = AlphaImage::from_slice(Size::new(bitmap_width as u32, bitmap_height as u32), &bitmap) else {
+        let size = Size::new(bitmap_width as u32, bitmap_height as u32);
+        if bitmap.len() != (size.width as usize).saturating_mul(size.height as usize) {
             return empty;
-        };
+        }
         Glyph {
             id: glyph,
-            bitmap,
+            bitmap: AlphaImage::from_vec(size, bitmap),
             metrics: GlyphMetrics {
                 width: width as u32,
                 height: height as u32,
@@ -236,6 +243,91 @@ impl FontFaceShaper for ShaperFace {
                 is_double_resolution: double_resolution != 0.0,
             },
         }
+    }
+
+    fn shape_batch(&self, runs: &[(&[char], bool)]) -> Vec<ShapedText> {
+        if runs.is_empty() {
+            return Vec::new();
+        }
+        let mut texts = String::new();
+        let mut byte_lengths = Vec::with_capacity(runs.len());
+        let mut rtls = Vec::with_capacity(runs.len());
+        for &(text, rtl) in runs {
+            let start = texts.len();
+            texts.extend(text.iter().copied());
+            byte_lengths.push((texts.len() - start) as u32);
+            rtls.push(u8::from(rtl));
+        }
+        let parts = match self.face.shape_batch(&texts, &byte_lengths, &rtls) {
+            Ok(parts) => parts,
+            Err(error) => {
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch shaping with a font face failed");
+                return vec![ShapedText::default(); runs.len()];
+            }
+        };
+        let counts = parts.get(0).unchecked_into::<js_sys::Uint32Array>().to_vec();
+        let glyphs = parts.get(1).unchecked_into::<js_sys::Float32Array>().to_vec();
+        let chunks = glyphs.as_chunks::<4>().0;
+        let mut offset = 0usize;
+        let mut out = Vec::with_capacity(runs.len());
+        for count in counts {
+            let count = count as usize;
+            let mut shaped = ShapedText::default();
+            if let Some(slice) = chunks.get(offset..offset + count) {
+                shaped.glyphs.reserve(count);
+                shaped.adjusts.reserve(count);
+                for g in slice {
+                    shaped.glyphs.push(GlyphID::with_type(g[0] as u16, self.font));
+                    shaped.adjusts.push(GlyphAdjust::new(g[1], g[2], g[3]));
+                }
+            }
+            offset = offset.saturating_add(count);
+            out.push(shaped);
+        }
+        out.resize_with(runs.len(), ShapedText::default);
+        out
+    }
+
+    fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
+        if glyphs.is_empty() {
+            return Vec::new();
+        }
+        let codes: Vec<u16> = glyphs.iter().map(|g| g.code).collect();
+        let parts = match self.face.rasterize_sdf_batch(&codes) {
+            Ok(parts) => parts,
+            Err(error) => {
+                tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch rasterizing font face glyphs failed");
+                return glyphs.iter().map(|&id| Glyph { id, ..Glyph::default() }).collect();
+            }
+        };
+        let metrics = parts.get(0).unchecked_into::<js_sys::Float64Array>().to_vec();
+        let bitmaps = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
+        let mut bitmap_offset = 0usize;
+        let mut out = Vec::with_capacity(glyphs.len());
+        for (&glyph_id, m) in glyphs.iter().zip(metrics.as_chunks::<8>().0) {
+            let [width, height, left, top, advance, double_resolution, bitmap_width, bitmap_height] = *m;
+            let size = Size::new(bitmap_width as u32, bitmap_height as u32);
+            let byte_len = (size.width as usize).saturating_mul(size.height as usize);
+            let bitmap_end = bitmap_offset.saturating_add(byte_len);
+            let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
+                Some(slice) => AlphaImage::from_vec(size, slice.to_vec()),
+                None => AlphaImage::default(),
+            };
+            bitmap_offset = bitmap_end;
+            out.push(Glyph {
+                id: glyph_id,
+                bitmap,
+                metrics: GlyphMetrics {
+                    width: width as u32,
+                    height: height as u32,
+                    left: left as f32,
+                    top: top as f32,
+                    advance: advance as u32,
+                    is_double_resolution: double_resolution != 0.0,
+                },
+            });
+        }
+        out
     }
 }
 

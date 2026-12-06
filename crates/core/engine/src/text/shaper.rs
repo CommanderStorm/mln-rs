@@ -10,7 +10,9 @@
 // A variable font shapes at its weight (regular unless made
 // `Shaper::at_weight`), with its GSUB/GPOS feature variations.
 
-use std::sync::Arc;
+use std::cell::Cell;
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use harfrust::{
     Buffer, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, Language, Script, ShapeOptions, ShapePlan,
@@ -18,6 +20,7 @@ use harfrust::{
 };
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
+use smallvec::SmallVec;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 
 use crate::text::face::{Face, SDF_FONT_SIZE};
@@ -47,8 +50,14 @@ pub struct ShapedText {
 }
 
 /// The language all text shapes in: "c", the C locale's.
-fn default_language() -> Option<Language> {
-    Language::new("c")
+fn default_language() -> Option<&'static Language> {
+    static LANG: OnceLock<Option<Language>> = OnceLock::new();
+    LANG.get_or_init(|| Language::new("c")).as_ref()
+}
+
+thread_local! {
+    /// Reusable HarfRust buffer so shaping avoids per-run allocations.
+    static SHAPE_BUFFER: Cell<Buffer> = Cell::new(Buffer::new());
 }
 
 /// The script of `c`, as an ISO 15924 tag. Combining marks inherit the
@@ -143,7 +152,7 @@ impl Shaper {
     /// right-to-left run's glyphs come back reversed.
     pub fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
         struct TextPart {
-            text: Vec<char>,
+            range: Range<usize>,
             script: [u8; 4],
         }
 
@@ -160,14 +169,14 @@ impl Shaper {
 
         let is_neutral = |script: &[u8; 4]| matches!(script, b"Zyyy" | b"Zinh" | b"Zzzz");
 
-        let mut text_parts: Vec<TextPart> = Vec::new();
+        let mut text_parts: SmallVec<[TextPart; 4]> = SmallVec::new();
         if rtl {
             // A right-to-left run may hold more than one script, such as
             // Hebrew and Arabic. Each script is shaped on its own, so the
             // font applies that script's rules, such as Arabic joining.
             // Spaces, punctuation, and marks belong to the letters before
             // them, or to the first letters.
-            for &ch in text {
+            for (idx, &ch) in text.iter().enumerate() {
                 let script = unicode_script(ch);
                 let part_script = if is_neutral(&script) { INVALID } else { script };
                 match text_parts.last_mut() {
@@ -175,9 +184,9 @@ impl Shaper {
                         if last.script == INVALID {
                             last.script = part_script;
                         }
-                        last.text.push(ch);
+                        last.range.end = idx + 1;
                     }
-                    _ => text_parts.push(TextPart { text: vec![ch], script: part_script }),
+                    _ => text_parts.push(TextPart { range: idx..idx + 1, script: part_script }),
                 }
             }
             for text_part in &mut text_parts {
@@ -189,57 +198,57 @@ impl Shaper {
             // run's later parts lie to the left of its earlier ones.
             text_parts.reverse();
         } else {
-            for &ch in text {
+            for (idx, &ch) in text.iter().enumerate() {
                 let script = unicode_script(ch);
                 match text_parts.last_mut() {
-                    Some(last) if last.script == script || script == *b"Zinh" => last.text.push(ch),
-                    _ => text_parts.push(TextPart { text: vec![ch], script }),
+                    Some(last) if last.script == script || script == *b"Zinh" => last.range.end = idx + 1,
+                    _ => text_parts.push(TextPart { range: idx..idx + 1, script }),
                 }
             }
         }
 
-        for text_part in &text_parts {
-            let Some(buffer) = self.shape_part(font, &text_part.text, text_part.script, rtl) else {
-                continue;
-            };
-
-            let glyph_info = buffer.glyph_infos();
-            let glyph_pos = buffer.glyph_positions();
-            shaped.glyphs.reserve(glyph_info.len());
-            shaped.adjusts.reserve(glyph_info.len());
-            for (info, pos) in glyph_info.iter().zip(glyph_pos) {
-                shaped.glyphs.push(GlyphID::with_type(info.glyph_id as u16, self.font));
-                shaped.adjusts.push(GlyphAdjust {
-                    x_offset: pos.x_offset as f32 / 64.0,
-                    y_offset: pos.y_offset.wrapping_neg() as f32 / 64.0,
-                    advance: pos.x_advance as f32 / 64.0,
-                });
-            }
-        }
-    }
-
-    /// Shapes one part of a run, of one script.
-    fn shape_part(&self, font: &harfrust::Font, text: &[char], script: [u8; 4], rtl: bool) -> Option<Buffer> {
+        let Some(language) = default_language() else {
+            return;
+        };
         let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64).with_font_funcs(Some(&NoGlyphExtents));
-        let language = default_language()?;
         let features = no_fraction_features();
 
-        let mut buffer = Buffer::new();
-        buffer.set_direction(direction(rtl));
-        buffer.set_script(Some(to_script(script)));
-        buffer.set_language(Some(language.clone()));
-        // Each character is a cluster of its own, with no pre- or
-        // post-context.
-        for (cluster, &c) in (0..).zip(text) {
-            buffer.push(u32::from(c), cluster);
-        }
+        SHAPE_BUFFER.with(|cell| {
+            let mut buffer = cell.take();
+            for text_part in &text_parts {
+                buffer.clear();
+                buffer.set_direction(direction(rtl));
+                buffer.set_script(Some(to_script(text_part.script)));
+                buffer.set_language(Some(language.clone()));
+                // Each character is a cluster of its own, with no pre- or
+                // post-context.
+                for (cluster, &c) in (0..).zip(&text[text_part.range.clone()]) {
+                    buffer.push(u32::from(c), cluster);
+                }
 
-        let plan = self.plan(font, script, rtl, &language, &features);
-        let options = ShapeOptions::new().plan(Some(&plan)).features(&features);
-        // hb_shape cannot fail on a valid buffer; HarfRust only fails on
-        // plan/buffer mismatches, which cannot happen here.
-        harfrust::shape(&shaper_font, &mut buffer, options).ok()?;
-        Some(buffer)
+                let plan = self.plan(font, text_part.script, rtl, language, &features);
+                let options = ShapeOptions::new().plan(Some(&plan)).features(&features);
+                // hb_shape cannot fail on a valid buffer; HarfRust only fails on
+                // plan/buffer mismatches, which cannot happen here.
+                if harfrust::shape(&shaper_font, &mut buffer, options).is_err() {
+                    continue;
+                }
+
+                let glyph_info = buffer.glyph_infos();
+                let glyph_pos = buffer.glyph_positions();
+                shaped.glyphs.reserve(glyph_info.len());
+                shaped.adjusts.reserve(glyph_info.len());
+                for (info, pos) in glyph_info.iter().zip(glyph_pos) {
+                    shaped.glyphs.push(GlyphID::with_type(info.glyph_id as u16, self.font));
+                    shaped.adjusts.push(GlyphAdjust {
+                        x_offset: pos.x_offset as f32 / 64.0,
+                        y_offset: pos.y_offset.wrapping_neg() as f32 / 64.0,
+                        advance: pos.x_advance as f32 / 64.0,
+                    });
+                }
+            }
+            cell.set(buffer);
+        });
     }
 }
 

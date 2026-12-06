@@ -10,6 +10,8 @@
 //! A glyph without an outline, such as a color emoji font's bitmap glyph,
 //! gives an empty glyph.
 
+use std::cell::Cell;
+
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
@@ -37,6 +39,13 @@ struct Outline {
 }
 
 impl Outline {
+    fn clear(&mut self) {
+        self.segments.clear();
+        self.start = None;
+        self.current = point(0.0, 0.0);
+        self.bounds = None;
+    }
+
     fn add_point(&mut self, x: f32, y: f32) -> Point {
         self.bounds = Some(match self.bounds {
             Some([x_min, y_min, x_max, y_max]) => [x_min.min(x), y_min.min(y), x_max.max(x), y_max.max(y)],
@@ -134,59 +143,92 @@ fn draw_cubic(rasterizer: &mut Rasterizer, p0: Point, p1: Point, p2: Point, p3: 
 /// rasterizer, which drew the render tests' expected images: a pixel's
 /// coverage in 256ths, rounded down and kept to 255, and an oversampled
 /// pixel's average rounded to nearest.
-fn render(segments: &[Segment], left: f32, top: f32, width: usize, rows: usize, oversample: bool) -> Vec<u8> {
-    let scale = if oversample { 4 } else { 1 };
+struct RasterScratch {
+    outline: Outline,
+    rasterizer: Rasterizer,
+    coverage: Vec<f32>,
+}
+
+impl Default for RasterScratch {
+    fn default() -> Self {
+        RasterScratch { outline: Outline::default(), rasterizer: Rasterizer::new(0, 0), coverage: Vec::new() }
+    }
+}
+
+thread_local! {
+    static RASTER_SCRATCH: Cell<RasterScratch> = Cell::new(RasterScratch::default());
+}
+
+/// Feeds `segments` into `rasterizer` sized to `width * scale` x `rows * scale`.
+fn draw_outline(
+    rasterizer: &mut Rasterizer,
+    segments: &[Segment],
+    left: f32,
+    top: f32,
+    width: usize,
+    rows: usize,
+    scale: usize,
+) {
     let to_bitmap = |p: Point| point((p.x - left) * scale as f32, (top - p.y) * scale as f32);
-    let mut rasterizer = Rasterizer::new(width * scale, rows * scale);
+    rasterizer.reset(width * scale, rows * scale);
     for segment in segments {
         match *segment {
             Segment::Line(a, b) => rasterizer.draw_line(to_bitmap(a), to_bitmap(b)),
-            Segment::Quad(a, b, c) => draw_quad(&mut rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c)),
+            Segment::Quad(a, b, c) => draw_quad(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c)),
             Segment::Cubic(a, b, c, d) => {
-                draw_cubic(&mut rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0);
+                draw_cubic(rasterizer, to_bitmap(a), to_bitmap(b), to_bitmap(c), to_bitmap(d), 0);
             }
         }
     }
-    let mut coverage = vec![0f32; width * rows];
+}
+
+#[cfg(test)]
+fn render(segments: &[Segment], left: f32, top: f32, width: usize, rows: usize, oversample: bool) -> Vec<u8> {
+    let scale = if oversample { 4 } else { 1 };
+    let mut rasterizer = Rasterizer::new(0, 0);
+    draw_outline(&mut rasterizer, segments, left, top, width, rows, scale);
+    let mut coverage = vec![0.0f32; width * rows];
     rasterizer.for_each_pixel_2d(|x, y, alpha| {
         coverage[y as usize / scale * width + x as usize / scale] += alpha.min(1.0);
     });
-    let samples = (scale * scale) as f32;
-    // The float sums can fall a little short of a whole 256th.
+    let samples = if oversample { 16.0 } else { 1.0 };
     let rounding = if oversample { 0.5 } else { 1.0 / 64.0 };
     coverage.into_iter().map(|c| (c / samples * 256.0 + rounding).min(255.0) as u8).collect()
 }
 
 pub(crate) fn rasterize_glyph(face: &Face, glyph: GlyphID) -> Glyph {
+    RASTER_SCRATCH.with(|cell| {
+        let mut scratch = cell.take();
+        let result = rasterize_glyph_with(face, glyph, &mut scratch);
+        cell.set(scratch);
+        result
+    })
+}
+
+fn rasterize_glyph_with(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch) -> Glyph {
     let border = u32::from(Glyph::BORDER_SIZE);
     let mut fixed_metrics = Glyph { id: glyph, ..Glyph::default() };
 
-    let mut outline = Outline::default();
+    scratch.outline.clear();
     let mut advance = 0.0;
     let mut overlap = false;
     if let Some(scaled) = face.scaler().and_then(|s| s.outline(GlyphId::new(u32::from(glyph.code)))) {
-        if let Ok(metrics) = scaled.draw(DrawMemory::Scratch, &mut outline) {
-            outline.close_contour();
+        if let Ok(metrics) = scaled.draw(DrawMemory::Scratch, &mut scratch.outline) {
+            scratch.outline.close_contour();
             advance = metrics.h_advance.unwrap_or(0.0).round();
             overlap = metrics.has_overlaps;
         } else {
-            outline = Outline::default();
+            scratch.outline.clear();
         }
     }
 
     // The bitmap box: the control box rounded out to whole pixels. A glyph
     // too large for a 16-bit bitmap is empty.
-    let [x_min, y_min, x_max, y_max] = outline.bounds.unwrap_or_default().map(f64::from);
+    let [x_min, y_min, x_max, y_max] = scratch.outline.bounds.unwrap_or_default().map(f64::from);
     let (left, bottom, right, top) = (x_min.floor(), y_min.floor(), x_max.ceil(), y_max.ceil());
     let fits = [left, bottom, right, top].iter().all(|v| (-32768.0..=32767.0).contains(v));
     let (left, top, width, rows) =
         if fits { (left as i32, top as i32, (right - left) as u32, (top - bottom) as u32) } else { (0, 0, 0, 0) };
-
-    let buffer = if outline.segments.is_empty() || width == 0 || rows == 0 {
-        vec![0u8; (width * rows) as usize]
-    } else {
-        render(&outline.segments, left as f32, top as f32, width as usize, rows as usize, overlap)
-    };
 
     let size = Size::new(width + border * 2, rows + border * 2);
     fixed_metrics.metrics.width = size.width;
@@ -196,10 +238,33 @@ pub(crate) fn rasterize_glyph(face: &Face, glyph: GlyphID) -> Glyph {
     fixed_metrics.metrics.advance = advance as u32;
 
     let mut bitmap = AlphaImage::new(size);
-    for h in 0..rows {
-        let dst = (size.width * (h + border) + border) as usize;
-        let src = (width * h) as usize;
-        bitmap.data[dst..dst + width as usize].copy_from_slice(&buffer[src..src + width as usize]);
+    if !scratch.outline.segments.is_empty() && width > 0 && rows > 0 {
+        let (w, r) = (width as usize, rows as usize);
+        let border = border as usize;
+        let stride = size.width as usize;
+        if overlap {
+            draw_outline(&mut scratch.rasterizer, &scratch.outline.segments, left as f32, top as f32, w, r, 4);
+            scratch.coverage.clear();
+            scratch.coverage.resize(w * r, 0.0);
+            scratch.rasterizer.for_each_pixel_2d(|x, y, alpha| {
+                scratch.coverage[y as usize / 4 * w + x as usize / 4] += alpha.min(1.0);
+            });
+            let scale = 256.0 / 16.0f32;
+            for h in 0..r {
+                let dst = stride * (h + border) + border;
+                let src = w * h;
+                for (pixel, &cov) in bitmap.data[dst..dst + w].iter_mut().zip(&scratch.coverage[src..src + w]) {
+                    *pixel = (cov * scale + 0.5f32).min(255.0) as u8;
+                }
+            }
+        } else {
+            draw_outline(&mut scratch.rasterizer, &scratch.outline.segments, left as f32, top as f32, w, r, 1);
+            // The float sums can fall a little short of a whole 256th.
+            scratch.rasterizer.for_each_pixel_2d(|x, y, alpha| {
+                let dst = stride * (y as usize + border) + border + x as usize;
+                bitmap.data[dst] = (alpha.min(1.0) * 256.0 + 1.0 / 64.0).min(255.0) as u8;
+            });
+        }
     }
     fixed_metrics.bitmap = bitmap;
     fixed_metrics

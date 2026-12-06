@@ -46,6 +46,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         run: cjk,
     },
     Scenario {
+        name: "macro/load/cjk-font-faces",
+        kind: Kind::Macro,
+        question: "What does showing a city labelled in Japanese script with style font-faces from nothing take, until the first complete frame?",
+        run: cjk_font_faces,
+    },
+    Scenario {
         name: "macro/load/street-4g",
         kind: Kind::Macro,
         question: "How long does a city's streets take to show complete from nothing over a mobile link, and how much of the view is blank meanwhile?",
@@ -133,6 +139,27 @@ fn cjk(bench: &mut Bench) {
     let camera =
         CameraOptions { center: Some(fixtures.area_center(Tiles::Cjk)), zoom: Some(14.0), ..Default::default() };
     load(bench, &fixtures, &style, &camera);
+}
+
+/// [`cjk`] with style `font-faces` mapping Japanese Unicode ranges to
+/// `NotoSansJP-Regular.otf` across Liberty's font stacks, exercising font-face
+/// decoding, HarfRust shaping, SDF generation, and `GlyphStore` caching
+/// alongside Latin PBF glyph ranges.
+fn cjk_font_faces(bench: &mut Bench) {
+    let fixtures = Fixtures::open(bench);
+    let mut style = fixtures.style_value(Tiles::Cjk);
+    let face = serde_json::json!([{
+        "url": "asset://fonts/NotoSansJP-Regular.otf",
+        "unicode-range": ["U+3000-30FF", "U+4E00-9FFF", "U+FF00-FFEF"],
+    }]);
+    style["font-faces"] = serde_json::json!({
+        "Noto Sans Regular": face,
+        "Noto Sans Bold": face,
+        "Noto Sans Italic": face,
+    });
+    let camera =
+        CameraOptions { center: Some(fixtures.area_center(Tiles::Cjk)), zoom: Some(14.0), ..Default::default() };
+    load(bench, &fixtures, &style.to_string(), &camera);
 }
 
 /// Measures a map's start, over the fixtures, at `camera`, with `style`,
