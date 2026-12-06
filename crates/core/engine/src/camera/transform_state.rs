@@ -519,6 +519,9 @@ impl TransformState {
             return;
         }
 
+        if let Some(center) = &mut requested_camera.center {
+            *center = self.bounds_copy(center);
+        }
         let view = &self.view;
         let current_center = view.center(WrapMode::Unwrapped);
         let center_lat_lng = requested_camera.center.unwrap_or(current_center);
@@ -640,6 +643,15 @@ impl TransformState {
             requested_camera.center =
                 view.world().unproject(&Point::new(result_x, result_y), requested_scale, WrapMode::Unwrapped).ok();
         }
+    }
+
+    /// The copy of `lat_lng` nearest the bounds, in a world that wraps:
+    /// centers can arrive wrapped while bounds across the antimeridian reach
+    /// past 180 degrees. In a world that doesn't wrap, a longitude a turn
+    /// away is another place, and `lat_lng` stays as it is.
+    #[must_use]
+    pub(crate) fn bounds_copy(&self, lat_lng: &LatLng) -> LatLng {
+        if self.view.world().wraps() { self.limits.bounds.nearest_copy(lat_lng) } else { *lat_lng }
     }
 
     /// The bounds' north-east and south-west corners in pixels at `scale`. A
@@ -790,20 +802,7 @@ impl TransformState {
             });
             return;
         }
-        let mut requested = *lat_lng;
-        // Globe centers arrive wrapped, and bounds across the antimeridian
-        // reach past 180 degrees: take the copy of the longitude nearest the
-        // bounds before constraining it.
-        if globe && self.limits.bounds != LatLngBounds::default() {
-            let turns =
-                ((self.limits.bounds.center().longitude() - lat_lng.longitude()) / constants::DEGREES_MAX).round();
-            requested = LatLng::saturating(
-                lat_lng.latitude(),
-                lat_lng.longitude() + turns * constants::DEGREES_MAX,
-                WrapMode::Unwrapped,
-            );
-        }
-        let mut constrained = self.limits.bounds.constrain(&requested);
+        let mut constrained = self.limits.bounds.constrain(lat_lng);
         // The globe's tile cover picks each tile's wrap from the center, so a
         // center that jumped a whole world at the antimeridian would re-key
         // every tile; keep it on the copy nearest the current one.

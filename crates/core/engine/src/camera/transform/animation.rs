@@ -80,7 +80,9 @@ impl Transform {
             &if self.state.limits().bounds == LatLngBounds::default() {
                 self.view().world().wrap(unwrapped_lat_lng)
             } else {
-                unwrapped_lat_lng
+                // The ease heads for the copy the bounds keep, not one a
+                // world away that every frame would clamp to an edge.
+                self.state.bounds_copy(&unwrapped_lat_lng)
             },
             if camera.zoom.is_some() { zoom } else { self.view().zoom() },
         );

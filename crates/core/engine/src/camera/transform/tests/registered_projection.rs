@@ -104,6 +104,25 @@ fn the_identity_keeps_the_center_inside_max_bounds() {
     assert_abs_diff_eq!(0.0, center(&transform).longitude(), epsilon = 1e-9);
 }
 
+/// In a world that doesn't wrap, a longitude a turn away from the bounds is
+/// another place: an ease, as a jump does, takes a center outside them to
+/// the nearer edge rather than to a copy inside them.
+#[test]
+fn bounds_in_a_world_that_doesnt_wrap_take_no_other_copy() {
+    for ease in [false, true] {
+        let wide = crs::crs("test:wide-bounds", |position| position, |position| position, [-360.0, 360.0], 720.0);
+        let mut transform = transform_in(mapping(wide), 512, 512);
+        bounded(&mut transform, LatLngBounds::hull(ll(0.0, -300.0), ll(45.0, 0.0)));
+        transform.jump_to(&camera(20.0, -150.0, 3.0));
+        if ease {
+            transform.ease_to(&camera(20.0, 100.0, 3.0), &AnimationOptions::default());
+        } else {
+            transform.jump_to(&camera(20.0, 100.0, 3.0));
+        }
+        assert_abs_diff_eq!(0.0, center(&transform).longitude(), epsilon = 1e-9);
+    }
+}
+
 #[test]
 fn max_bounds_without_a_place_in_the_square_keep_the_center_anywhere_in_it() {
     // The identity, with no place for a location south of the equator.
