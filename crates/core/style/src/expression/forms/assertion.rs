@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
 use crate::conversion::Convertible;
-use crate::expression::functions::builtin::read_feature;
+use crate::expression::functions::builtin::{feature_value_type_name, read_feature};
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type, check_subtype};
-use crate::expression::value::{Value, from_feature_value_ref, type_of};
+use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, Output};
-use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
+use crate::feature::Value as FeatureValue;
 
 /// `["number", ...]` and the other type assertions: the first input whose
 /// value has the type, or an error.
@@ -128,27 +128,32 @@ impl Assertion {
         EvaluationError::type_mismatch(&self.ty, value)
     }
 
+    fn mismatch_type(&self, found: &str) -> EvaluationError {
+        EvaluationError::new(format!(
+            "Expected value to be of type {}, but found {found} instead.",
+            type_::to_string(&self.ty)
+        ))
+    }
+
     /// The typed evaluations: an input of the asserted type evaluates typed,
-    /// and a feature accessor (`["get", k]`, `["id"]`) is read without
-    /// building a value first.
-    fn eval_typed<'e, T: Output<'e>>(
-        &'e self,
-        params: &EvaluationContext<'_>,
-        from_feature: impl Fn(FeatureValueRef<'_>) -> Option<T>,
-    ) -> EvalResult<T> {
-        let mut mismatch = Value::Null;
-        for (input, &typed) in self.inputs.iter().zip(&self.typed) {
+    /// and a feature accessor (`["get", k]`, `["id"]`, `["feature-state", k]`,
+    /// `["global-state", k]`) is read without building a value first.
+    fn eval_typed<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<T> {
+        let Some(last_idx) = self.inputs.len().checked_sub(1) else {
+            return Err(self.mismatch(&Value::Null));
+        };
+        for (idx, (input, &typed)) in self.inputs.iter().zip(&self.typed).enumerate() {
             if typed {
                 return T::eval(input, params);
             }
-            let read = read_feature(input, params, |value| match value {
-                Some(value) => from_feature(value).ok_or_else(|| from_feature_value_ref(value)),
-                None => Err(Value::Null),
-            });
-            if let Some(read) = read {
-                match read? {
-                    Ok(typed) => return Ok(typed),
-                    Err(value) => mismatch = value,
+            let is_last = idx == last_idx;
+            if let Some(read) = read_feature(input, params, |value| match value.and_then(T::from_feature) {
+                Some(typed) => Ok(Some(typed)),
+                None if is_last => Err(self.mismatch_type(&feature_value_type_name(value))),
+                None => Ok(None),
+            }) {
+                if let Some(typed) = read?? {
+                    return Ok(typed);
                 }
                 continue;
             }
@@ -156,32 +161,23 @@ impl Assertion {
             if check_subtype(&self.ty, &type_of(&value)).is_none() {
                 return T::from_value(value);
             }
-            mismatch = value;
+            if is_last {
+                return Err(self.mismatch(&value));
+            }
         }
-        Err(self.mismatch(&mismatch))
+        Err(self.mismatch(&Value::Null))
     }
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
-        self.eval_typed(params, |v| match v {
-            FeatureValueRef::Double(n) => Some(n),
-            FeatureValueRef::Uint(n) => Some(n as f64),
-            FeatureValueRef::Int(n) => Some(n as f64),
-            _ => None,
-        })
+        self.eval_typed(params)
     }
 
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
-        self.eval_typed(params, |v| match v {
-            FeatureValueRef::Bool(b) => Some(b),
-            _ => None,
-        })
+        self.eval_typed(params)
     }
 
     pub(crate) fn eval_str<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
-        self.eval_typed(params, |v| match v {
-            FeatureValueRef::String(s) => Some(Cow::Owned(s.to_owned())),
-            _ => None,
-        })
+        self.eval_typed(params)
     }
 
     pub(crate) fn serialize(&self) -> FeatureValue {

@@ -248,6 +248,7 @@ pub fn type_of(value: &Value) -> Type {
 pub(crate) fn to_string(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
+        Value::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
         Value::Number(n) => to_string_double(*n),
         Value::Color(c) => c.stringify(),                          // avoid quoting
         Value::VariableAnchorOffsetCollection(v) => v.to_string(), // avoid quoting
@@ -488,7 +489,7 @@ impl ValueConverter for f64 {
         Type::Number
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.ty() != Type::Number {
+        if !expression.has_type(&Type::Number) {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_num(context).ok().filter(|n| !n.is_nan())
@@ -527,7 +528,7 @@ macro_rules! simple_value_converter {
                 $ty
             }
             fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-                if expression.ty() != $ty {
+                if !expression.has_type(&$ty) {
                     return Self::from_expression_value(&expression.evaluate(context).ok()?);
                 }
                 $evaluate(expression, context)
@@ -553,7 +554,7 @@ impl ValueConverter for Color {
         Type::Color
     }
     fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
-        if expression.ty() != Type::Color {
+        if !expression.has_type(&Type::Color) {
             return Self::from_expression_value(&expression.evaluate(context).ok()?);
         }
         expression.eval_color(context).ok()
@@ -639,6 +640,9 @@ impl ValueConverter for Rotation {
     fn expression_type() -> Type {
         Type::Number
     }
+    fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
+        f64::evaluate(expression, context).map(Rotation::new)
+    }
     fn to_expression_value(&self) -> Value {
         self.angle().to_expression_value()
     }
@@ -668,6 +672,12 @@ macro_rules! enum_value_converter {
             impl ValueConverter for $t {
                 fn expression_type() -> Type {
                     Type::String
+                }
+                fn evaluate(expression: &Expr, context: &EvaluationContext<'_>) -> Option<Self> {
+                    if !expression.has_type(&Type::String) {
+                        return Self::from_expression_value(&expression.evaluate(context).ok()?);
+                    }
+                    expression.eval_str(context).ok()?.parse().ok()
                 }
                 fn to_expression_value(&self) -> Value {
                     Value::String(self.as_str().to_owned())

@@ -1,8 +1,9 @@
 use crate::conversion::Convertible;
+use crate::expression::functions::builtin::read_feature;
 use crate::expression::image::Image;
 use crate::expression::parse::{ParseResult, ParsingContext, TypeAnnotationOption};
 use crate::expression::type_::{Type, check_subtype};
-use crate::expression::value::{Value, from_expression_value};
+use crate::expression::value::{Value, from_expression_value, from_feature_value_ref};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationResult, Expr, Node, Output};
 
 /// `["coalesce", ...]`: the first operand that is not null.
@@ -104,8 +105,20 @@ impl Coalesce {
     pub(crate) fn eval_typed<'e, T: Output<'e>>(&'e self, params: &EvaluationContext<'_>, ty: &Type) -> EvalResult<T> {
         debug_assert_eq!(&self.ty, ty);
         for arg in &self.args {
-            if arg.ty() == *ty {
+            if arg.has_type(ty) {
                 return T::eval(arg, params);
+            }
+            if let Some(read) = read_feature(arg, params, |value| match value {
+                None => Ok(None),
+                Some(value) => match T::from_feature(value) {
+                    Some(typed) => Ok(Some(typed)),
+                    None => T::from_value(from_feature_value_ref(value)).map(Some),
+                },
+            }) {
+                if let Some(typed) = read?? {
+                    return Ok(typed);
+                }
+                continue;
             }
             match arg.evaluate(params)? {
                 Value::Null => {}

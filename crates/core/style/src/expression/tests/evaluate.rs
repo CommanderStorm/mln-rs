@@ -87,3 +87,56 @@ fn upcase_and_downcase_use_full_case_mapping() {
         );
     }
 }
+
+#[test]
+fn typed_fast_paths_match_value_evaluation_across_feature_and_state() {
+    let mut feature = Feature::new(geo_types::Point::new(0.0, 0.0));
+    feature.properties.insert("class".to_owned(), FeatureValue::String("motorway".to_owned()));
+    feature.properties.insert("rank".to_owned(), FeatureValue::Int(2));
+    feature.properties.insert("bad_num".to_owned(), FeatureValue::String("nope".to_owned()));
+    feature.properties.insert("flag".to_owned(), FeatureValue::Bool(true));
+
+    let feature_state: FeatureState = [
+        ("hover".to_owned(), FeatureValue::Bool(true)),
+        ("weight".to_owned(), FeatureValue::Double(3.5)),
+        ("tint".to_owned(), FeatureValue::String("#ff0000".to_owned())),
+    ]
+    .into_iter()
+    .collect();
+    let global_state: GlobalStateMap =
+        [("prefix".to_owned(), FeatureValue::String("road:".to_owned()))].into_iter().collect();
+
+    let params =
+        EvaluationContext::new(14.0).with_feature_state(Some(&feature_state)).with_global_state(Some(&global_state));
+
+    let cases = [
+        (serde_json::json!(["in", ["get", "class"], ["literal", ["motorway", "trunk"]]]), Value::Bool(true)),
+        (serde_json::json!(["in", ["get", "missing"], ["literal", ["motorway", null]]]), Value::Bool(true)),
+        (serde_json::json!(["in", ["get", "missing"], "motorway"]), Value::Bool(false)),
+        (serde_json::json!(["in", ["get", "class"], "my motorway"]), Value::Bool(true)),
+        (serde_json::json!(["in", ["feature-state", "hover"], ["literal", [true, false]]]), Value::Bool(true)),
+        (serde_json::json!(["typeof", ["get", "rank"]]), Value::String("number".to_owned())),
+        (serde_json::json!(["typeof", ["feature-state", "hover"]]), Value::String("boolean".to_owned())),
+        (serde_json::json!(["typeof", ["get", "missing"]]), Value::String("null".to_owned())),
+        (
+            serde_json::json!(["concat", ["global-state", "prefix"], ["get", "class"], "-", ["get", "rank"]]),
+            Value::String("road:motorway-2".to_owned()),
+        ),
+        (serde_json::json!(["coalesce", ["get", "missing"], ["feature-state", "weight"], 0]), Value::Number(3.5)),
+        (serde_json::json!(["to-number", ["get", "bad_num"], ["feature-state", "weight"], 0]), Value::Number(3.5)),
+        (
+            serde_json::json!(["to-color", ["get", "bad_num"], ["feature-state", "tint"], "#000000"]),
+            Value::Color(crate::color::Color::parse("#ff0000").unwrap()),
+        ),
+        (serde_json::json!(["match", ["get", "rank"], 1, "one", 2, "two", "other"]), Value::String("two".to_owned())),
+        (serde_json::json!(["number", ["get", "bad_num"], ["get", "rank"]]), Value::Number(2.0)),
+    ];
+
+    for (json, expected) in cases {
+        let expr = parse_expression(&json).unwrap();
+        let value_result = evaluate_feature_with_context(&expr, &feature, params);
+        assert_eq!(value_result, Ok(expected.clone()), "{json}");
+        let typed_result = crate::expression::with_geojson_feature(&feature, params, |cx| expr.evaluate_typed(cx));
+        assert_eq!(typed_result, Ok(expected), "typed mismatch for {json}");
+    }
+}

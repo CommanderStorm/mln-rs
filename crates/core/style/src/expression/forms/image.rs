@@ -72,10 +72,14 @@ impl ImageExpression {
     }
 
     pub(crate) fn evaluate(&self, ctx: &EvaluationContext<'_>) -> EvaluationResult {
-        let image_id_result = self.image_id.evaluate(ctx)?;
-
-        // Any value converts to a string.
-        let evaluated_image_id = to_string(&image_id_result);
+        let evaluated_image_id = if self.image_id.has_type(&Type::String) {
+            self.image_id.eval_str(ctx)?.into_owned()
+        } else {
+            match self.image_id.evaluate(ctx)? {
+                Value::String(s) => s,
+                other => to_string(&other),
+            }
+        };
 
         let Some(available_images) = ctx.available_images else {
             return Ok(Value::Image(Image::with_available(evaluated_image_id, false)));

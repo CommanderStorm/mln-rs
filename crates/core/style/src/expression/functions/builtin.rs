@@ -12,6 +12,7 @@ use crate::feature::{GeometryTileFeature, Identifier as FeatureIdentifier, Value
 use crate::geometry::FeatureType;
 use crate::i18n;
 use crate::math::{fmax, fmin};
+use crate::string::to_string_double;
 
 /// Adds the style specification's functions to `functions`, each name's
 /// overloads in the order parsing tries them. Fails if `functions` already
@@ -105,7 +106,13 @@ pub fn register_builtin_functions(functions: &mut Functions) -> Result<(), Regis
     add("join", vec![spec(T::String, fixed(&[T::array(T::String), T::String]), D::NONE, Eval::String(join))])?;
     add("resolved-locale", vec![spec(T::String, fixed(&[T::Collator]), D::NONE, Eval::String(resolved_locale))])?;
     add("error", vec![spec(T::Error, str1(), D::NONE, Eval::Value(error))])?;
-    add("feature-state", vec![spec(T::Value, str1(), D::FEATURE | D::FEATURE_STATE, Eval::Value(feature_state))])?;
+    add(
+        "feature-state",
+        vec![with_role(
+            Role::FeatureState,
+            spec(T::Value, str1(), D::FEATURE | D::FEATURE_STATE, Eval::Value(feature_state)),
+        )],
+    )?;
     add(
         "global-state",
         vec![with_role(Role::GlobalState, spec(T::Value, str1(), D::GLOBAL_STATE, Eval::Value(global_state)))],
@@ -121,10 +128,10 @@ fn feature<'p>(cx: &EvaluationContext<'p>) -> EvalResult<&'p dyn GeometryTileFea
     cx.feature.ok_or_else(feature_unavailable)
 }
 
-/// Calls `read` with what `input` reads from the feature, when `input` is
-/// `["get", key]` with a literal key or `["id"]`: the value, borrowed, or
-/// `None` when the feature lacks it. `None` when `input` is another
-/// expression.
+/// Calls `read` with what `input` reads from the feature or state, when
+/// `input` is `["get", key]`, `["feature-state", key]`, `["global-state", key]`
+/// with a literal key, or `["id"]`: the value, borrowed, or `None` when absent
+/// or `Null`. `None` when `input` is another expression.
 pub(crate) fn read_feature<R>(
     input: &Expr,
     cx: &EvaluationContext<'_>,
@@ -135,7 +142,11 @@ pub(crate) fn read_feature<R>(
     match overload.role {
         Role::FeatureProperty if overload.result == Type::Value => {
             let key = compound.args()[0].literal_value()?.as_str()?;
-            Some(feature(cx).map(|feature| read(feature.value_ref(key))))
+            Some(
+                feature(cx).map(|feature| {
+                    read(feature.value_ref(key).filter(|value| !matches!(value, FeatureValueRef::Null)))
+                }),
+            )
         }
         Role::FeatureId => Some(feature(cx).map(|feature| {
             read(match &feature.id() {
@@ -146,7 +157,78 @@ pub(crate) fn read_feature<R>(
                 FeatureIdentifier::String(v) => Some(FeatureValueRef::String(v)),
             })
         })),
+        Role::FeatureState => {
+            let key = compound.args()[0].literal_value()?.as_str()?;
+            let value = cx
+                .feature_state
+                .and_then(|state| state.get(key))
+                .map(FeatureValueRef::from)
+                .filter(|value| !matches!(value, FeatureValueRef::Null));
+            Some(Ok(read(value)))
+        }
+        Role::GlobalState => {
+            let key = compound.args()[0].literal_value()?.as_str()?;
+            let value = cx
+                .global_state
+                .and_then(|state| state.get(key))
+                .map(FeatureValueRef::from)
+                .filter(|value| !matches!(value, FeatureValueRef::Null));
+            Some(Ok(read(value)))
+        }
         _ => None,
+    }
+}
+
+/// Zero-allocation equality check between a borrowed feature value (from
+/// [`read_feature`]) and an expression [`Value`].
+pub(crate) fn feature_value_eq(value: Option<FeatureValueRef<'_>>, other: &Value) -> bool {
+    match (value, other) {
+        (None | Some(FeatureValueRef::Null), Value::Null) => true,
+        (Some(FeatureValueRef::Bool(a)), Value::Bool(b)) => a == *b,
+        (Some(FeatureValueRef::Double(a)), Value::Number(b)) => a == *b,
+        (Some(FeatureValueRef::Int(a)), Value::Number(b)) => (a as f64) == *b,
+        (Some(FeatureValueRef::Uint(a)), Value::Number(b)) => (a as f64) == *b,
+        (Some(FeatureValueRef::String(a)), Value::String(b)) => a == b.as_str(),
+        (Some(v @ FeatureValueRef::Array(_)), Value::Array(_))
+        | (Some(v @ FeatureValueRef::Object(_)), Value::Object(_)) => from_feature_value_ref(v) == *other,
+        _ => false,
+    }
+}
+
+/// The style spec's `typeof` name for a borrowed feature value without
+/// allocating for scalars.
+pub(crate) fn feature_value_type_name(value: Option<FeatureValueRef<'_>>) -> Cow<'static, str> {
+    match value {
+        None | Some(FeatureValueRef::Null) => Cow::Borrowed("null"),
+        Some(FeatureValueRef::Bool(_)) => Cow::Borrowed("boolean"),
+        Some(FeatureValueRef::Uint(_) | FeatureValueRef::Int(_) | FeatureValueRef::Double(_)) => {
+            Cow::Borrowed("number")
+        }
+        Some(FeatureValueRef::String(_)) => Cow::Borrowed("string"),
+        Some(FeatureValueRef::Object(_)) => Cow::Borrowed("object"),
+        Some(v @ FeatureValueRef::Array(_)) => Cow::Owned(type_::to_string(&type_of(&from_feature_value_ref(v)))),
+    }
+}
+
+/// The style spec's `typeof` name for a [`Value`], borrowed for every
+/// non-array value.
+pub(crate) fn value_type_name(value: &Value) -> Cow<'static, str> {
+    match value {
+        Value::Null => Cow::Borrowed("null"),
+        Value::Number(_) => Cow::Borrowed("number"),
+        Value::Bool(_) => Cow::Borrowed("boolean"),
+        Value::String(_) => Cow::Borrowed("string"),
+        Value::Color(_) => Cow::Borrowed("color"),
+        Value::NumberArray(_) => Cow::Borrowed("numberArray"),
+        Value::ColorArray(_) => Cow::Borrowed("colorArray"),
+        Value::Padding(_) => Cow::Borrowed("padding"),
+        Value::ProjectionDefinition(_) => Cow::Borrowed("projectionDefinition"),
+        Value::VariableAnchorOffsetCollection(_) => Cow::Borrowed("variableAnchorOffsetCollection"),
+        Value::Object(_) => Cow::Borrowed("object"),
+        Value::Collator(_) => Cow::Borrowed("collator"),
+        Value::Formatted(_) => Cow::Borrowed("formatted"),
+        Value::Image(_) => Cow::Borrowed("resolvedImage"),
+        Value::Array(_) => Cow::Owned(type_::to_string(&type_of(value))),
     }
 }
 
@@ -338,7 +420,11 @@ fn is_supported_script(args: &[Expr], cx: &EvaluationContext<'_>) -> EvalResult<
 // Strings.
 
 fn typeof_<'e>(args: &'e [Expr], cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
-    Ok(Cow::Owned(type_::to_string(&type_of(&*args[0].evaluate_ref(cx)?))))
+    if let Some(read) = read_feature(&args[0], cx, feature_value_type_name) {
+        return read;
+    }
+    let value = args[0].evaluate_ref(cx)?;
+    Ok(value_type_name(&value))
 }
 
 fn geometry_type<'e>(_: &'e [Expr], cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
@@ -356,9 +442,28 @@ fn downcase<'e>(args: &'e [Expr], cx: &EvaluationContext<'_>) -> EvalResult<Cow<
 fn concat<'e>(args: &'e [Expr], cx: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
     let mut s = String::new();
     for arg in args {
+        if arg.has_type(&Type::String) {
+            s.push_str(&arg.eval_str(cx)?);
+            continue;
+        }
+        if let Some(read) = read_feature(arg, cx, |value| match value {
+            None | Some(FeatureValueRef::Null) => {}
+            Some(FeatureValueRef::String(part)) => s.push_str(part),
+            Some(FeatureValueRef::Bool(b)) => s.push_str(if b { "true" } else { "false" }),
+            Some(FeatureValueRef::Double(n)) => s.push_str(&to_string_double(n)),
+            Some(FeatureValueRef::Int(n)) => s.push_str(&to_string_double(n as f64)),
+            Some(FeatureValueRef::Uint(n)) => s.push_str(&to_string_double(n as f64)),
+            Some(other) => s.push_str(&to_string(&from_feature_value_ref(other))),
+        }) {
+            read?;
+            continue;
+        }
         match &*arg.evaluate_ref(cx)? {
-            Value::String(part) => s += part,
-            other => s += &to_string(other),
+            Value::Null => {}
+            Value::String(part) => s.push_str(part),
+            Value::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
+            Value::Number(n) => s.push_str(&to_string_double(*n)),
+            other => s.push_str(&to_string(other)),
         }
     }
     Ok(Cow::Owned(s))

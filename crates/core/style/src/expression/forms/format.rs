@@ -59,9 +59,12 @@ fn evaluate_vertical_align(
     let Some(vertical_align) = vertical_align else {
         return Ok(None);
     };
-    Ok(match vertical_align.evaluate(params)? {
-        Value::String(name) => name.parse().ok(),
-        _ => None,
+    if vertical_align.has_type(&Type::String) {
+        return Ok(vertical_align.eval_str(params)?.parse().ok());
+    }
+    Ok(match vertical_align.evaluate_ref(params)?.as_str() {
+        Some(name) => name.parse().ok(),
+        None => None,
     })
 }
 
@@ -151,51 +154,60 @@ impl FormatExpression {
     }
 
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
-        let mut evaluated_sections = Vec::new();
+        let mut evaluated_sections = Vec::with_capacity(self.sections.len());
         for section in &self.sections {
-            let content_result = section.content.evaluate(params)?;
-
-            if let Value::Image(image) = &content_result {
-                // Omit sections with empty image ids.
-                if !image.id().is_empty() {
-                    evaluated_sections.push(FormattedSection {
-                        vertical_align: evaluate_vertical_align(section.vertical_align.as_ref(), params)?,
-                        ..FormattedSection::from_image(image.clone())
-                    });
+            let evaluated_text = if section.content.has_type(&Type::String) {
+                section.content.eval_str(params)?.into_owned()
+            } else {
+                match section.content.evaluate(params)? {
+                    Value::Image(image) => {
+                        // Omit sections with empty image ids.
+                        if !image.id().is_empty() {
+                            evaluated_sections.push(FormattedSection {
+                                vertical_align: evaluate_vertical_align(section.vertical_align.as_ref(), params)?,
+                                ..FormattedSection::from_image(image)
+                            });
+                        }
+                        // Image sections take no text options.
+                        continue;
+                    }
+                    Value::String(s) => s,
+                    other => to_string(&other),
                 }
-                // Image sections take no text options.
-                continue;
-            }
-            // Any value converts to a string.
-            let evaluated_text = to_string(&content_result);
+            };
 
-            let mut evaluated_font_scale = None;
-            if let Some(font_scale) = &section.font_scale {
-                let font_scale_result = font_scale.evaluate(params)?;
-                let Some(font_scale_value) = font_scale_result.as_number() else {
-                    return Err(EvaluationError::type_mismatch(&Type::Number, &font_scale_result));
-                };
-                evaluated_font_scale = Some(font_scale_value);
-            }
+            let evaluated_font_scale = match &section.font_scale {
+                Some(font_scale) if font_scale.has_type(&Type::Number) => Some(font_scale.eval_num(params)?),
+                Some(font_scale) => {
+                    let font_scale_result = font_scale.evaluate(params)?;
+                    let Some(font_scale_value) = font_scale_result.as_number() else {
+                        return Err(EvaluationError::type_mismatch(&Type::Number, &font_scale_result));
+                    };
+                    Some(font_scale_value)
+                }
+                None => None,
+            };
 
             let mut evaluated_text_font: Option<FontStack> = None;
             if let Some(text_font) = &section.text_font {
-                let text_font_result = text_font.evaluate(params)?;
+                let text_font_result = text_font.evaluate_ref(params)?;
                 let Some(text_font_value) = from_expression_value::<Vec<String>>(&text_font_result) else {
                     return Err(EvaluationError::new("Format text-font option must evaluate to an array of strings"));
                 };
                 evaluated_text_font = Some(text_font_value);
             }
 
-            let mut evaluated_text_color = None;
-            if let Some(text_color) = &section.text_color {
-                let text_color_result = text_color.evaluate(params)?;
-
-                evaluated_text_color = from_expression_value::<Color>(&text_color_result);
-                if evaluated_text_color.is_none() {
-                    return Err(EvaluationError::new("Format text-color option must evaluate to Color"));
+            let evaluated_text_color = match &section.text_color {
+                Some(text_color) if text_color.has_type(&Type::Color) => Some(text_color.eval_color(params)?),
+                Some(text_color) => {
+                    let text_color_result = text_color.evaluate_ref(params)?;
+                    let Some(color) = from_expression_value::<Color>(&text_color_result) else {
+                        return Err(EvaluationError::new("Format text-color option must evaluate to Color"));
+                    };
+                    Some(color)
                 }
-            }
+                None => None,
+            };
             evaluated_sections.push(FormattedSection {
                 vertical_align: evaluate_vertical_align(section.vertical_align.as_ref(), params)?,
                 ..FormattedSection::new(evaluated_text, evaluated_font_scale, evaluated_text_font, evaluated_text_color)

@@ -40,7 +40,7 @@ use crate::expression::forms::within::Within;
 use crate::expression::type_::Type;
 use crate::expression::value::{Value, hash_value, type_of};
 use crate::expression::{Dependency, EvalResult, EvaluationContext, EvaluationError, EvaluationResult};
-use crate::feature::Value as FeatureValue;
+use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
 
 /// The kinds of expression node. Each holds its own operands.
 #[derive(Clone, PartialEq, mln_wire::Wire)]
@@ -114,6 +114,10 @@ pub(crate) trait Output<'e>: Sized {
 
     /// Converts a value read at run time, from an array or a feature, say.
     fn from_value(value: Value) -> EvalResult<Self>;
+
+    /// Converts a borrowed feature value without allocating a [`Value`], or
+    /// returns `None` on type mismatch.
+    fn from_feature(value: FeatureValueRef<'_>) -> Option<Self>;
 }
 
 fn wrong_type(expected: &str, value: &Value) -> EvaluationError {
@@ -133,6 +137,14 @@ impl<'e> Output<'e> for f64 {
             other => Err(wrong_type("number", &other)),
         }
     }
+    fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
+        match value {
+            FeatureValueRef::Double(n) => Some(n),
+            FeatureValueRef::Uint(n) => Some(n as f64),
+            FeatureValueRef::Int(n) => Some(n as f64),
+            _ => None,
+        }
+    }
 }
 
 impl<'e> Output<'e> for bool {
@@ -143,6 +155,12 @@ impl<'e> Output<'e> for bool {
         match value {
             Value::Bool(b) => Ok(b),
             other => Err(wrong_type("boolean", &other)),
+        }
+    }
+    fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
+        match value {
+            FeatureValueRef::Bool(b) => Some(b),
+            _ => None,
         }
     }
 }
@@ -157,6 +175,12 @@ impl<'e> Output<'e> for Cow<'e, str> {
             other => Err(wrong_type("string", &other)),
         }
     }
+    fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
+        match value {
+            FeatureValueRef::String(s) => Some(Cow::Owned(s.to_owned())),
+            _ => None,
+        }
+    }
 }
 
 impl<'e> Output<'e> for Color {
@@ -169,6 +193,9 @@ impl<'e> Output<'e> for Color {
             other => Err(wrong_type("color", &other)),
         }
     }
+    fn from_feature(_: FeatureValueRef<'_>) -> Option<Self> {
+        None
+    }
 }
 
 impl<'e> Output<'e> for Value {
@@ -177,6 +204,9 @@ impl<'e> Output<'e> for Value {
     }
     fn from_value(value: Value) -> EvalResult<Self> {
         Ok(value)
+    }
+    fn from_feature(value: FeatureValueRef<'_>) -> Option<Self> {
+        Some(crate::expression::value::from_feature_value_ref(value))
     }
 }
 
@@ -213,6 +243,34 @@ impl Expr {
     #[must_use]
     pub fn any(inputs: Vec<Expr>) -> Self {
         Expr::new(Node::Any(inputs.into()))
+    }
+
+    /// Whether the node's static type equals `ty`, without cloning `Type`.
+    #[must_use]
+    pub(crate) fn has_type(&self, ty: &Type) -> bool {
+        match &self.node {
+            Node::Literal(l) => l.ty() == ty,
+            Node::Compound(c) => &c.overload().result == ty,
+            Node::Assertion(a) => a.ty() == ty,
+            Node::Coercion(c) => c.ty() == ty,
+            Node::Comparison(_) | Node::All(_) | Node::Any(_) | Node::In(_) | Node::Within(_) => *ty == Type::Boolean,
+            Node::At(a) => a.ty() == *ty,
+            Node::IndexOf(_) | Node::Length(_) | Node::Distance(_) => *ty == Type::Number,
+            Node::Slice(s) => s.ty() == *ty,
+            Node::Case(c) => c.ty() == ty,
+            Node::Coalesce(c) => c.ty() == ty,
+            Node::Match(m) => m.ty() == ty,
+            Node::Step(s) => s.ty() == ty,
+            Node::Interpolate(i) => i.ty() == ty,
+            Node::Let(l) => l.result().has_type(ty),
+            Node::Var(v) => v.bound_expression().has_type(ty),
+            Node::Collator(_) => *ty == Type::Collator,
+            Node::Format(_) => *ty == Type::Formatted,
+            Node::Image(_) => *ty == Type::Image,
+            Node::NumberFormat(_) => *ty == Type::String,
+            Node::Semiliteral(s) => s.ty() == *ty,
+            Node::FormatSectionOverride(_) => *ty == Type::Color,
+        }
     }
 
     /// The node's static type.
@@ -480,12 +538,16 @@ impl Expr {
     /// for the other types. Wherever `evaluate` gives a value of the type,
     /// this gives the same value.
     pub fn evaluate_typed(&self, cx: &EvaluationContext<'_>) -> EvaluationResult {
-        match self.ty() {
-            Type::Number => self.eval_num(cx).map(Value::Number),
-            Type::Boolean => self.eval_bool(cx).map(Value::Bool),
-            Type::String => self.eval_str(cx).map(|s| Value::String(s.into_owned())),
-            Type::Color => self.eval_color(cx).map(Value::Color),
-            _ => self.evaluate(cx),
+        if self.has_type(&Type::Number) {
+            self.eval_num(cx).map(Value::Number)
+        } else if self.has_type(&Type::Boolean) {
+            self.eval_bool(cx).map(Value::Bool)
+        } else if self.has_type(&Type::String) {
+            self.eval_str(cx).map(|s| Value::String(s.into_owned()))
+        } else if self.has_type(&Type::Color) {
+            self.eval_color(cx).map(Value::Color)
+        } else {
+            self.evaluate(cx)
         }
     }
 

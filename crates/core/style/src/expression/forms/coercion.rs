@@ -2,13 +2,14 @@ use std::borrow::Cow;
 
 use crate::color::Color;
 use crate::conversion::Convertible;
-use crate::expression::formatted::Formatted;
+use crate::expression::formatted::{Formatted, FormattedSection};
+use crate::expression::functions::builtin::read_feature;
 use crate::expression::image::Image;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::Type;
-use crate::expression::value::{Value, stringify, to_string};
+use crate::expression::value::{Value, from_feature_value_ref, stringify, to_string};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node};
-use crate::feature::{Value as FeatureValue, ValueObject};
+use crate::feature::{Value as FeatureValue, ValueObject, ValueRef as FeatureValueRef};
 use crate::padding::Padding;
 use crate::string::to_string_double;
 use crate::types::{
@@ -29,6 +30,30 @@ fn to_boolean(v: &Value) -> bool {
     }
 }
 
+fn feature_to_boolean(v: Option<FeatureValueRef<'_>>) -> bool {
+    match v {
+        None | Some(FeatureValueRef::Null) => false,
+        Some(FeatureValueRef::Bool(b)) => b,
+        Some(FeatureValueRef::Double(f)) => f != 0.0,
+        Some(FeatureValueRef::Int(n)) => n != 0,
+        Some(FeatureValueRef::Uint(n)) => n != 0,
+        Some(FeatureValueRef::String(s)) => !s.is_empty(),
+        Some(FeatureValueRef::Array(_) | FeatureValueRef::Object(_)) => true,
+    }
+}
+
+fn feature_to_string(v: Option<FeatureValueRef<'_>>) -> Cow<'static, str> {
+    match v {
+        None | Some(FeatureValueRef::Null) => Cow::Borrowed(""),
+        Some(FeatureValueRef::Bool(b)) => Cow::Borrowed(if b { "true" } else { "false" }),
+        Some(FeatureValueRef::String(s)) => Cow::Owned(s.to_owned()),
+        Some(FeatureValueRef::Double(n)) => Cow::Owned(to_string_double(n)),
+        Some(FeatureValueRef::Int(n)) => Cow::Owned(to_string_double(n as f64)),
+        Some(FeatureValueRef::Uint(n)) => Cow::Owned(to_string_double(n as f64)),
+        Some(v) => Cow::Owned(to_string(&from_feature_value_ref(v))),
+    }
+}
+
 /// A string as a number: what ECMAScript's `ToNumber` reads gives the same
 /// value, except `0x`, `0o` and `0b` literals above `u64::MAX`, and the extras
 /// Rust's `str::parse` reads, such as `inf`, are accepted too. Anything else
@@ -45,6 +70,30 @@ fn string_to_number(s: &str) -> f64 {
     u64::from_str_radix(&s[2..], radix).map_or(f64::NAN, |n| n as f64)
 }
 
+fn try_to_number(v: &Value) -> Option<f64> {
+    let result = match v {
+        Value::Null => Some(0.0),
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        Value::Number(f) => Some(*f),
+        Value::String(s) => Some(string_to_number(s)),
+        _ => None,
+    };
+    result.filter(|r| !r.is_nan())
+}
+
+fn feature_to_number(v: Option<FeatureValueRef<'_>>) -> Option<f64> {
+    let result = match v {
+        None | Some(FeatureValueRef::Null) => Some(0.0),
+        Some(FeatureValueRef::Bool(b)) => Some(f64::from(u8::from(b))),
+        Some(FeatureValueRef::Double(f)) => Some(f),
+        Some(FeatureValueRef::Int(n)) => Some(n as f64),
+        Some(FeatureValueRef::Uint(n)) => Some(n as f64),
+        Some(FeatureValueRef::String(s)) => Some(string_to_number(s)),
+        Some(FeatureValueRef::Array(_) | FeatureValueRef::Object(_)) => None,
+    };
+    result.filter(|r| !r.is_nan())
+}
+
 /// The style spec's `to-number` of one value: null and booleans convert, and
 /// a value that gives NaN, or isn't a string, number, boolean or null, fails.
 ///
@@ -53,16 +102,47 @@ fn string_to_number(s: &str) -> f64 {
 /// <https://tc39.es/ecma262/#sec-tonumber-applied-to-the-string-type>). As a
 /// consumer of styles rather than a validator, this reads a superset of it.
 fn to_number(v: &Value) -> EvalResult<f64> {
-    let result = match v {
-        Value::Null => Some(0.0),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        Value::Number(f) => Some(*f),
-        Value::String(s) => Some(string_to_number(s)),
+    try_to_number(v).ok_or_else(|| EvaluationError::new(format!("Could not convert {} to number.", stringify(v))))
+}
+
+fn try_rgba(r: f64, g: f64, b: f64, a: f64) -> Option<Color> {
+    if [r, g, b].iter().all(|c| (0.0..=255.0).contains(c)) && (0.0..=1.0).contains(&a) {
+        Some(Color::from_straight([r / 255.0, g / 255.0, b / 255.0], a))
+    } else {
+        None
+    }
+}
+
+fn try_to_color(color_value: &Value) -> Option<Color> {
+    match color_value {
+        Value::Color(color) => Some(*color),
+        Value::String(color_string) => Color::parse(color_string),
+        Value::Array(components) => match components.as_slice() {
+            [Value::Number(r), Value::Number(g), Value::Number(b)] => try_rgba(*r, *g, *b, 1.0),
+            [Value::Number(r), Value::Number(g), Value::Number(b), Value::Number(a)] => try_rgba(*r, *g, *b, *a),
+            _ => None,
+        },
         _ => None,
-    };
-    match result.filter(|r| !r.is_nan()) {
-        Some(r) => Ok(r),
-        None => Err(EvaluationError::new(format!("Could not convert {} to number.", stringify(v)))),
+    }
+}
+
+fn feature_to_color(v: Option<FeatureValueRef<'_>>) -> Option<Color> {
+    match v {
+        Some(FeatureValueRef::String(s)) => Color::parse(s),
+        Some(FeatureValueRef::Array(components)) => {
+            let num = |item: &FeatureValue| match *item {
+                FeatureValue::Double(f) => Some(f),
+                FeatureValue::Int(n) => Some(n as f64),
+                FeatureValue::Uint(n) => Some(n as f64),
+                _ => None,
+            };
+            match components {
+                [r, g, b] => try_rgba(num(r)?, num(g)?, num(b)?, 1.0),
+                [r, g, b, a] => try_rgba(num(r)?, num(g)?, num(b)?, num(a)?),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -353,34 +433,100 @@ impl Coercion {
         coerce(&value)
     }
 
+    /// Converts each input without formatting discarded errors on fallback
+    /// inputs, reading feature/state properties directly when possible.
+    fn coerce_fast<T>(
+        &self,
+        params: &EvaluationContext<'_>,
+        try_feature: impl Fn(Option<FeatureValueRef<'_>>) -> Option<T>,
+        try_value: impl Fn(&Value) -> Option<T>,
+        coerce_last: impl Fn(&Value) -> EvalResult<T>,
+    ) -> EvalResult<T> {
+        let Some((last, rest)) = self.inputs.split_last() else {
+            return Err(EvaluationError::new("Coercion without inputs".to_owned()));
+        };
+        for input in rest {
+            if let Some(read) = read_feature(input, params, &try_feature) {
+                if let Some(coerced) = read? {
+                    return Ok(coerced);
+                }
+                continue;
+            }
+            let value = input.evaluate_ref(params)?;
+            if let Some(coerced) = try_value(&value) {
+                return Ok(coerced);
+            }
+        }
+        if let Some(read) = read_feature(last, params, |v| match try_feature(v) {
+            Some(coerced) => Ok(coerced),
+            None => coerce_last(&v.map_or(Value::Null, from_feature_value_ref)),
+        }) {
+            return read?;
+        }
+        let value = last.evaluate_ref(params)?;
+        coerce_last(&value)
+    }
+
+    fn eval_str_inner<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
+        // The input of a string coercion that is already a string is
+        // borrowed, not converted.
+        let Some(input) = self.inputs.first() else {
+            return Err(EvaluationError::new("Coercion without inputs".to_owned()));
+        };
+        if input.has_type(&Type::String) {
+            return input.eval_str(params);
+        }
+        if let Some(read) = read_feature(input, params, feature_to_string) {
+            return read;
+        }
+        if let Some(literal) = input.literal_value() {
+            return Ok(Cow::Owned(to_string(literal)));
+        }
+        match input.evaluate(params)? {
+            Value::String(s) => Ok(Cow::Owned(s)),
+            other => Ok(Cow::Owned(to_string(&other))),
+        }
+    }
+
     pub(crate) fn evaluate(&self, params: &EvaluationContext<'_>) -> EvaluationResult {
-        self.coerce(params, coerce_function(&self.ty))
+        match self.ty {
+            Type::Number => self.eval_num(params).map(Value::Number),
+            Type::Boolean => self.eval_bool(params).map(Value::Bool),
+            Type::Color => self.eval_color(params).map(Value::Color),
+            Type::String => self.eval_str_inner(params).map(|s| Value::String(s.into_owned())),
+            Type::Formatted => self.eval_str_inner(params).map(|s| {
+                Value::Formatted(Formatted::new(vec![FormattedSection::new(s.into_owned(), None, None, None)]))
+            }),
+            Type::Image => self.eval_str_inner(params).map(|s| Value::Image(Image::new(s.into_owned()))),
+            _ => self.coerce(params, coerce_function(&self.ty)),
+        }
     }
 
     pub(crate) fn eval_num(&self, params: &EvaluationContext<'_>) -> EvalResult<f64> {
         debug_assert_eq!(self.ty, Type::Number);
-        self.coerce(params, to_number)
+        self.coerce_fast(params, feature_to_number, try_to_number, to_number)
     }
 
     pub(crate) fn eval_bool(&self, params: &EvaluationContext<'_>) -> EvalResult<bool> {
         debug_assert_eq!(self.ty, Type::Boolean);
-        self.coerce(params, |v| Ok(to_boolean(v)))
+        let Some(input) = self.inputs.first() else {
+            return Err(EvaluationError::new("Coercion without inputs".to_owned()));
+        };
+        if let Some(read) = read_feature(input, params, feature_to_boolean) {
+            return read;
+        }
+        let value = input.evaluate_ref(params)?;
+        Ok(to_boolean(&value))
     }
 
     pub(crate) fn eval_str<'e>(&'e self, params: &EvaluationContext<'_>) -> EvalResult<Cow<'e, str>> {
         debug_assert_eq!(self.ty, Type::String);
-        // The input of a string coercion that is already a string is
-        // borrowed, not converted.
-        let input = &self.inputs[0];
-        if input.ty() == Type::String {
-            return input.eval_str(params);
-        }
-        self.coerce(params, |v| Ok(Cow::Owned(to_string(v))))
+        self.eval_str_inner(params)
     }
 
     pub(crate) fn eval_color(&self, params: &EvaluationContext<'_>) -> EvalResult<Color> {
         debug_assert_eq!(self.ty, Type::Color);
-        self.coerce(params, to_color)
+        self.coerce_fast(params, feature_to_color, try_to_color, to_color)
     }
 
     pub(crate) fn serialize(&self) -> FeatureValue {

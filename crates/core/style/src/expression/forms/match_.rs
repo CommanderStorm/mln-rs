@@ -109,8 +109,15 @@ impl Match {
     fn select(&self, params: &EvaluationContext<'_>) -> EvalResult<&Expr> {
         let index = match &self.labels {
             Labels::Int(labels) => {
-                let key = if self.input.ty() == Type::Number {
+                let key = if self.input.has_type(&Type::Number) {
                     int_label(self.input.eval_num(params)?)
+                } else if let Some(read) = read_feature(&self.input, params, |value| match value {
+                    Some(FeatureValueRef::Int(n)) => Some(n),
+                    Some(FeatureValueRef::Uint(n)) => i64::try_from(n).ok(),
+                    Some(FeatureValueRef::Double(n)) => int_label(n),
+                    _ => None,
+                }) {
+                    read?
                 } else {
                     match &*self.input.evaluate_ref(params)? {
                         Value::Number(n) => int_label(*n),
@@ -120,7 +127,7 @@ impl Match {
                 key.and_then(|key| labels.get(&key))
             }
             Labels::String(labels) => {
-                if self.input.ty() == Type::String {
+                if self.input.has_type(&Type::String) {
                     labels.get(&*self.input.eval_str(params)?)
                 } else if let Some(read) = read_feature(&self.input, params, |value| match value {
                     // A feature's string, read without copying it.

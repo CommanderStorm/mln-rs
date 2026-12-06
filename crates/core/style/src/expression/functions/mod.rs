@@ -58,6 +58,9 @@ pub(crate) enum Role {
     /// The zoom level that a top-level `step` or `interpolate` may take as
     /// its input (`zoom`).
     Zoom,
+    /// Reads the feature's state property whose key is the literal first
+    /// argument (`feature-state`).
+    FeatureState,
     /// Reads the global-state property whose key is the literal first
     /// argument (`global-state`).
     GlobalState,

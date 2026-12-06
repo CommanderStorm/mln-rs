@@ -2,13 +2,13 @@ use std::cmp::Ordering;
 
 use crate::conversion::Convertible;
 use crate::expression::forms::assertion::Assertion;
-use crate::expression::functions::builtin::read_feature;
+use crate::expression::functions::builtin::{feature_value_eq, read_feature};
 use crate::expression::locale::collator::Collator;
 use crate::expression::parse::{ParseResult, ParsingContext};
 use crate::expression::type_::{self, Type};
-use crate::expression::value::{Value, from_feature_value_ref, type_of};
+use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, Expr, Node};
-use crate::feature::{Value as FeatureValue, ValueRef as FeatureValueRef};
+use crate::feature::Value as FeatureValue;
 
 fn is_comparable_type(op: CmpOp, t: &Type) -> bool {
     if matches!(op, CmpOp::Eq | CmpOp::Ne) {
@@ -196,11 +196,7 @@ impl Comparison {
             (Some(literal), None) => (&self.rhs, literal),
             _ => return None,
         };
-        read_feature(input, params, |value| match (value, literal) {
-            (Some(FeatureValueRef::String(a)), Value::String(b)) => a == b,
-            (Some(FeatureValueRef::String(_)), _) => false,
-            (value, literal) => value.map_or(Value::Null, from_feature_value_ref) == *literal,
-        })
+        read_feature(input, params, |value| feature_value_eq(value, literal))
     }
 
     fn compare_values(&self, a: &Value, b: &Value) -> EvalResult<bool> {
