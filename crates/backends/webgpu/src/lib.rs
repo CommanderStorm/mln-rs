@@ -13,6 +13,7 @@
 #[doc(hidden)]
 pub mod bench;
 mod borrowed_target;
+mod bundles;
 mod custom_layer;
 mod device;
 mod gpu;

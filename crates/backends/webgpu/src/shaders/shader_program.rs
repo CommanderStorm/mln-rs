@@ -153,6 +153,25 @@ fn compare_function(func: CompareFunction) -> wgpu::CompareFunction {
     }
 }
 
+/// Translates `mln_gfx`'s [`mln_gfx::gpu::StencilState`] into `wgpu::StencilState`.
+pub(crate) fn stencil_state(state: &mln_gfx::gpu::StencilState) -> wgpu::StencilState {
+    if state.is_disabled() {
+        return wgpu::StencilState::default();
+    }
+    let face = wgpu::StencilFaceState {
+        compare: compare_function(state.test.func()),
+        fail_op: to_stencil_op(state.fail),
+        depth_fail_op: to_stencil_op(state.depth_fail),
+        pass_op: to_stencil_op(state.pass),
+    };
+    wgpu::StencilState {
+        front: face,
+        back: face,
+        read_mask: state.test.masked().unwrap_or(0xFF),
+        write_mask: state.write_mask,
+    }
+}
+
 fn to_stencil_op(op: StencilOpType) -> wgpu::StencilOperation {
     use StencilOpType as O;
     match op {
@@ -432,30 +451,12 @@ impl ShaderProgram {
             ..Default::default()
         };
 
-        let depth_stencil = depth_stencil_format.map(|format| {
-            let stencil = if state.stencil.is_disabled() {
-                wgpu::StencilState::default()
-            } else {
-                let face = wgpu::StencilFaceState {
-                    compare: compare_function(state.stencil.test.func()),
-                    fail_op: to_stencil_op(state.stencil.fail),
-                    depth_fail_op: to_stencil_op(state.stencil.depth_fail),
-                    pass_op: to_stencil_op(state.stencil.pass),
-                };
-                wgpu::StencilState {
-                    front: face,
-                    back: face,
-                    read_mask: state.stencil.test.masked().unwrap_or(0xFF),
-                    write_mask: state.stencil.write_mask,
-                }
-            };
-            wgpu::DepthStencilState {
-                format,
-                depth_write_enabled: Some(state.depth.write),
-                depth_compare: Some(compare_function(state.depth.compare)),
-                stencil,
-                bias: wgpu::DepthBiasState::default(),
-            }
+        let depth_stencil = depth_stencil_format.map(|format| wgpu::DepthStencilState {
+            format,
+            depth_write_enabled: Some(state.depth.write),
+            depth_compare: Some(compare_function(state.depth.compare)),
+            stencil: stencil_state(&state.stencil),
+            bias: wgpu::DepthBiasState::default(),
         });
 
         let device = &self.device;

@@ -18,6 +18,7 @@ use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{Rgba, Size};
 
+use crate::bundles::{self, BundleCache, BundleDraw, BundleFormats, MIN_BUNDLE_DRAWS};
 use crate::index_table::IndexTable;
 use crate::mipmaps::Mipmapper;
 use crate::shaders::declaration;
@@ -287,6 +288,9 @@ struct Shader {
 struct Pipeline {
     pipeline: wgpu::RenderPipeline,
     tags: PipelineTags,
+    /// Whether the pipeline reads or writes the pass's dynamic stencil
+    /// reference (`wgpu-core`'s `PipelineFlags::STENCIL_REFERENCE` predicate).
+    needs_stencil_reference: bool,
 }
 
 /// A shader's bind groups, by the pipeline layout's slot, and the slot of
@@ -333,16 +337,10 @@ struct Readback {
 }
 
 /// The pass draws record into, and what the draws so far set on it.
-struct OpenPass {
-    pass: wgpu::RenderPass<'static>,
-    /// Whether a pipeline statistics query counts the pass's work.
-    #[cfg(feature = "bench")]
-    counted: bool,
-    state: PassState,
-    /// The wgpu formats of its attachments, which a custom layer's pass
-    /// tells.
-    color_format: Option<wgpu::TextureFormat>,
-    depth_stencil_format: Option<wgpu::TextureFormat>,
+/// Resource bindings currently set on a render pass or render bundle encoder,
+/// deduplicated across consecutive draws.
+#[derive(Default)]
+struct BoundResources {
     /// The vertex buffers bound, by slot, and the index buffer, as
     /// [`Geometry::vertex_ids`]: geometries of other indices or attributes often
     /// share vertex buffers.
@@ -353,13 +351,46 @@ struct OpenPass {
     groups: Vec<Option<BindingsId>>,
 }
 
+impl BoundResources {
+    fn clear(&mut self) {
+        self.vertex_buffers.clear();
+        self.index_buffer = None;
+        self.groups.clear();
+    }
+}
+
+struct OpenPass {
+    pass: wgpu::RenderPass<'static>,
+    /// Whether a pipeline statistics query counts the pass's work.
+    #[cfg(feature = "bench")]
+    counted: bool,
+    state: PassState,
+    /// The wgpu formats of its attachments, which a custom layer's pass
+    /// tells.
+    color_format: Option<wgpu::TextureFormat>,
+    depth_stencil_format: Option<wgpu::TextureFormat>,
+    bound: BoundResources,
+    /// Clamped dynamic state shared by the draws buffered in
+    /// [`WebGpu::pending_draws`].
+    pending_dynamic: Option<DynamicState>,
+}
+
 impl OpenPass {
     /// Forgets what the draws set, as after a custom layer drew.
     fn forget_state(&mut self) {
         self.state.forget();
-        self.vertex_buffers.clear();
-        self.index_buffer = None;
-        self.groups.clear();
+        self.bound.clear();
+    }
+
+    /// Forgets the state cleared by `wgpu::RenderPass::execute_bundles` while
+    /// preserving dynamic state (`viewport`, `scissor`, `stencil_reference`,
+    /// `blend_constant`), which WebGPU inherits and keeps across bundles.
+    fn forget_bundle_state(&mut self) {
+        self.state.pipeline = None;
+        self.state.bindings = None;
+        self.state.global_index = None;
+        self.state.geometry = None;
+        self.bound.clear();
     }
 }
 
@@ -408,6 +439,11 @@ pub struct WebGpu {
     /// The commands recorded since the last flush.
     encoder: Option<wgpu::CommandEncoder>,
     pass: Option<OpenPass>,
+    /// Draws buffered for the current constant-dynamic-state run in `pass`,
+    /// reused across passes and frames.
+    pending_draws: Vec<BundleDraw>,
+    /// Cached `wgpu::RenderBundle`s for steady-state draw runs.
+    bundles: BundleCache,
     /// The pipeline statistics and timestamp queries of each pass, where
     /// the device has them.
     #[cfg(feature = "bench")]
@@ -475,7 +511,14 @@ impl WebGpu {
                 .map(|queries| queries.timed(device.device(), device.queue())),
             encoder: None,
             pass: None,
+            pending_draws: Vec::new(),
+            bundles: BundleCache::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bundle_stats(&self) -> (usize, usize, usize) {
+        (self.bundles.len(), self.bundles.promotions, self.bundles.hits)
     }
 
     /// The device the backend renders on.
@@ -655,6 +698,323 @@ impl WebGpu {
         let device = self.device.device();
         validated(device, || create(device)).map_err(|error| GpuError::Invalid(format!("{what}: {error}")))
     }
+
+    /// Encodes the buffered constant-dynamic-state run in `pending_draws` into
+    /// the open pass, either directly or through a cached `wgpu::RenderBundle`.
+    fn flush_pending_draws(&mut self) -> Result<(), GpuError> {
+        if self.pending_draws.is_empty() {
+            return Ok(());
+        }
+        let WebGpu { device, index_table, pipelines, bindings, geometries, bundles, pending_draws, pass, .. } = self;
+        let Some(open) = pass.as_mut() else {
+            pending_draws.clear();
+            return Ok(());
+        };
+        let current_stencil = if let Some(dynamic) = open.pending_dynamic.take() {
+            let changes = open.state.update_dynamic(dynamic);
+            if let Some((min, max)) = changes.depth_range {
+                let size = open.state.target.size;
+                open.pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, min, max);
+            }
+            if let Some(Scissor { x, y, width, height }) = changes.scissor {
+                open.pass.set_scissor_rect(x, y, width, height);
+            }
+            if let Some(reference) = changes.stencil_reference {
+                open.pass.set_stencil_reference(reference);
+            }
+            if let Some(color) = changes.blend_constant {
+                open.pass.set_blend_constant(wgpu_color(color));
+            }
+            dynamic.stencil_reference
+        } else {
+            0
+        };
+        let mut max_index = None;
+        for draw in pending_draws.iter() {
+            if let Some(entry) = bindings.get(draw.bindings)
+                && entry.index_slot.is_some()
+            {
+                max_index = Some(max_index.map_or(draw.global_index, |m: u32| m.max(draw.global_index)));
+            }
+        }
+        if let Some(max_index) = max_index
+            && index_table.reserve(device.device(), device.queue(), max_index).is_some()
+        {
+            bundles.clear();
+        }
+
+        let execute_bundle = |open: &mut OpenPass, bundle: &wgpu::RenderBundle| {
+            // wgpu-core 30.0.1 only forwards `set_stencil_reference` to the raw
+            // command encoder when a pipeline with `STENCIL_REFERENCE` is bound
+            // on the parent pass, and `execute_bundles` does not flush a
+            // deferred reference (nor set the default 0 on Vulkan). Bind one
+            // right before replay when the bundle relies on the reference.
+            if let Some(pipeline) = pending_draws
+                .iter()
+                .find_map(|draw| pipelines.get(draw.pipeline).filter(|pipeline| pipeline.needs_stencil_reference))
+            {
+                open.pass.set_pipeline(&pipeline.pipeline);
+                open.pass.set_stencil_reference(current_stencil);
+            }
+            open.pass.execute_bundles(std::iter::once(bundle));
+            open.forget_bundle_state();
+        };
+
+        let result = if pending_draws.len() >= MIN_BUNDLE_DRAWS {
+            let formats = BundleFormats { color: open.color_format, depth_stencil: open.depth_stencil_format };
+            match bundles.lookup(formats, pending_draws) {
+                bundles::Lookup::Hit(bundle) => {
+                    execute_bundle(open, bundle);
+                    Ok(())
+                }
+                bundles::Lookup::Promote { hash } => {
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        record_bundle(
+                            device.device(),
+                            formats,
+                            pending_draws,
+                            pipelines,
+                            bindings,
+                            geometries,
+                            index_table,
+                        )
+                    })) {
+                        Ok(Ok(recorded)) => {
+                            let bundle = bundles.insert(hash, formats, pending_draws, recorded);
+                            execute_bundle(open, bundle);
+                            Ok(())
+                        }
+                        Ok(Err(error)) => Err(error),
+                        Err(_) => {
+                            bundles.disable();
+                            tracing::warn!(
+                                target: crate::log_target::RENDER,
+                                "WebGPU render bundle recording panicked; disabling bundle caching for this instance"
+                            );
+                            encode_direct_draws(open, pending_draws, index_table, pipelines, bindings, geometries)
+                        }
+                    }
+                }
+                bundles::Lookup::FirstSight => {
+                    encode_direct_draws(open, pending_draws, index_table, pipelines, bindings, geometries)
+                }
+            }
+        } else {
+            encode_direct_draws(open, pending_draws, index_table, pipelines, bindings, geometries)
+        };
+        pending_draws.clear();
+        result
+    }
+}
+
+/// Whether `a` and `b` (with already-clamped scissors) have identical dynamic
+/// state for WebGPU (which ignores `line_width`).
+fn same_webgpu_dynamic(a: DynamicState, b: DynamicState) -> bool {
+    a.depth_range == b.depth_range
+        && a.scissor == b.scissor
+        && a.stencil_reference == b.stencil_reference
+        && a.blend_constant == b.blend_constant
+}
+
+/// Draw commands shared by `wgpu::RenderPass` and `wgpu::RenderBundleEncoder`.
+trait DrawEncoder<'a> {
+    fn set_pipeline(&mut self, pipeline: &'a wgpu::RenderPipeline);
+    fn set_bind_group(&mut self, slot: u32, group: &'a wgpu::BindGroup, offsets: &[u32]);
+    fn set_vertex_buffer(&mut self, slot: u32, slice: wgpu::BufferSlice<'a>);
+    fn set_index_buffer(&mut self, slice: wgpu::BufferSlice<'a>, format: wgpu::IndexFormat);
+    fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>);
+}
+
+impl<'a> DrawEncoder<'a> for wgpu::RenderPass<'static> {
+    fn set_pipeline(&mut self, pipeline: &'a wgpu::RenderPipeline) {
+        wgpu::RenderPass::set_pipeline(self, pipeline);
+    }
+
+    fn set_bind_group(&mut self, slot: u32, group: &'a wgpu::BindGroup, offsets: &[u32]) {
+        wgpu::RenderPass::set_bind_group(self, slot, group, offsets);
+    }
+
+    fn set_vertex_buffer(&mut self, slot: u32, slice: wgpu::BufferSlice<'a>) {
+        wgpu::RenderPass::set_vertex_buffer(self, slot, slice);
+    }
+
+    fn set_index_buffer(&mut self, slice: wgpu::BufferSlice<'a>, format: wgpu::IndexFormat) {
+        wgpu::RenderPass::set_index_buffer(self, slice, format);
+    }
+
+    fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
+        wgpu::RenderPass::draw_indexed(self, indices, base_vertex, instances);
+    }
+}
+
+impl<'a> DrawEncoder<'a> for wgpu::RenderBundleEncoder<'a> {
+    fn set_pipeline(&mut self, pipeline: &'a wgpu::RenderPipeline) {
+        wgpu::RenderBundleEncoder::set_pipeline(self, pipeline);
+    }
+
+    fn set_bind_group(&mut self, slot: u32, group: &'a wgpu::BindGroup, offsets: &[u32]) {
+        wgpu::RenderBundleEncoder::set_bind_group(self, slot, group, offsets);
+    }
+
+    fn set_vertex_buffer(&mut self, slot: u32, slice: wgpu::BufferSlice<'a>) {
+        wgpu::RenderBundleEncoder::set_vertex_buffer(self, slot, slice);
+    }
+
+    fn set_index_buffer(&mut self, slice: wgpu::BufferSlice<'a>, format: wgpu::IndexFormat) {
+        wgpu::RenderBundleEncoder::set_index_buffer(self, slice, format);
+    }
+
+    fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
+        wgpu::RenderBundleEncoder::draw_indexed(self, indices, base_vertex, instances);
+    }
+}
+
+/// Bound pipeline, bindings, global index, and geometry ids tracked across a
+/// sequence of draws.
+struct DrawIds {
+    pipeline: Option<PipelineId>,
+    bindings: Option<BindingsId>,
+    global_index: Option<u32>,
+    geometry: Option<GeometryId>,
+}
+
+/// Encodes `draws` into `encoder`, deduplicating pipeline, bind group, and
+/// buffer transitions through `ids` and `bound`.
+#[expect(clippy::too_many_arguments, reason = "disjoint field borrows of WebGpu")]
+fn encode_draw_run<'a>(
+    encoder: &mut impl DrawEncoder<'a>,
+    ids: &mut DrawIds,
+    bound: &mut BoundResources,
+    draws: &[BundleDraw],
+    index_table: &'a IndexTable,
+    pipelines: &'a SlotMap<PipelineId, Pipeline>,
+    bindings_map: &'a SlotMap<BindingsId, Bindings>,
+    geometries: &'a SlotMap<GeometryId, Geometry>,
+) -> Result<(), GpuError> {
+    for draw in draws {
+        let pipeline = pipelines.require(draw.pipeline)?;
+        let bindings = bindings_map.require(draw.bindings)?;
+        let geometry = geometries.require(draw.geometry)?;
+        if ids.pipeline != Some(draw.pipeline) {
+            ids.pipeline = Some(draw.pipeline);
+            encoder.set_pipeline(&pipeline.pipeline);
+        }
+        let bindings_changed = ids.bindings != Some(draw.bindings);
+        if bindings_changed {
+            ids.bindings = Some(draw.bindings);
+            for group in &bindings.groups {
+                let slot = group.slot as usize;
+                if bound.groups.len() <= slot {
+                    bound.groups.resize(slot + 1, None);
+                }
+                let held = bound.groups[slot].replace(draw.bindings).and_then(|id| bindings_map.get(id));
+                // A group of the same shader and entries binds the same
+                // resources with the same layout, so the slot keeps it.
+                let holds = held.is_some_and(|held| {
+                    held.tags.shader == bindings.tags.shader
+                        && held.groups.iter().any(|held| held.slot == group.slot && held.entries == group.entries)
+                });
+                if !holds {
+                    encoder.set_bind_group(group.slot, &group.group, &[]);
+                }
+            }
+        }
+        if let Some(slot) = bindings.index_slot
+            && (bindings_changed || ids.global_index != Some(draw.global_index))
+        {
+            let (group, offset) = index_table
+                .get(draw.global_index)
+                .ok_or_else(|| GpuError::Invalid(format!("global index {}", draw.global_index)))?;
+            encoder.set_bind_group(slot, group, &[offset]);
+            ids.global_index = Some(draw.global_index);
+            if let Some(held) = bound.groups.get_mut(slot as usize) {
+                *held = None;
+            }
+        }
+        if ids.geometry != Some(draw.geometry) {
+            ids.geometry = Some(draw.geometry);
+            for (slot, ((buffer, range), id)) in geometry.vertex_buffers.iter().zip(&geometry.vertex_ids).enumerate() {
+                if bound.vertex_buffers.get(slot) != Some(id) {
+                    encoder.set_vertex_buffer(slot as u32, buffer.slice(range.clone()));
+                    match bound.vertex_buffers.get_mut(slot) {
+                        Some(entry) => *entry = *id,
+                        None => bound.vertex_buffers.push(*id),
+                    }
+                }
+            }
+            if bound.index_buffer != Some(geometry.index_id) {
+                let (buffer, range) = &geometry.index_buffer;
+                encoder.set_index_buffer(buffer.slice(range.clone()), wgpu::IndexFormat::Uint16);
+                bound.index_buffer = Some(geometry.index_id);
+            }
+        }
+        let indices = draw.first_index..draw.first_index + draw.index_count;
+        let instances = draw.first_instance..draw.first_instance + draw.instance_count;
+        encoder.draw_indexed(indices, draw.base_vertex, instances);
+    }
+    Ok(())
+}
+
+/// Encodes `draws` directly into `open.pass`, updating `open`'s tracked state.
+fn encode_direct_draws(
+    open: &mut OpenPass,
+    draws: &[BundleDraw],
+    index_table: &IndexTable,
+    pipelines: &SlotMap<PipelineId, Pipeline>,
+    bindings_map: &SlotMap<BindingsId, Bindings>,
+    geometries: &SlotMap<GeometryId, Geometry>,
+) -> Result<(), GpuError> {
+    let mut ids = DrawIds {
+        pipeline: open.state.pipeline,
+        bindings: open.state.bindings,
+        global_index: open.state.global_index,
+        geometry: open.state.geometry,
+    };
+    let result = encode_draw_run(
+        &mut open.pass,
+        &mut ids,
+        &mut open.bound,
+        draws,
+        index_table,
+        pipelines,
+        bindings_map,
+        geometries,
+    );
+    open.state.pipeline = ids.pipeline;
+    open.state.bindings = ids.bindings;
+    open.state.global_index = ids.global_index;
+    open.state.geometry = ids.geometry;
+    result
+}
+
+/// Records `draws` into a reusable `wgpu::RenderBundle`, deduplicating state
+/// transitions across consecutive draws within the bundle.
+fn record_bundle(
+    device: &wgpu::Device,
+    formats: BundleFormats,
+    draws: &[BundleDraw],
+    pipelines: &SlotMap<PipelineId, Pipeline>,
+    bindings_map: &SlotMap<BindingsId, Bindings>,
+    geometries: &SlotMap<GeometryId, Geometry>,
+    index_table: &IndexTable,
+) -> Result<wgpu::RenderBundle, GpuError> {
+    let color_formats = [formats.color];
+    let depth_stencil = formats.depth_stencil.map(|format| wgpu::RenderBundleDepthStencil {
+        format,
+        depth_read_only: false,
+        stencil_read_only: !format.has_stencil_aspect(),
+    });
+    let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+        label: Some("draw run"),
+        color_formats: &color_formats,
+        depth_stencil,
+        sample_count: 1,
+        multiview: None,
+    });
+    let mut ids = DrawIds { pipeline: None, bindings: None, global_index: None, geometry: None };
+    let mut bound = BoundResources::default();
+    encode_draw_run(&mut encoder, &mut ids, &mut bound, draws, index_table, pipelines, bindings_map, geometries)?;
+    Ok(encoder.finish(&wgpu::RenderBundleDescriptor { label: Some("draw run") }))
 }
 
 /// What the checks read of `texture`.
@@ -1053,15 +1413,24 @@ impl Gpu for WebGpu {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<PipelineId, GpuError> {
         let shader = self.shaders.require(desc.shader)?;
+        let depth_stencil_format = desc.targets.depth_stencil.map(texture_format);
         let pipeline = shader.program.render_pipeline(
             desc.vertex_buffers,
             &desc.state,
             desc.targets.color.map(texture_format),
-            desc.targets.depth_stencil.map(texture_format),
+            depth_stencil_format,
         )?;
         let layout = self.layout_tags.tag(desc.shader, desc.vertex_buffers);
         let tags = PipelineTags { shader: desc.shader, layout, targets: desc.targets };
-        Ok(self.dependents.insert_pipeline(&mut self.pipelines, desc.shader, Pipeline { pipeline, tags }))
+        let wgpu_stencil = shader_program::stencil_state(&desc.state.stencil);
+        let needs_stencil_reference = depth_stencil_format.is_some_and(|format| format.has_stencil_aspect())
+            && wgpu_stencil.is_enabled()
+            && wgpu_stencil.needs_ref_value();
+        Ok(self.dependents.insert_pipeline(
+            &mut self.pipelines,
+            desc.shader,
+            Pipeline { pipeline, tags, needs_stencil_reference },
+        ))
     }
 
     fn create_bindings(&mut self, desc: &BindingsDesc<'_>) -> Result<BindingsId, GpuError> {
@@ -1169,7 +1538,11 @@ impl Gpu for WebGpu {
     /// Drops this backend's references: wgpu keeps a resource while
     /// bindings, geometry or recorded commands hold it.
     fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
+        if self.pass.is_some() {
+            self.flush_pending_draws()?;
+        }
         self.dependents.destroy(resource)?;
+        self.bundles.evict_resource(resource);
         match resource {
             ResourceId::Buffer(id) => {
                 if let Some(Buffer { slot: Some((kind, slot)), .. }) = self.buffers.remove(id) {
@@ -1198,8 +1571,11 @@ impl Gpu for WebGpu {
             let (_, texture) = self.info();
             validation::check_pass(desc, &texture)?
         };
-        #[cfg_attr(not(feature = "bench"), expect(unused_mut, reason = "only the benchmarks' builds count the pass"))]
         let (mut pass, color_format, depth_stencil_format) = self.begin_render_pass(desc)?;
+        // Explicitly initialize the pass's blend constant to match `PassState`'s
+        // initial `(0, 0, 0, 0)` so a bundled draw with constant blend factors
+        // never inherits undefined Vulkan state before any dynamic change.
+        pass.set_blend_constant(wgpu::Color::TRANSPARENT);
         #[cfg(feature = "bench")]
         let counted = self.queries.as_mut().is_some_and(|queries| queries.begin(&mut pass));
         self.pass = Some(OpenPass {
@@ -1218,96 +1594,46 @@ impl Gpu for WebGpu {
             ),
             color_format,
             depth_stencil_format,
-            vertex_buffers: Vec::new(),
-            index_buffer: None,
-            groups: Vec::new(),
+            bound: BoundResources::default(),
+            pending_dynamic: None,
         });
         Ok(())
     }
 
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError> {
-        let open = self.pass.as_mut().ok_or_else(|| no_pass("a draw"))?;
-        let pipeline = self.pipelines.require(draw.pipeline)?;
-        let bindings = self.bindings.require(draw.bindings)?;
-        let geometry = self.geometries.require(draw.geometry)?;
-        validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
-        let pass = &mut open.pass;
-        if open.state.set_pipeline(draw.pipeline) {
-            pass.set_pipeline(&pipeline.pipeline);
+        let target = {
+            let open = self.pass.as_ref().ok_or_else(|| no_pass("a draw"))?;
+            let pipeline = self.pipelines.require(draw.pipeline)?;
+            let bindings = self.bindings.require(draw.bindings)?;
+            let geometry = self.geometries.require(draw.geometry)?;
+            validation::check_draw(draw, open.state.target.targets, &pipeline.tags, &bindings.tags, &geometry.tags)?;
+            open.state.target
+        };
+        let dynamic = DynamicState { scissor: draw.dynamic.scissor.clamp(target.size), ..draw.dynamic };
+        let split = !self.pending_draws.is_empty()
+            && self
+                .pass
+                .as_ref()
+                .and_then(|open| open.pending_dynamic)
+                .is_some_and(|pending| !same_webgpu_dynamic(pending, dynamic));
+        if split {
+            self.flush_pending_draws()?;
         }
-        let bindings_changed = open.state.set_bindings(draw.bindings);
-        if bindings_changed {
-            for group in &bindings.groups {
-                let slot = group.slot as usize;
-                if open.groups.len() <= slot {
-                    open.groups.resize(slot + 1, None);
-                }
-                let held = open.groups[slot].replace(draw.bindings).and_then(|id| self.bindings.get(id));
-                // A group of the same shader and entries binds the same
-                // resources with the same layout, so the slot keeps it.
-                let holds = held.is_some_and(|held| {
-                    held.tags.shader == bindings.tags.shader
-                        && held.groups.iter().any(|held| held.slot == group.slot && held.entries == group.entries)
-                });
-                if !holds {
-                    pass.set_bind_group(group.slot, &group.group, &[]);
-                }
-            }
-        }
-        if let Some(slot) = bindings.index_slot
-            && (bindings_changed || open.state.global_index != Some(draw.global_index))
+        if self.pending_draws.is_empty()
+            && let Some(open) = self.pass.as_mut()
         {
-            self.index_table.reserve(self.device.device(), self.device.queue(), draw.global_index);
-            let (group, offset) = self
-                .index_table
-                .get(draw.global_index)
-                .ok_or_else(|| GpuError::Invalid(format!("global index {}", draw.global_index)))?;
-            pass.set_bind_group(slot, group, &[offset]);
-            open.state.global_index = Some(draw.global_index);
-            if let Some(held) = open.groups.get_mut(slot as usize) {
-                *held = None;
-            }
+            open.pending_dynamic = Some(dynamic);
         }
-        if open.state.set_geometry(draw.geometry) {
-            for (slot, ((buffer, range), id)) in geometry.vertex_buffers.iter().zip(&geometry.vertex_ids).enumerate() {
-                if open.vertex_buffers.get(slot) != Some(id) {
-                    pass.set_vertex_buffer(slot as u32, buffer.slice(range.clone()));
-                    match open.vertex_buffers.get_mut(slot) {
-                        Some(bound) => *bound = *id,
-                        None => open.vertex_buffers.push(*id),
-                    }
-                }
-            }
-            if open.index_buffer != Some(geometry.index_id) {
-                let (buffer, range) = &geometry.index_buffer;
-                pass.set_index_buffer(buffer.slice(range.clone()), wgpu::IndexFormat::Uint16);
-                open.index_buffer = Some(geometry.index_id);
-            }
-        }
-        let changes = open.state.update_dynamic(draw.dynamic);
-        if let Some((min, max)) = changes.depth_range {
-            let size = open.state.target.size;
-            pass.set_viewport(0.0, 0.0, size.width as f32, size.height as f32, min, max);
-        }
-        if let Some(Scissor { x, y, width, height }) = changes.scissor {
-            pass.set_scissor_rect(x, y, width, height);
-        }
-        if let Some(reference) = changes.stencil_reference {
-            pass.set_stencil_reference(reference);
-        }
-        if let Some(color) = changes.blend_constant {
-            pass.set_blend_constant(wgpu_color(color));
-        }
-        // WebGPU draws lines 1 pixel wide.
-        let indices = draw.first_index..draw.first_index + draw.index_count;
-        let instances = draw.first_instance..draw.first_instance + draw.instance_count;
-        pass.draw_indexed(indices, draw.base_vertex, instances);
+        self.pending_draws.push(BundleDraw::from(draw));
         Ok(())
     }
 
     /// Lends the open pass, or the frame's command encoder. A pass that a
     /// custom layer draws into has a color attachment.
     fn lend(&mut self, f: &mut dyn FnMut(&mut dyn Any)) -> Result<(), GpuError> {
+        if self.pass.is_some() {
+            self.flush_pending_draws()?;
+        }
         let (device, queue) = (self.device.device().clone(), self.device.queue().clone());
         if let Some(mut open) = self.pass.take() {
             let Some(color_format) = open.color_format else {
@@ -1334,6 +1660,9 @@ impl Gpu for WebGpu {
     }
 
     fn end_pass(&mut self) -> Result<(), GpuError> {
+        if self.pass.is_some() {
+            self.flush_pending_draws()?;
+        }
         #[cfg_attr(not(feature = "bench"), expect(unused_mut, reason = "only the benchmarks' builds count the pass"))]
         let mut open = self.pass.take().ok_or_else(|| no_pass("the end of a pass"))?;
         #[cfg(feature = "bench")]
