@@ -1,0 +1,5 @@
+error: only an `S::Derived<T>` field is derived from another
+ --> tests/property_set_derive/fail/derived_from_on_a_property.rs:8:63
+  |
+8 |     #[property(data_driven, default = 1.0_f32, derived_from = width)]
+  |                                                               ^^^^^

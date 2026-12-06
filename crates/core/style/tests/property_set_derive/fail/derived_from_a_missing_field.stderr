@@ -1,0 +1,5 @@
+error: no field `widht` in this set
+ --> tests/property_set_derive/fail/derived_from_a_missing_field.rs:8:64
+  |
+8 |     #[property(integer_zoom, default = 1.0_f32, derived_from = widht)]
+  |                                                                ^^^^^

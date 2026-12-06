@@ -1,0 +1,5 @@
+error: a layout set has no `S::ColorRamp` field
+ --> tests/property_set_derive/fail/layout_color_ramp.rs:7:19
+  |
+7 |     pub gradient: S::ColorRamp,
+  |                   ^^^^^^^^^^^^

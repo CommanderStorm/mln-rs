@@ -1,0 +1,5 @@
+error: a `color_ramp` property is an `S::ColorRamp` field
+ --> tests/property_set_derive/fail/color_ramp_not_a_color_ramp_field.rs:8:19
+  |
+8 |     pub gradient: S::Of<Color>,
+  |                   ^^^^^^^^^^^^

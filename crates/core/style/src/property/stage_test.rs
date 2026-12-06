@@ -1,0 +1,276 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::*;
+use crate::conversion::{Converter, Convertible, Error};
+use crate::expression::{EvaluationContext, Functions, GlobalStateMap, Image, ValueConverter};
+use crate::feature::{PropertyMap, Value};
+use crate::property::convert::convert_property_value;
+use crate::property::evaluated::Faded;
+use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
+use crate::property::transition::{TransitionOptions, TransitionParameters};
+use crate::tests::util::{StubGeometryTileFeature, parse_json, start};
+
+fn parsed<T: Converter + ValueConverter + Clone>(json: &str) -> PropertyValue<T> {
+    let mut error = Error::default();
+    let value = convert_property_value::<T>(
+        &Convertible::from(&parse_json(json)),
+        &mut error,
+        true,
+        false,
+        T::INTERPOLATED,
+        &Functions::with_builtins(),
+    );
+    value.unwrap_or_else(|| panic!("{json}: {}", error.message))
+}
+
+fn parameters_at(zoom: f64, millis: u64) -> PropertyEvaluationParameters {
+    let now = start() + Duration::from_millis(millis);
+    let mut zoom_history = ZoomHistory::default();
+    zoom_history.update(zoom, Some(now));
+    PropertyEvaluationParameters::with_zoom_history(zoom_history, Some(now), Duration::ZERO)
+}
+
+fn one_second_transition() -> TransitionParameters {
+    TransitionParameters::new(
+        Some(start()),
+        TransitionOptions { duration: Some(Duration::from_secs(1)), ..TransitionOptions::default() },
+    )
+}
+
+fn constant(value: f32) -> set::Transitionable<PropertyValue<f32>> {
+    set::Transitionable::new(PropertyValue::Constant(value))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+#[property_set(paint, crate = crate)]
+struct Opacity<S: Stage = Transitionable> {
+    #[property(default = 1.0_f32)]
+    opacity: S::Of<f32>,
+}
+
+#[test]
+fn a_paint_value_goes_from_its_prior_value_to_its_new_one_over_its_transition() {
+    for (millis, opacity) in [(500, 0.5), (1000, 0.0)] {
+        let prior = Opacity { opacity: constant(1.0) };
+        let paint = Opacity { opacity: constant(0.0) };
+        let mut transitioning = paint.transitioned(&one_second_transition(), prior.untransitioned());
+
+        let possibly_evaluated = transitioning.evaluate(&parameters_at(10.0, millis));
+
+        assert_eq!(possibly_evaluated.opacity, evaluated::Evaluated::Constant(opacity), "{millis} ms");
+    }
+}
+
+#[test]
+fn a_paint_set_has_a_transition_until_its_transition_ends() {
+    let prior = Opacity { opacity: constant(1.0) };
+    let paint = Opacity { opacity: constant(0.0) };
+    let mut transitioning = paint.transitioned(&one_second_transition(), prior.untransitioned());
+
+    transitioning.evaluate(&parameters_at(10.0, 500));
+    assert!(transitioning.has_transition());
+
+    transitioning.evaluate(&parameters_at(10.0, 1000));
+    assert!(!transitioning.has_transition());
+}
+
+#[test]
+fn an_untransitioned_paint_set_has_no_transition() {
+    let paint = Opacity { opacity: constant(0.0) };
+
+    let transitioning = paint.untransitioned();
+
+    assert!(!transitioning.has_transition());
+}
+
+#[test]
+fn a_paint_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_feature() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(data_driven, default = 1.0_f32)]
+        width: S::Of<f32>,
+        #[property(constant, default = 1.0_f32)]
+        opacity: S::Of<f32>,
+        #[property(data_driven, default = Color::black())]
+        color: S::Of<Color>,
+    }
+    let paint = Paint {
+        width: constant(2.0),
+        opacity: constant(0.5),
+        color: set::Transitionable::new(parsed(r#"["to-color", ["get", "color"]]"#)),
+    };
+
+    let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.0, 0));
+
+    assert_eq!(possibly_evaluated.constants_mask(), 0b01);
+}
+
+#[test]
+fn a_paint_set_of_constants_crosses_the_wire() {
+    let paint: Opacity = Opacity { opacity: constant(0.25) };
+
+    let bytes = mln_wire::to_vec(&paint).unwrap();
+
+    assert_eq!(mln_wire::from_slice::<Opacity>(&bytes).unwrap(), Opacity { opacity: constant(0.25) });
+}
+
+#[test]
+fn an_evaluated_paint_set_crosses_the_wire() {
+    let possibly_evaluated = Opacity { opacity: constant(0.25) }.untransitioned().evaluate(&parameters_at(10.0, 0));
+
+    let bytes = mln_wire::to_vec(&possibly_evaluated).unwrap();
+
+    let back: Opacity<PossiblyEvaluated> = mln_wire::from_slice(&bytes).unwrap();
+    assert_eq!(back.opacity, evaluated::Evaluated::Constant(0.25));
+}
+
+#[test]
+fn a_layout_set_of_constants_crosses_the_wire() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(data_driven, default = 2.0_f32)]
+        miter_limit: S::Of<f32>,
+    }
+    let layout: Layout = Layout { miter_limit: PropertyValue::Constant(4.0) };
+
+    let bytes = mln_wire::to_vec(&layout).unwrap();
+
+    assert_eq!(mln_wire::from_slice::<Layout>(&bytes).unwrap(), Layout { miter_limit: PropertyValue::Constant(4.0) });
+}
+
+#[test]
+fn a_cross_faded_image_fades_from_the_lower_integer_zoom_s_image() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(cross_faded, default = Image::default())]
+        pattern: S::Of<Image>,
+    }
+    let paint = Paint { pattern: set::Transitionable::new(parsed(r#"["step", ["zoom"], "low", 10, "high"]"#)) };
+
+    let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.5, 0));
+
+    let faded = Faded { from: Image::new("low"), to: Image::new("high") };
+    assert_eq!(possibly_evaluated.pattern, evaluated::Evaluated::CrossFaded(faded));
+}
+
+#[test]
+fn a_dash_array_that_doesnt_read_the_feature_cross_fades() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(cross_faded_or_data_driven, default = Vec::new())]
+        dasharray: S::Of<Vec<f32>>,
+    }
+    let paint = Paint {
+        dasharray: set::Transitionable::new(parsed(
+            r#"["step", ["zoom"], ["literal", [1, 2]], 10, ["literal", [3, 4]]]"#,
+        )),
+    };
+
+    let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.5, 0));
+
+    let faded = Faded { from: vec![1.0, 2.0], to: vec![3.0, 4.0] };
+    assert_eq!(possibly_evaluated.dasharray, evaluated::Evaluated::CrossFaded(faded));
+}
+
+#[test]
+fn a_derived_value_takes_no_room_as_the_style_sets_it() {
+    assert_eq!(size_of::<<Transitionable as Stage>::Derived<f32>>(), 0);
+}
+
+#[test]
+fn an_integer_zoom_value_derived_from_another_evaluates_its_source_at_the_integer_zoom_below() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Width<S: Stage = Transitionable> {
+        #[property(data_driven, default = 1.0_f32)]
+        width: S::Of<f32>,
+        #[property(integer_zoom, default = 1.0_f32, derived_from = width)]
+        floor_width: S::Derived<f32>,
+    }
+    let paint =
+        Width { width: set::Transitionable::new(parsed(r#"["step", ["zoom"], 1, 10.5, 2]"#)), ..Width::default() };
+
+    let possibly_evaluated = paint.untransitioned().evaluate(&parameters_at(10.7, 0));
+
+    assert_eq!(possibly_evaluated.width, evaluated::Evaluated::Constant(2.0));
+    assert_eq!(possibly_evaluated.floor_width, evaluated::Evaluated::Constant(1.0));
+}
+
+#[test]
+fn a_layout_value_that_reads_the_feature_evaluates_for_each_feature() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(data_driven, default = 2.0_f32)]
+        miter_limit: S::Of<f32>,
+    }
+    let layout = Layout { miter_limit: parsed(r#"["get", "miter"]"#) };
+    let feature = StubGeometryTileFeature::new(PropertyMap::from_iter([("miter".to_owned(), Value::Double(7.0))]));
+
+    let possibly_evaluated = layout.evaluate(&parameters_at(10.0, 0));
+    let evaluated = possibly_evaluated.evaluate_all(&EvaluationContext::with_zoom_feature(10.0, Some(&feature)));
+
+    assert_eq!(evaluated, Layout { miter_limit: 7.0 });
+}
+
+#[test]
+fn an_integer_zoom_layout_value_evaluates_at_the_integer_zoom_below() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(integer_zoom, default = 0.0_f32)]
+        step: S::Of<f32>,
+    }
+    let layout = Layout { step: parsed(r#"["step", ["zoom"], 1, 10.5, 2]"#) };
+
+    let possibly_evaluated = layout.evaluate(&parameters_at(10.7, 0));
+    let evaluated = possibly_evaluated.evaluate_all(&EvaluationContext::with_zoom_feature(10.7, None));
+
+    assert_eq!(evaluated, Layout { step: 1.0 });
+}
+
+#[test]
+fn a_layout_value_reads_the_global_state() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(data_driven, default = 0.0_f32)]
+        sort_key: S::Of<f32>,
+    }
+    let layout = Layout { sort_key: parsed(r#"["global-state", "key"]"#) };
+    let mut parameters = parameters_at(10.0, 0);
+    parameters.global_state = Some(Arc::new(GlobalStateMap::from_iter([("key".to_owned(), Value::Double(3.0))])));
+
+    let possibly_evaluated = layout.evaluate(&parameters);
+    let evaluated = possibly_evaluated.evaluate_all(&EvaluationContext::with_zoom_feature(10.0, None));
+
+    assert_eq!(evaluated, Layout { sort_key: 3.0 });
+}
+
+#[test]
+fn a_layout_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_feature() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(data_driven, default = 2.0_f32)]
+        miter_limit: S::Of<f32>,
+        #[property(constant, default = 0.0_f32)]
+        offset: S::Of<f32>,
+        #[property(data_driven, default = 0.0_f32)]
+        sort_key: S::Of<f32>,
+    }
+    let layout = Layout {
+        miter_limit: parsed(r#"["get", "miter"]"#),
+        offset: PropertyValue::Constant(1.0),
+        sort_key: PropertyValue::Constant(1.0),
+    };
+
+    let possibly_evaluated = layout.evaluate(&parameters_at(10.0, 0));
+
+    assert_eq!(possibly_evaluated.constants_mask(), 0b10);
+}

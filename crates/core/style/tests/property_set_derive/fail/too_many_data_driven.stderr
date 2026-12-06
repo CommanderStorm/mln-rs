@@ -1,0 +1,5 @@
+error: a property set has at most 64 data-driven properties
+   --> tests/property_set_derive/fail/too_many_data_driven.rs:135:9
+    |
+135 |     pub p64: S::Of<f32>,
+    |         ^^^

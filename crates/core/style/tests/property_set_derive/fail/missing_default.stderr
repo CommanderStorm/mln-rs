@@ -1,0 +1,5 @@
+error: a property needs `#[property(default = ..)]`
+ --> tests/property_set_derive/fail/missing_default.rs:7:9
+  |
+7 |     pub opacity: S::Of<f32>,
+  |         ^^^^^^^

@@ -1,0 +1,21 @@
+error: expected `S::Of<T>`, `S::ColorRamp` or `S::Derived<T>`
+ --> tests/property_set_derive/fail/of_without_a_type.rs:7:18
+  |
+7 |     pub opacity: S::Of,
+  |                  ^^^^^
+
+error[E0107]: missing generics for associated type `mln_style::property::stage::Stage::Of`
+ --> tests/property_set_derive/fail/of_without_a_type.rs:7:21
+  |
+7 |     pub opacity: S::Of,
+  |                     ^^ expected 1 generic argument
+  |
+note: associated type defined here, with 1 generic parameter: `T`
+ --> src/property/stage.rs
+  |
+  |     type Of<T>;
+  |          ^^ -
+help: add missing generic argument
+  |
+7 |     pub opacity: S::Of<T>,
+  |                       +++

@@ -1,0 +1,5 @@
+error: a property set has named fields
+ --> tests/property_set_derive/fail/a_tuple_struct.rs:5:12
+  |
+5 | pub struct Paint<S: Stage = Transitionable>(#[property(default = 1.0_f32)] pub S::Of<f32>);
+  |            ^^^^^

@@ -1,0 +1,5 @@
+error: a property set needs `#[property_set(paint)]` or `#[property_set(layout)]`
+ --> tests/property_set_derive/fail/missing_scope.rs:4:12
+  |
+4 | pub struct Paint<S: Stage = Transitionable> {
+  |            ^^^^^

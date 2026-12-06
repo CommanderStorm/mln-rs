@@ -1,0 +1,5 @@
+error: an `S::ColorRamp` field is a `color_ramp` property
+ --> tests/property_set_derive/fail/color_ramp_of_another_kind.rs:6:16
+  |
+6 |     #[property(data_driven, default = mln_style::color::Color::default())]
+  |                ^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: a second `paint` or `layout`
+ --> tests/property_set_derive/fail/two_scopes.rs:4:23
+  |
+4 | #[property_set(paint, layout)]
+  |                       ^^^^^^

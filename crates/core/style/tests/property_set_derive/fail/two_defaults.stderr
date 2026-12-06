@@ -1,0 +1,5 @@
+error: a second `default`
+ --> tests/property_set_derive/fail/two_defaults.rs:7:16
+  |
+7 |     #[property(default = 0.0_f32)]
+  |                ^^^^^^^

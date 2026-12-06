@@ -1,0 +1,35 @@
+error: expected `S::Of<T>`, `S::ColorRamp` or `S::Derived<T>`
+ --> tests/property_set_derive/fail/of_a_lifetime.rs:7:18
+  |
+7 |     pub opacity: S::Of<'static>,
+  |                  ^^^^^^^^^^^^^^
+
+error[E0107]: associated type takes 0 lifetime arguments but 1 lifetime argument was supplied
+ --> tests/property_set_derive/fail/of_a_lifetime.rs:7:21
+  |
+7 |     pub opacity: S::Of<'static>,
+  |                     ^^--------- help: remove the unnecessary generics
+  |                     |
+  |                     expected 0 lifetime arguments
+  |
+note: associated type defined here, with 0 lifetime parameters
+ --> src/property/stage.rs
+  |
+  |     type Of<T>;
+  |          ^^
+
+error[E0107]: associated type takes 1 generic argument but 0 generic arguments were supplied
+ --> tests/property_set_derive/fail/of_a_lifetime.rs:7:21
+  |
+7 |     pub opacity: S::Of<'static>,
+  |                     ^^ expected 1 generic argument
+  |
+note: associated type defined here, with 1 generic parameter: `T`
+ --> src/property/stage.rs
+  |
+  |     type Of<T>;
+  |          ^^ -
+help: add missing generic argument
+  |
+7 |     pub opacity: S::Of<'static, T>,
+  |                               +++

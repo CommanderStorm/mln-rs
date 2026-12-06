@@ -1,0 +1,5 @@
+error: a second kind
+ --> tests/property_set_derive/fail/two_kinds.rs:6:26
+  |
+6 |     #[property(constant, data_driven, default = 1.0_f32)]
+  |                          ^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: expected `paint`, `layout` or `crate`
+ --> tests/property_set_derive/fail/unknown_set_attribute.rs:4:23
+  |
+4 | #[property_set(paint, layer = Dot)]
+  |                       ^^^^^

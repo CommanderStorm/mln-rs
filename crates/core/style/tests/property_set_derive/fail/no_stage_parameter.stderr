@@ -1,0 +1,5 @@
+error: a property set has one type parameter, the stage: `<S: Stage = Transitionable>` for paint or `<S: Stage = Unevaluated>` for layout
+ --> tests/property_set_derive/fail/no_stage_parameter.rs:5:12
+  |
+5 | pub struct Paint {
+  |            ^^^^^

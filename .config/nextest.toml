@@ -59,9 +59,9 @@ default-filter = """
 
 # The tests that a target's device runs (`mise run ci:target`, tools/device-farm):
 # every test but the render suite through the worker codec, which runs on Linux
-# x64 only.
+# x64 only, and mln_style's derive tests.
 [profile.target]
-default-filter = "not test(=render_tests::render_tests_through_the_codec)"
+default-filter = "not test(=render_tests::render_tests_through_the_codec) & not binary_id(mln-rs-style::property_set_derive)"
 
 # Android's and OpenHarmony's devices run each test from a copy of its package,
 # without the host's binaries: not the tests of proc-macro crates, which are
@@ -74,6 +74,7 @@ platform = 'cfg(any(target_os = "android", target_env = "ohos"))'
 default-filter = """
 platform(target)
 & not test(=render_tests::render_tests_through_the_codec)
+& not binary_id(mln-rs-style::property_set_derive)
 & not (package(mln-rs-render-test) & test(/^jobs::/))
 """
 

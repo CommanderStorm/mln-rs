@@ -1,0 +1,5 @@
+error: expected `S::Of<T>`, `S::ColorRamp` or `S::Derived<T>`
+ --> tests/property_set_derive/fail/field_not_a_stage.rs:7:18
+  |
+7 |     pub opacity: f32,
+  |                  ^^^

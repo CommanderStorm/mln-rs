@@ -1,0 +1,11 @@
+error: expected `S::Of<T>`, `S::ColorRamp` or `S::Derived<T>`
+ --> tests/property_set_derive/fail/a_stage_type_it_doesnt_know.rs:7:18
+  |
+7 |     pub opacity: S::Other<f32>,
+  |                  ^^^^^^^^^^^^^
+
+error[E0220]: associated type `Other` not found for `S`
+ --> tests/property_set_derive/fail/a_stage_type_it_doesnt_know.rs:7:21
+  |
+7 |     pub opacity: S::Other<f32>,
+  |                     ^^^^^ associated type `Other` not found

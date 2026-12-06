@@ -1,0 +1,51 @@
+error: a property set has at least one property
+ --> tests/property_set_derive/fail/no_properties.rs:5:12
+  |
+5 | pub struct Paint<S: Stage = Transitionable> {}
+  |            ^^^^^
+
+error[E0392]: type parameter `S` is never used
+ --> tests/property_set_derive/fail/no_properties.rs:5:18
+  |
+5 | pub struct Paint<S: Stage = Transitionable> {}
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^ unused type parameter
+  |
+  = help: consider removing `S`, referring to it in a field, or using a marker such as `PhantomData`
+
+error[E0283]: type annotations needed
+ --> tests/property_set_derive/fail/no_properties.rs:3:10
+  |
+3 | #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+  |          ^ cannot infer type
+  |
+  = note: the type must implement `Stage`
+  = help: the following types implement trait `Stage`:
+            mln_style::property::stage::Evaluated
+            mln_style::property::stage::PossiblyEvaluated
+            mln_style::property::stage::Transitionable
+            mln_style::property::stage::Transitioning
+            mln_style::property::stage::Unevaluated
+note: required by a bound in `Paint`
+ --> tests/property_set_derive/fail/no_properties.rs:5:21
+  |
+5 | pub struct Paint<S: Stage = Transitionable> {}
+  |                     ^^^^^ required by this bound in `Paint`
+
+error[E0283]: type annotations needed
+ --> tests/property_set_derive/fail/no_properties.rs:3:24
+  |
+3 | #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+  |                        ^ cannot infer type
+  |
+  = note: the type must implement `Stage`
+  = help: the following types implement trait `Stage`:
+            mln_style::property::stage::Evaluated
+            mln_style::property::stage::PossiblyEvaluated
+            mln_style::property::stage::Transitionable
+            mln_style::property::stage::Transitioning
+            mln_style::property::stage::Unevaluated
+note: required by a bound in `Paint`
+ --> tests/property_set_derive/fail/no_properties.rs:5:21
+  |
+5 | pub struct Paint<S: Stage = Transitionable> {}
+  |                     ^^^^^ required by this bound in `Paint`

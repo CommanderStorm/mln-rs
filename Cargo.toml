@@ -79,6 +79,7 @@ mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version =
 # them, so that a browser build of mln_c carries one.
 mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.23", default-features = false }
 mln_style = { package = "mln-rs-style", path = "crates/core/style", version = "=0.0.23" }
+mln_style_derive = { package = "mln-rs-style-derive", path = "crates/core/style-derive", version = "=0.0.23" }
 mln_vulkan = { package = "mln-rs-vulkan", path = "crates/backends/vulkan", version = "=0.0.23" }
 mln_wire = { package = "mln-rs-wire", path = "crates/core/wire", version = "=0.0.23", default-features = false }
 mln_wire_derive = { package = "mln-rs-wire-derive", path = "crates/core/wire-derive", version = "=0.0.23" }
@@ -229,6 +230,7 @@ smallvec = { version = "1.16.4" }
 sys-locale = { version = "0.3.2" }
 # Tests' temporary directories, which they don't share with test runs at the same time.
 tempfile = "3.27.0"
+trybuild = "1.0.126"
 # The slot maps a GPU backend keeps its resources in, keyed by the ids of
 # mln_gfx's `Gpu` interface.
 slotmap = { version = "1.1.1" }

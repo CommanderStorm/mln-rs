@@ -1,0 +1,5 @@
+error: a layout set has no `S::Derived<T>` field
+ --> tests/property_set_derive/fail/layout_derived.rs:9:22
+  |
+9 |     pub floor_width: S::Derived<f32>,
+  |                      ^^^^^^^^^^^^^^^

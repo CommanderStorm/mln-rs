@@ -1,0 +1,5 @@
+error: a property set is a struct
+ --> tests/property_set_derive/fail/not_a_struct.rs:5:10
+  |
+5 | pub enum Paint<S: Stage = Transitionable> {
+  |          ^^^^^

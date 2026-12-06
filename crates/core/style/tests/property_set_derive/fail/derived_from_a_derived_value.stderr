@@ -1,0 +1,5 @@
+error: a value is derived from an `S::Of<T>` field
+  --> tests/property_set_derive/fail/derived_from_a_derived_value.rs:10:64
+   |
+10 |     #[property(integer_zoom, default = 1.0_f32, derived_from = floor_width)]
+   |                                                                ^^^^^^^^^^^

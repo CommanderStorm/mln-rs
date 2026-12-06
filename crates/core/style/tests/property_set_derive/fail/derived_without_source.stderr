@@ -1,0 +1,5 @@
+error: an `S::Derived<T>` field needs `#[property(derived_from = ..)]`
+ --> tests/property_set_derive/fail/derived_without_source.rs:7:9
+  |
+7 |     pub floor_width: S::Derived<f32>,
+  |         ^^^^^^^^^^^
