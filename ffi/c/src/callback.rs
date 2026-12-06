@@ -9,7 +9,7 @@
 
 use core::ffi::c_void;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::delivery::{self, Call, Hold, Queue};
 use crate::error::Error;
@@ -138,15 +138,23 @@ impl Drop for Registration {
     }
 }
 
+/// A queued wake's call is in its queue.
+const QUEUED: u8 = 1 << 0;
+/// A queued wake's call still has work to announce when it runs.
+const WANTED: u8 = 1 << 1;
+
 /// A host's `mln_wake`: tells the host that work is ready. One that names a
-/// queue pushes a call there instead, with at most one call pending.
+/// queue pushes a call there instead, with at most one call pending, which
+/// runs the callback only if the host hasn't taken the work by then
+/// ([`withdraw`](Self::withdraw)).
 pub(crate) struct Wake {
     callback: mln_wake_callback,
     user_data: UserData,
     release: mln_user_data_release,
     queue: Option<Arc<Queue>>,
     hold: Option<Hold>,
-    pending: Arc<AtomicBool>,
+    /// For a queued wake, its [`QUEUED`] and [`WANTED`] bits.
+    state: Arc<AtomicU8>,
     accepted: AtomicBool,
     closed: AtomicBool,
 }
@@ -176,7 +184,7 @@ impl Wake {
             release: wake.release_user_data,
             queue,
             hold,
-            pending: Arc::new(AtomicBool::new(false)),
+            state: Arc::new(AtomicU8::new(0)),
             accepted: AtomicBool::new(false),
             closed: AtomicBool::new(false),
         })
@@ -211,19 +219,35 @@ impl Wake {
             }
             return;
         };
-        if self.pending.swap(true, Ordering::AcqRel) {
+        if self.state.fetch_or(QUEUED | WANTED, Ordering::AcqRel) & QUEUED != 0 {
             return;
         }
-        let pending = Arc::clone(&self.pending);
+        let state = Arc::clone(&self.state);
         let call = Call::new(move || {
-            // A notify from inside the callback queues the next call.
-            pending.store(false, Ordering::Release);
-            // SAFETY: as above.
-            unsafe { callback(user_data.get()) };
+            // Cleared before the callback, so that a notify from inside it
+            // queues the next call.
+            if state.fetch_and(!(QUEUED | WANTED), Ordering::AcqRel) & WANTED != 0 {
+                // SAFETY: as above.
+                unsafe { callback(user_data.get()) };
+            }
         });
         if queue.push(call).is_err() {
-            self.pending.store(false, Ordering::Release);
+            self.state.store(0, Ordering::Release);
         }
+    }
+
+    /// Whether the wake names a delivery queue.
+    pub(crate) fn is_queued(&self) -> bool {
+        self.queue.is_some()
+    }
+
+    /// Withdraws the queued call that hasn't run yet, for a host that is about
+    /// to take the work it announces: the call then runs nothing, unless a
+    /// notify after this puts its work back. Returns whether it withdrew one,
+    /// which a [`notify`](Self::notify) puts back. A wake without a queue
+    /// has no call to withdraw.
+    pub(crate) fn withdraw(&self) -> bool {
+        self.state.fetch_and(!WANTED, Ordering::AcqRel) & WANTED != 0
     }
 }
 
@@ -368,6 +392,34 @@ mod tests {
         assert_eq!(log.take(), "");
         dispatch(queue);
         assert_eq!(log.take(), "wwwr");
+        mln_delivery_queue_release(queue);
+    }
+
+    #[test]
+    fn a_withdrawn_queued_wake_runs_only_for_work_after_the_withdraw() {
+        let log = Log::new();
+        let queue = queue();
+        let wake = Wake::new(&mln_wake {
+            callback: Some(Log::wake),
+            user_data: log.pointer('w'),
+            release_user_data: Some(Log::release),
+            queue,
+        })
+        .unwrap();
+        wake.accept();
+        assert!(!wake.withdraw());
+        wake.notify();
+        assert!(wake.withdraw());
+        dispatch(queue);
+        assert_eq!(log.take(), "");
+        wake.notify();
+        assert!(wake.withdraw());
+        wake.notify();
+        dispatch(queue);
+        assert_eq!(log.take(), "ww");
+        drop(wake);
+        dispatch(queue);
+        assert_eq!(log.take(), "wr");
         mln_delivery_queue_release(queue);
     }
 }

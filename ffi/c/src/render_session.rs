@@ -4,7 +4,7 @@
 use core::ffi::c_char;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread::ThreadId;
 
 use ::mln_runtime::frame_pacer::{FramePacer, Limit};
@@ -57,6 +57,39 @@ pub(crate) struct SessionObject {
     /// Keeps the map's registry plugin registrations alive while this session
     /// is live.
     _keep_alive: crate::registry::KeepAlive,
+    /// The wakes that a drain, a demand and a service answer.
+    frame_wake: QueuedWake,
+    redraw_wake: QueuedWake,
+    driver_work_wake: QueuedWake,
+}
+
+/// A caller's wake that names a delivery queue, which the call that takes the
+/// work it announces answers. Weak, so that the wake's user data goes when
+/// the session lets go of the wake, as it would without this.
+#[derive(Clone)]
+struct QueuedWake(Option<Weak<Wake>>);
+
+impl QueuedWake {
+    fn new(wake: &Arc<Wake>) -> Self {
+        Self(wake.is_queued().then(|| Arc::downgrade(wake)))
+    }
+
+    /// Runs `take`, which takes the work that the wake announces, with the
+    /// wake's queued call withdrawn first, so that the call doesn't wake the
+    /// caller for work it already took: work that comes after the withdraw
+    /// queues it again. A `take` that fails leaves the call as it was.
+    fn answer<T>(&self, take: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let wake = self.0.as_ref().and_then(Weak::upgrade);
+        let withdrawn = wake.as_ref().is_some_and(|wake| wake.withdraw());
+        let taken = take();
+        if taken.is_err()
+            && withdrawn
+            && let Some(wake) = &wake
+        {
+            wake.notify();
+        }
+        taken
+    }
 }
 
 static SESSIONS: HandleTable<SessionObject> = HandleTable::new(HandleKind::RenderSession);
@@ -170,14 +203,19 @@ pub(crate) fn attach(
         request.iter().flat_map(AttachRequest::wakes).for_each(Wake::revoke);
     };
     let driver_work_wake = Arc::clone(&request.driver_work_wake);
+    let queued_wakes = [&request.frame_wake, &request.redraw_wake, &request.driver_work_wake].map(QueuedWake::new);
     let mut request = Some(request);
     let sent = map.map.attach_then(target, options, |session, completion| {
+        let [frame_wake, redraw_wake, queued_driver_work_wake] = queued_wakes;
         let object = SessionObject {
             session: session.clone(),
             map: map.map.clone(),
             initial_scale_factor: map.scale_factor,
             _driver_work_wake: driver_work_wake,
             _keep_alive: Arc::clone(&map.keep_alive),
+            frame_wake,
+            redraw_wake,
+            driver_work_wake: queued_driver_work_wake,
         };
         match SESSIONS.insert(Arc::new(object)) {
             Ok(handle) => {
@@ -341,8 +379,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
         if demand.token == STILL_IMAGE_TOKEN {
             return Err(Error::invalid_argument("the token is reserved for still images"));
         }
-        resolve(session)?.session.demand_frame(FrameDemand::new(mode, demand.token))?;
-        Ok(())
+        let object = resolve(session)?;
+        object.redraw_wake.answer(|| Ok(object.session.demand_frame(FrameDemand::new(mode, demand.token))?))
     })
 }
 
@@ -482,7 +520,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
         // A view too small fails before the drain takes the results.
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_view, &view) }?;
-        let results = object.session.drain_frame_results()?;
+        let results = object.frame_wake.answer(|| Ok(object.session.drain_frame_results()?))?;
         if results.is_empty() {
             return Ok(());
         }
@@ -691,14 +729,22 @@ thread_local! {
 /// needs the thread's other locals, which may be gone by then.
 #[derive(Default)]
 #[expect(clippy::disallowed_types, reason = "thread-local !Send driver work map")]
-struct Drivers(std::cell::RefCell<HashMap<mln_render_session, Rc<DriverWork>>>);
+struct Drivers(std::cell::RefCell<HashMap<mln_render_session, Driving>>);
 
 impl Drop for Drivers {
     fn drop(&mut self) {
-        for (_, work) in self.0.get_mut().drain() {
-            std::mem::forget(work);
+        for (_, driving) in self.0.get_mut().drain() {
+            std::mem::forget(driving.work);
         }
     }
+}
+
+/// A session's driver work on this thread, and the wake that its services
+/// answer.
+#[derive(Clone)]
+struct Driving {
+    work: Rc<DriverWork>,
+    wake: QueuedWake,
 }
 
 /// The thread that services each caller-driven session, from its first
@@ -720,7 +766,7 @@ fn check_servicing_thread(
 }
 
 /// Takes `session`'s driver work for this thread, at its first service.
-fn take_driver_work(session: mln_render_session) -> Result<Rc<DriverWork>, Error> {
+fn take_driver_work(session: mln_render_session) -> Result<Driving, Error> {
     check_servicing_thread(&SERVICING.lock(), session)?;
     let object = resolve(session)?;
     if object.session.capabilities()?.driver == Driver::CoreWorker {
@@ -729,11 +775,11 @@ fn take_driver_work(session: mln_render_session) -> Result<Rc<DriverWork>, Error
     let mut servicing = SERVICING.lock();
     // Another thread may have taken it meanwhile.
     check_servicing_thread(&servicing, session)?;
-    let work = Rc::new(object.session.take_driver_work()?);
+    let driving = Driving { work: Rc::new(object.session.take_driver_work()?), wake: object.driver_work_wake.clone() };
     servicing.insert(session, std::thread::current().id());
     drop(servicing);
-    DRIVERS.with(|drivers| drivers.0.borrow_mut().insert(session, Rc::clone(&work)));
-    Ok(work)
+    DRIVERS.with(|drivers| drivers.0.borrow_mut().insert(session, driving.clone()));
+    Ok(driving)
 }
 
 /// `mln_render_session_service_driver_work()`: the first service on a
@@ -752,18 +798,18 @@ pub(crate) unsafe extern "C" fn mln_render_session_service_driver_work(
 }
 
 fn service(session: mln_render_session) -> Result<(), Error> {
-    let work = match DRIVERS.with(|drivers| drivers.0.borrow().get(&session).cloned()) {
-        Some(work) => work,
+    let Driving { work, wake } = match DRIVERS.with(|drivers| drivers.0.borrow().get(&session).cloned()) {
+        Some(driving) => driving,
         None => take_driver_work(session)?,
     };
     // The service may run the host's callbacks, which may service sessions
     // of this thread: nothing here is borrowed meanwhile.
-    let serviced = work.service();
+    let serviced = wake.answer(|| Ok(work.service()?));
     if work.is_finished() {
         DRIVERS.with(|drivers| drivers.0.borrow_mut().remove(&session));
         SERVICING.lock().remove(&session);
     }
-    Ok(serviced?)
+    serviced
 }
 
 /// What a service of `session` that failed with `error` reports instead

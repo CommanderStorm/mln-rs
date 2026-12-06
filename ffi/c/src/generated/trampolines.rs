@@ -7,15 +7,26 @@ use crate::web::dispatch;
 
 /// `mln_user_data_release`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_user_data_release(user_data: *mut ::core::ffi::c_void) {
-    let _ = dispatch("mln_user_data_release", &[JsValue::from(user_data as usize)]);
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_user_data_release");
+    }
+    let _ = dispatch(
+        "mln_user_data_release",
+        &NAME,
+        &[JsValue::from(user_data as usize)],
+    );
 }
 /// `mln_completion_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_completion_callback(
     user_data: *mut ::core::ffi::c_void,
     result: *const mln_completion_result,
 ) {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_completion_callback");
+    }
     let _ = dispatch(
         "mln_completion_callback",
+        &NAME,
         &[JsValue::from(user_data as usize), JsValue::from(result as usize)],
     );
 }
@@ -24,8 +35,12 @@ unsafe extern "C" fn mln_runtime_event_callback(
     user_data: *mut ::core::ffi::c_void,
     events: *const mln_event_batch_view,
 ) {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_runtime_event_callback");
+    }
     let _ = dispatch(
         "mln_runtime_event_callback",
+        &NAME,
         &[JsValue::from(user_data as usize), JsValue::from(events as usize)],
     );
 }
@@ -36,8 +51,12 @@ unsafe extern "C" fn mln_resource_transform_callback(
     url: mln_buffer_view,
     request: mln_resource_transform_request,
 ) {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_resource_transform_callback");
+    }
     let _ = dispatch(
         "mln_resource_transform_callback",
+        &NAME,
         &[
             JsValue::from(user_data as usize),
             JsValue::from(kind),
@@ -53,8 +72,12 @@ unsafe extern "C" fn mln_http_header_transform_callback(
     url: mln_buffer_view,
     out_response: *mut mln_http_header_transform_response,
 ) -> mln_status {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_http_header_transform_callback");
+    }
     dispatch(
             "mln_http_header_transform_callback",
+            &NAME,
             &[
                 JsValue::from(user_data as usize),
                 JsValue::from(kind),
@@ -71,8 +94,12 @@ unsafe extern "C" fn mln_resource_provider_callback(
     request: *const mln_resource_request_info,
     handle: mln_resource_request,
 ) {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_resource_provider_callback");
+    }
     let _ = dispatch(
         "mln_resource_provider_callback",
+        &NAME,
         &[
             JsValue::from(user_data as usize),
             JsValue::from(request as usize),
@@ -85,8 +112,13 @@ unsafe extern "C" fn mln_resource_request_cancel_callback(
     user_data: *mut ::core::ffi::c_void,
     handle: mln_resource_request,
 ) {
+    thread_local! {
+        static NAME : JsValue =
+        JsValue::from_str("mln_resource_request_cancel_callback");
+    }
     let _ = dispatch(
         "mln_resource_request_cancel_callback",
+        &NAME,
         &[JsValue::from(user_data as usize), JsValue::from(handle)],
     );
 }
@@ -95,18 +127,32 @@ unsafe extern "C" fn mln_camera_transition_end_callback(
     user_data: *mut ::core::ffi::c_void,
     end: *const mln_camera_transition_end,
 ) {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_camera_transition_end_callback");
+    }
     let _ = dispatch(
         "mln_camera_transition_end_callback",
+        &NAME,
         &[JsValue::from(user_data as usize), JsValue::from(end as usize)],
     );
 }
 /// `mln_wake_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_wake_callback(user_data: *mut ::core::ffi::c_void) {
-    let _ = dispatch("mln_wake_callback", &[JsValue::from(user_data as usize)]);
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_wake_callback");
+    }
+    let _ = dispatch("mln_wake_callback", &NAME, &[JsValue::from(user_data as usize)]);
 }
 /// `mln_queue_lock_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_queue_lock_callback(user_data: *mut ::core::ffi::c_void) {
-    let _ = dispatch("mln_queue_lock_callback", &[JsValue::from(user_data as usize)]);
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_queue_lock_callback");
+    }
+    let _ = dispatch(
+        "mln_queue_lock_callback",
+        &NAME,
+        &[JsValue::from(user_data as usize)],
+    );
 }
 /// `mln_log_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_log_callback(
@@ -116,8 +162,12 @@ unsafe extern "C" fn mln_log_callback(
     code: i64,
     message: mln_buffer_view,
 ) {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_log_callback");
+    }
     let _ = dispatch(
         "mln_log_callback",
+        &NAME,
         &[
             JsValue::from(user_data as usize),
             JsValue::from(severity),
@@ -134,8 +184,12 @@ unsafe extern "C" fn mln_plugin_entry_fn(
     config: mln_buffer_view,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
+    thread_local! {
+        static NAME : JsValue = JsValue::from_str("mln_plugin_entry_fn");
+    }
     dispatch(
             "mln_plugin_entry_fn",
+            &NAME,
             &[
                 JsValue::from(host as usize),
                 JsValue::from(user_data as usize),
@@ -152,8 +206,13 @@ unsafe extern "C" fn mln_plugin_source_fetch_tile_callback(
     info: *const mln_plugin_tile_fetch_info,
     request: mln_tile_request,
 ) {
+    thread_local! {
+        static NAME : JsValue =
+        JsValue::from_str("mln_plugin_source_fetch_tile_callback");
+    }
     let _ = dispatch(
         "mln_plugin_source_fetch_tile_callback",
+        &NAME,
         &[
             JsValue::from(user_data as usize),
             JsValue::from(info as usize),
@@ -166,8 +225,13 @@ unsafe extern "C" fn mln_plugin_source_cancel_tile_callback(
     user_data: *mut ::core::ffi::c_void,
     info: *const mln_plugin_tile_cancel_info,
 ) {
+    thread_local! {
+        static NAME : JsValue =
+        JsValue::from_str("mln_plugin_source_cancel_tile_callback");
+    }
     let _ = dispatch(
         "mln_plugin_source_cancel_tile_callback",
+        &NAME,
         &[JsValue::from(user_data as usize), JsValue::from(info as usize)],
     );
 }

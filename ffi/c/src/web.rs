@@ -93,13 +93,19 @@ pub(crate) use table::{release, required};
 /// dispatcher returns. The dispatcher's result is the callback's.
 #[cfg(target_family = "wasm")]
 mod upcalls {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::thread::LocalKey;
+
     use wasm_bindgen::prelude::*;
 
     use crate::log_target;
 
     thread_local! {
-        #[expect(clippy::disallowed_types, reason = "thread-local !Send JS callback dispatcher on single-threaded wasm32")]
-        static DISPATCHER: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
+        /// Counted so that an upcall holds the dispatcher without a
+        /// JavaScript reference of its own, even when the host replaces it
+        /// during the call.
+        static DISPATCHER: Cell<Option<Rc<js_sys::Function>>> = const { Cell::new(None) };
     }
 
     /// Sets the function that the trampolines call: `dispatcher(name,
@@ -107,7 +113,7 @@ mod upcalls {
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebSetUpcallDispatcher)]
     pub fn set_dispatcher(dispatcher: js_sys::Function) {
-        DISPATCHER.with(|cell| *cell.borrow_mut() = Some(dispatcher));
+        DISPATCHER.with(|cell| cell.set(Some(Rc::new(dispatcher))));
     }
 
     /// The address of the trampoline of the callback typedef `name`, such as
@@ -120,18 +126,43 @@ mod upcalls {
         crate::generated::trampolines::pointer(name).map_or(0, |pointer| pointer as u32)
     }
 
-    /// Calls the host's dispatcher. A dispatcher that throws, or none, gives
-    /// `undefined`, which a trampoline returns as zero.
-    pub(crate) fn dispatch(name: &str, arguments: &[JsValue]) -> JsValue {
-        let Some(dispatcher) = DISPATCHER.with(|cell| cell.borrow().clone()) else {
+    /// Calls the host's dispatcher with the callback typedef `name`, which
+    /// `interned` holds as a JavaScript string, and `arguments`. A dispatcher
+    /// that throws, or none, gives `undefined`, which a trampoline returns as
+    /// zero.
+    pub(crate) fn dispatch(name: &'static str, interned: &'static LocalKey<JsValue>, arguments: &[JsValue]) -> JsValue {
+        let Some(dispatcher) = DISPATCHER.with(|cell| {
+            let dispatcher = cell.take();
+            cell.set(dispatcher.clone());
+            dispatcher
+        }) else {
             tracing::error!(target: log_target::GENERAL, name, "an upcall ran with no dispatcher set");
             return JsValue::UNDEFINED;
         };
-        let call = std::iter::once(JsValue::from_str(name)).chain(arguments.iter().cloned()).collect::<js_sys::Array>();
-        dispatcher.apply(&JsValue::NULL, &call).unwrap_or_else(|error| {
+        interned.with(|interned| call(&dispatcher, interned, arguments)).unwrap_or_else(|error| {
             tracing::error!(target: log_target::GENERAL, name, ?error, "the upcall dispatcher threw");
             JsValue::UNDEFINED
         })
+    }
+
+    /// Calls `dispatcher(name, ...arguments)`, passing the arguments as they
+    /// are rather than in an array.
+    fn call(dispatcher: &js_sys::Function, name: &JsValue, arguments: &[JsValue]) -> Result<JsValue, JsValue> {
+        let this = &JsValue::NULL;
+        match arguments {
+            [] => dispatcher.call1(this, name),
+            [a] => dispatcher.call2(this, name, a),
+            [a, b] => dispatcher.call3(this, name, a, b),
+            [a, b, c] => dispatcher.call4(this, name, a, b, c),
+            [a, b, c, d] => dispatcher.call5(this, name, a, b, c, d),
+            [a, b, c, d, e] => dispatcher.call6(this, name, a, b, c, d, e),
+            [a, b, c, d, e, f] => dispatcher.call7(this, name, a, b, c, d, e, f),
+            [a, b, c, d, e, f, g] => dispatcher.call8(this, name, a, b, c, d, e, f, g),
+            _ => {
+                let call = std::iter::once(name.clone()).chain(arguments.iter().cloned()).collect::<js_sys::Array>();
+                dispatcher.apply(this, &call)
+            }
+        }
     }
 }
 

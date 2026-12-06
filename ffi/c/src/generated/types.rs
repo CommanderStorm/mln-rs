@@ -3070,17 +3070,21 @@ pub struct mln_render_session_attach_options {
     pub producer_sync_kinds: mln_gpu_sync_kind_flags,
     /** Called when frame results are waiting for
  mln_render_session_drain_frame_results(). It isn't called again until a
- drain takes them.*/
+ drain takes them. A call that the wake's queue holds is skipped when a
+ drain takes the results before the queue runs it.*/
     pub frame_wake: mln_wake,
     /** Called when the session has something new to draw. Demand a frame at your
  next display refresh. It isn't called again until you demand a frame, or
- while the session has no target.*/
+ while the session has no target. A call that the wake's queue holds is
+ skipped when you demand a frame before the queue runs it.*/
     pub redraw_wake: mln_wake,
     /** Called when a session driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
  has work for mln_render_session_service_driver_work(). It isn't called
  again until a service runs. It's never called on your graphics thread
  during a service: the service runs the work that comes while it runs, so
- you can call mln_render_session_service_driver_work() from the wake.*/
+ you can call mln_render_session_service_driver_work() from the wake. A
+ call that the wake's queue holds is skipped when a service runs before
+ the queue runs it.*/
     pub driver_work_wake: mln_wake,
     /** Whether an exported ring keeps the depth and stencil of each frame for
  you, so that you can draw into the frame depth-tested against the map, as

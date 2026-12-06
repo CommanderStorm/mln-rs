@@ -16,7 +16,8 @@
 //!   enum (`T` paired with its plural `Ts` typedef).
 //! - `trampolines.rs`: for the browser build, a function for each callback
 //!   typedef, with its signature, that forwards its call to the JavaScript
-//!   host's dispatcher (`ffi/c/src/web.rs`): the host can't put its own
+//!   host's dispatcher (`ffi/c/src/web.rs`) with the typedef's name, a
+//!   JavaScript string that each thread makes once: the host can't put its own
 //!   functions in the module's function table.
 //!
 //! Only `maplibre_native_c.h` and `include/maplibre_native_c/**/*.h` are
@@ -438,7 +439,7 @@ fn trampolines(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<I
                 Value::Struct => quote! { JsValue::from(&raw const #argument as usize) },
             });
         }
-        let call = quote! { dispatch(#name, &[#(#arguments),*]) };
+        let call = quote! { dispatch(#name, &NAME, &[#(#arguments),*]) };
         let (output, body) = match &function.output {
             ReturnType::Default => (quote! {}, quote! { let _ = #call; }),
             ReturnType::Type(_, ty) => {
@@ -460,6 +461,9 @@ fn trampolines(types: &[Item], aliases: &BTreeMap<String, Type>) -> Result<Vec<I
         items.push(syn::parse2(quote! {
             #[doc = #doc]
             unsafe extern "C" fn #ident(#(#parameters),*) #output {
+                thread_local! {
+                    static NAME: JsValue = JsValue::from_str(#name);
+                }
                 #body
             }
         })?);
