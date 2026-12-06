@@ -151,19 +151,21 @@ impl Bucket for FillBucket {
     fn upload(&mut self, up: &mut Upload<'_>) {
         up.vec(&mut self.vertices);
         up.indexes(&mut self.triangles);
-        up.indexes(&mut self.basic_lines);
         if self.rounds_corners {
             up.vec(&mut self.arcs);
         }
-        if up.caps().is_some_and(draws_outline_quads) {
-            up.vec(&mut self.outline_ends);
-            if self.rounds_corners {
-                up.vec(&mut self.outline_end_arcs);
+        if let Some(caps) = up.caps() {
+            if draws_outline_quads(caps) {
+                self.basic_lines.discard();
+                up.vec(&mut self.outline_ends);
+                if self.rounds_corners {
+                    up.vec(&mut self.outline_end_arcs);
+                }
+            } else {
+                up.indexes(&mut self.basic_lines);
+                self.outline_ends.discard();
+                self.outline_end_arcs.discard();
             }
-        } else if up.caps().is_some() {
-            // Only the instanced outlines read the outline ends.
-            self.outline_ends.discard();
-            self.outline_end_arcs.discard();
         }
         up.binders(&mut self.paint_property_binders);
     }

@@ -446,7 +446,7 @@ export interface StartTileWorker {
  * over its control port.
  */
 export type TileWorkerConnect =
-  | { module: WebAssembly.Module; port: MessagePort }
+  | { module: WebAssembly.Module; port: MessagePort; dataCacheBytes: number }
   | { type: "syncClock"; unixSeconds: number; seq: number };
 
 /**

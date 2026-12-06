@@ -46,6 +46,7 @@ use mln_engine::storage::OnlineFileSource;
 use mln_engine::storage::network_status::NetworkStatus;
 use mln_engine::worker::worker_codec::RemoteWorkers;
 use mln_style::hash::HashMap;
+use mln_style::time::Instant;
 pub use tile_workers::{WebWorkerPlugin, WebWorkerRegistryPlan, WebWorkerRegistryStep};
 
 use crate::log_target;
@@ -71,9 +72,9 @@ pub(crate) fn drive(pool: &Pool, queue: CoreQueue, mut core: Option<RuntimeCore>
     queue.set_waker(Some(pump::waker()));
     pool.set_waker(Some(pump::waker()));
     let mut tasks = Some(pump::add_pool(pool.clone()));
-    pump::add(move || {
-        queue.run_once(&mut core);
-        let stopped = queue.is_stopped();
+    pump::add_timed(move |deadline| {
+        pump::run_queue(&queue, &mut core, deadline);
+        let stopped = queue.is_stopped() && !queue.has_pending();
         if stopped {
             queue.close();
             drop(core.take());
@@ -102,10 +103,10 @@ pub(crate) fn online(network: Arc<NetworkStatus>, fetch_preloads: Option<js_sys:
     core.set_fetch_preloads(fetch_preloads);
     queue.set_waker(Some(pump::waker()));
     let mut core = Some(core);
-    pump::add(move || {
+    pump::add_timed(move |deadline| {
         let Some(state) = &mut core else { return false };
-        queue.run_once(state);
-        let stopped = queue.is_stopped();
+        pump::run_queue(&queue, state, deadline);
+        let stopped = queue.is_stopped() && !queue.has_pending();
         if stopped {
             queue.close();
             drop(core.take());
@@ -120,7 +121,7 @@ pub(crate) fn online(network: Arc<NetworkStatus>, fetch_preloads: Option<js_sys:
 
 /// How a core worker session's queue runs on this thread.
 struct SessionLoop {
-    run: Box<dyn Fn()>,
+    run: Box<dyn Fn(Option<Instant>)>,
     running: Cell<bool>,
 }
 
@@ -207,13 +208,13 @@ impl Drop for HandedCanvas {
 
 /// Runs a core worker session in the pump's slices until its `queue`
 /// stops, with `run` once per slice, and lets [`run_session_now`] run it too.
-pub(crate) fn drive_session(id: SessionId, queue: SessionQueue, run: impl Fn() + 'static) {
+pub(crate) fn drive_session(id: SessionId, queue: SessionQueue, run: impl Fn(Option<Instant>) + 'static) {
     queue.set_waker(Some(pump::waker()));
     let session = Rc::new(SessionLoop { run: Box::new(run), running: Cell::new(false) });
     with_sessions(|sessions| sessions.sides.entry(id).or_default().run = Some(Rc::clone(&session)));
-    pump::add(move || {
-        run_session(&session);
-        let stopped = queue.is_stopped();
+    pump::add_timed(move |deadline| {
+        run_session(&session, Some(deadline));
+        let stopped = queue.is_stopped() && !queue.has_pending();
         if stopped {
             with_sessions(|sessions| {
                 if let Some(side) = sessions.sides.get_mut(&id) {
@@ -229,9 +230,9 @@ pub(crate) fn drive_session(id: SessionId, queue: SessionQueue, run: impl Fn() +
     .detach();
 }
 
-fn run_session(session: &SessionLoop) {
+fn run_session(session: &SessionLoop, deadline: Option<Instant>) {
     if !session.running.replace(true) {
-        (session.run)();
+        (session.run)(deadline);
         session.running.set(false);
     }
 }
@@ -246,7 +247,7 @@ pub(crate) fn run_session_now(id: SessionId) {
     })
     .flatten();
     if let Some(session) = session {
-        run_session(&session);
+        run_session(&session, None);
     }
 }
 

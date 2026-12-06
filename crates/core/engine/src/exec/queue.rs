@@ -6,7 +6,7 @@
 //! a deadline passes, and a timed task can be cancelled until it runs. A
 //! thread of its own runs the queue with [`Queue::run`], which parks until a
 //! task arrives or the next deadline passes. A host that has its own loop,
-//! such as the browser's pump, runs it with [`Queue::run_once`] instead, and
+//! such as the browser's pump, runs it with [`Queue::run_for`] instead, and
 //! learns of new work through the queue's waker.
 
 use std::cmp::Reverse;
@@ -206,8 +206,9 @@ impl<S> Queue<S> {
 
     /// Calls `waker`, from the posting thread, whenever a task arrives or
     /// the queue is woken, so that a host that runs the queue with
-    /// [`run_once`](Self::run_once) knows to run it. A timed task calls it
-    /// when it's posted, not when its deadline passes.
+    /// [`run_once`](Self::run_once) or [`run_for`](Self::run_for) knows to
+    /// run it. A timed task calls it when it's posted, not when its deadline
+    /// passes.
     pub fn set_waker(&self, waker: Option<Waker>) {
         *self.inner.waker.lock() = waker;
     }
@@ -221,7 +222,29 @@ impl<S> Queue<S> {
     /// now and those they post, with `state`, until none waits. Returns
     /// whether any task ran.
     pub fn run_once(&self, state: &mut S) -> bool {
-        self.run_once_by(state, Instant::now())
+        self.run_once_by(state, Instant::now(), || false)
+    }
+
+    /// Runs tasks in the same order as [`run_once`](Self::run_once), checking
+    /// the budget after each task so that even a zero budget makes progress.
+    /// Wakes the host again if the budget expires with work ready to run.
+    /// Returns whether any task ran.
+    pub fn run_for(&self, state: &mut S, budget: Duration) -> bool {
+        self.run_for_by(state, budget, Instant::now)
+    }
+
+    fn run_for_by(&self, state: &mut S, budget: Duration, mut clock: impl FnMut() -> Instant) -> bool {
+        let start = clock();
+        self.run_once_by(state, start, || {
+            let now = clock();
+            if now.saturating_duration_since(start) < budget {
+                return false;
+            }
+            if self.has_pending_by(|| now) {
+                self.wake();
+            }
+            true
+        })
     }
 
     /// [`run_once`](Self::run_once), with the timed tasks whose deadline is
@@ -231,10 +254,10 @@ impl<S> Queue<S> {
     #[cfg(any(test, feature = "bench"))]
     #[doc(hidden)]
     pub(crate) fn run_once_at(&self, state: &mut S, now: Instant) -> bool {
-        self.run_once_by(state, now)
+        self.run_once_by(state, now, || false)
     }
 
-    fn run_once_by(&self, state: &mut S, now: Instant) -> bool {
+    fn run_once_by(&self, state: &mut S, now: Instant, mut stop: impl FnMut() -> bool) -> bool {
         let mut ran = false;
         loop {
             let task = {
@@ -247,6 +270,9 @@ impl<S> Queue<S> {
             let Some(task) = task else { break };
             task(state);
             ran = true;
+            if stop() {
+                return true;
+            }
         }
         loop {
             let entry = {
@@ -262,6 +288,9 @@ impl<S> Queue<S> {
                 None => return ran,
             }
             ran = true;
+            if stop() {
+                return true;
+            }
         }
     }
 
@@ -269,8 +298,12 @@ impl<S> Queue<S> {
     /// task's deadline passed.
     #[must_use]
     pub fn has_pending(&self) -> bool {
+        self.has_pending_by(Instant::now)
+    }
+
+    fn has_pending_by(&self, now: impl FnOnce() -> Instant) -> bool {
         let mut state = self.inner.state.lock();
-        !state.tasks.is_empty() || state.next_timed().is_some_and(|(deadline, _)| deadline <= Instant::now())
+        !state.tasks.is_empty() || state.next_timed().is_some_and(|(deadline, _)| deadline <= now())
     }
 
     /// The deadline of the earliest timed task that waits, which a
@@ -426,6 +459,36 @@ mod tests {
         let mut count = 0;
         queue.run_once(&mut count);
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn a_budgeted_turn_yields_and_wakes_for_the_tasks_left() {
+        let queue = Queue::<Vec<u8>>::new();
+        let start = Instant::now();
+        let budget = Duration::from_millis(8);
+        let clock = Arc::new(Mutex::new(start));
+        queue.post_at(start, |state| state.push(1));
+        let task_clock = Arc::clone(&clock);
+        queue.post(move |state| {
+            state.push(2);
+            *task_clock.lock() += budget;
+        });
+        queue.post(|state| state.push(3));
+        queue.post_at(start + HOUR, |state| state.push(4));
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let waker = Arc::clone(&wakes);
+        queue.set_waker(Some(Arc::new(move || {
+            waker.fetch_add(1, Ordering::Relaxed);
+        })));
+
+        let mut state = Vec::new();
+        assert!(queue.run_for_by(&mut state, budget, || *clock.lock()));
+        assert_eq!(state, [1, 2]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+        assert!(queue.run_for_by(&mut state, Duration::ZERO, || *clock.lock()));
+        assert_eq!(state, [1, 2, 3]);
+        assert_eq!(wakes.load(Ordering::Relaxed), 1, "a future timer does not need an immediate wake");
     }
 
     /// Long enough that no timed task posted for it falls due while a test

@@ -126,6 +126,26 @@ fn a_fill_bucket_frees_its_cpu_geometry_once_uploaded() {
     });
 }
 
+#[test]
+fn a_fill_bucket_stores_only_the_geometry_its_outlines_use() {
+    use crate::layers::fill::layer::draws_outline_quads;
+
+    let mut bucket = data_driven_fill_bucket(&serde_json::json!(["to-color", ["get", "c"]]));
+    assert!(!bucket.basic_lines.data().is_empty());
+    let segments = bucket.basic_line_segments.len();
+    with_resources(|res| {
+        let quads = draws_outline_quads(res.caps());
+        let mut geometry = BucketGeometry::default();
+        upload(&mut bucket, &mut geometry, res);
+        assert!(bucket.basic_lines.data().is_empty());
+        assert_eq!(geometry.test_keeps_indexes(&bucket.basic_lines), !quads);
+        assert_eq!(bucket.basic_line_segments.len(), segments);
+        if quads {
+            assert!(bucket_vertices(&geometry, &bucket.outline_ends).is_some());
+        }
+    });
+}
+
 // The buckets of a tile's world copy are copies of the tile's, and the
 // upload of either shares what the other moved into the context's stores,
 // freeing its own data.

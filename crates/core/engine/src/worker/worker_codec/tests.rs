@@ -746,23 +746,32 @@ fn an_undecodable_body_fails_its_job() {
 /// `NeedsData`.
 #[test]
 fn evicted_data_needs_sending_again() {
-    let mut codec = ThroughCodec::new();
     let data = tile_data();
     let size = match &data {
         TileData::Mvt(tile) => tile.bytes().len(),
         _ => unreachable!(),
     };
-    codec.cache.set_budget(size * 3 / 2);
     let style = style(&layers(&[FILL]));
     let full_load = |load| DataInput::Full { key: key(load), data: Some(data.clone()) };
-    assert!(matches!(codec.run(&job(&style, full_load(1), Resolved::default())), JobResult::Laid(_)));
-    assert!(matches!(codec.run(&job(&style, DataInput::Cached(key(1)), Resolved::default())), JobResult::Laid(_)));
-    assert!(codec.cache.retained_bytes() <= size * 3 / 2);
-
-    // Another load takes the budget.
-    assert!(matches!(codec.run(&job(&style, full_load(2), Resolved::default())), JobResult::Laid(_)));
-    assert!(matches!(codec.run(&job(&style, DataInput::Cached(key(1)), Resolved::default())), JobResult::NeedsData));
-    assert!(matches!(codec.run(&job(&style, DataInput::Cached(key(2)), Resolved::default())), JobResult::Laid(_)));
+    for (budget, first_evicted) in [(0, true), (size * 3 / 2, true), (size * 2, false)] {
+        let replies = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&replies);
+        let registry = crate::tests::registry();
+        let mut map = MapCodec::new(Arc::clone(&registry));
+        let host = TileWorkerHost::with_cache_bytes(registry, budget, move |reply| sink.lock().push(reply));
+        let mut run = |data| {
+            host.handle(map.encode_run(&job(&style, data, Resolved::default())).unwrap());
+            let reply = replies.lock().pop().expect("a reply");
+            let (_, _, body) = envelope::read_reply_header(&reply.bytes).unwrap();
+            map.decode_result(body, reply.payloads)
+        };
+        assert!(matches!(run(full_load(1)), JobResult::Laid(_)));
+        // Even a tile larger than the budget can resume from its cached data.
+        assert!(matches!(run(DataInput::Cached(key(1))), JobResult::Laid(_)));
+        assert!(matches!(run(full_load(2)), JobResult::Laid(_)));
+        assert_eq!(matches!(run(DataInput::Cached(key(1))), JobResult::NeedsData), first_evicted);
+        assert!(matches!(run(DataInput::Cached(key(2))), JobResult::Laid(_)));
+    }
 }
 
 /// The tiles cut from one ancestor share its data, which crosses to a worker

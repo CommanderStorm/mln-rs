@@ -147,7 +147,7 @@ onmessage = ({ data }) => {
     .then((wasm) => {
       if (dead) return;
       if (!Array.isArray(data.registrySteps)) {
-        mlnWebServeTileWorker(data.port);
+        mlnWebServeTileWorker(data.port, undefined, data.dataCacheBytes);
         return;
       }
       const built = buildCustomRegistry(wasm, data.registrySteps);
@@ -162,7 +162,7 @@ onmessage = ({ data }) => {
         data.port.close();
         return;
       }
-      mlnWebServeTileWorker(data.port, built.registry);
+      mlnWebServeTileWorker(data.port, built.registry, data.dataCacheBytes);
       wasm.mln_registry_release(built.registry);
     })
     .catch(fatal);

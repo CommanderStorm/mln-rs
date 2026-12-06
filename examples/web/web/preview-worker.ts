@@ -151,6 +151,7 @@ async function run(start: StartPreviews) {
   mlnWebConfigureTileWorkers(
     start.tileWorkers.length,
     () => start.tileWorkers[spawned++],
+    1 << 20, // Each preview has its own cache in each shared worker.
   );
 
   // A style's font faces are shaped by a second module, which the instance

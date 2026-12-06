@@ -44,7 +44,7 @@ pub enum WebWorkerRegistryStep {
 /// How tile workers reproduce a runtime's registry in the browser.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum WebWorkerRegistryPlan {
-    /// Use the worker's default built-in registry (`{module, port}`).
+    /// Use the worker's default built-in registry.
     #[default]
     DefaultBuiltins,
     /// Replay the exact ordered built-in and standalone WebAssembly plugin steps.
@@ -326,6 +326,7 @@ impl Drop for WorkerHandle {
 struct WorkerGroup {
     spawn: js_sys::Function,
     workers: Mutex<Vec<Rc<WorkerHandle>>>,
+    data_cache_bytes: u32,
 }
 
 impl WorkerGroup {
@@ -335,7 +336,7 @@ impl WorkerGroup {
         registry_steps: Option<&[WebWorkerRegistryStep]>,
     ) -> Result<(web_sys::MessagePort, Rc<WorkerHandle>), String> {
         let worker = Rc::new(WorkerHandle(start_one(&self.spawn)?));
-        let port = port_to(&worker.0, registry_steps)?;
+        let port = port_to(&worker.0, registry_steps, self.data_cache_bytes)?;
         let old = {
             let mut workers = self.workers.lock();
             workers.get_mut(instance).map(|slot| std::mem::replace(slot, Rc::clone(&worker)))
@@ -353,6 +354,8 @@ struct Pool {
     count: Option<usize>,
     /// `spawn()` returns a new Web Worker (or what posts to one).
     spawn: Option<js_sys::Function>,
+    /// Overrides the per-worker data cache budget, in bytes.
+    data_cache_bytes: Option<u32>,
     /// The active generation of Web Workers, once a map side connected.
     workers: Option<Rc<WorkerGroup>>,
 }
@@ -362,24 +365,28 @@ thread_local! {
     static POOL: std::cell::RefCell<Pool> = std::cell::RefCell::new(Pool::default());
 }
 
+/// Sets up the tile workers with the default cache budget.
+pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
+    configure_with_cache_bytes(count, spawn, None);
+}
+
 /// Sets how this instance starts its tile workers' Web Workers: `count` of
 /// them (by default one fewer than the browser's logical processors, from one
 /// to four), each from `spawn()`, which returns a Web Worker. Without a
 /// `spawn`, none start, and each map side loads its tiles on the instance's
 /// thread. Reconfiguring retires any active pool; its workers keep serving
 /// already-connected maps and terminate once those maps disconnect. Each Web
-/// Worker gets a message `{module, port}` (or `{module, port, plugins}` when
-/// the runtime has [`WebWorkerPlugin`]s, each `{module, config}` with the
-/// plugin's `WebAssembly.Module` and `Uint8Array` configuration bytes) for
-/// each map side that connects: `module` the instance's `WebAssembly.Module`,
-/// which it instantiates with the first, and `port` to serve with the
-/// module's `mlnWebServeTileWorker` export, which calls
-/// [`tile_worker::serve`](super::tile_worker::serve).
+/// Worker gets a message `{module, port, dataCacheBytes}` for each map that
+/// connects, with optional `registrySteps` for custom registries. It
+/// instantiates the module with the first message and serves each port with
+/// the module's `mlnWebServeTileWorker` export. Unless overridden, each map's
+/// data caches divide 32 MiB across its workers, with a 4 MiB floor per worker.
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebConfigureTileWorkers)]
-pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
+pub fn configure_with_cache_bytes(count: Option<u32>, spawn: Option<js_sys::Function>, data_cache_bytes: Option<u32>) {
     let retired = with_pool(|pool| {
         pool.count = count.map(|count| count as usize);
         pool.spawn = spawn;
+        pool.data_cache_bytes = data_cache_bytes;
         pool.workers.take()
     });
     drop(retired);
@@ -398,7 +405,11 @@ fn default_count() -> usize {
     processors.saturating_sub(1).clamp(1, 4)
 }
 
-fn start(count: Option<usize>, spawn: Option<js_sys::Function>) -> Result<WorkerGroup, String> {
+fn start(
+    count: Option<usize>,
+    spawn: Option<js_sys::Function>,
+    data_cache_bytes: Option<u32>,
+) -> Result<WorkerGroup, String> {
     let count = count.unwrap_or_else(default_count);
     if count == 0 {
         return Err("the instance was configured with no tile workers".to_owned());
@@ -408,7 +419,8 @@ fn start(count: Option<usize>, spawn: Option<js_sys::Function>) -> Result<Worker
     };
     let workers =
         (0..count).map(|_| Ok(Rc::new(WorkerHandle(start_one(&spawn)?)))).collect::<Result<Vec<_>, String>>()?;
-    Ok(WorkerGroup { spawn, workers: Mutex::new(workers) })
+    let data_cache_bytes = data_cache_bytes.unwrap_or_else(|| ((32 << 20) / count).max(4 << 20) as u32);
+    Ok(WorkerGroup { spawn, workers: Mutex::new(workers), data_cache_bytes })
 }
 
 fn start_one(spawn: &js_sys::Function) -> Result<JsValue, String> {
@@ -439,11 +451,16 @@ fn registry_steps_array(steps: &[WebWorkerRegistryStep]) -> js_sys::Array {
 }
 
 /// A port to `worker` for a new map side.
-fn port_to(worker: &JsValue, registry_steps: Option<&[WebWorkerRegistryStep]>) -> Result<web_sys::MessagePort, String> {
+fn port_to(
+    worker: &JsValue,
+    registry_steps: Option<&[WebWorkerRegistryStep]>,
+    data_cache_bytes: u32,
+) -> Result<web_sys::MessagePort, String> {
     let channel = web_sys::MessageChannel::new().map_err(|error| format!("{error:?}"))?;
     let message = js_sys::Object::new();
     let _ = js_sys::Reflect::set(&message, &JsValue::from_str("module"), &wasm_bindgen::module());
     let _ = js_sys::Reflect::set(&message, &JsValue::from_str("port"), &channel.port2());
+    let _ = js_sys::Reflect::set(&message, &JsValue::from_str("dataCacheBytes"), &JsValue::from(data_cache_bytes));
     if let Some(steps) = registry_steps {
         let _ = js_sys::Reflect::set(&message, &JsValue::from_str("registrySteps"), &registry_steps_array(steps));
     }
@@ -463,17 +480,17 @@ pub(crate) fn connect_workers(
     on_fatal: impl Fn(usize, JsValue) + 'static,
     on_respawn_error: impl Fn(usize, String) + 'static,
 ) -> Result<RemoteWorkers, String> {
-    let (existing, count, spawn) =
-        with_pool(|pool| (pool.workers.as_ref().map(Rc::clone), pool.count, pool.spawn.clone()));
+    let (existing, count, spawn, data_cache_bytes) =
+        with_pool(|pool| (pool.workers.as_ref().map(Rc::clone), pool.count, pool.spawn.clone(), pool.data_cache_bytes));
     let (group, created) = match existing {
         Some(group) => (group, false),
-        None => (Rc::new(start(count, spawn)?), true),
+        None => (Rc::new(start(count, spawn, data_cache_bytes)?), true),
     };
     let workers = group.workers.lock().clone();
     let steps_slice = registry_steps.as_deref();
     let ports = workers
         .into_iter()
-        .map(|worker| Ok((port_to(&worker.0, steps_slice)?, Some(worker))))
+        .map(|worker| Ok((port_to(&worker.0, steps_slice, group.data_cache_bytes)?, Some(worker))))
         .collect::<Result<Vec<_>, String>>()?;
     if created {
         let replaced = with_pool(|pool| pool.workers.replace(Rc::clone(&group)));

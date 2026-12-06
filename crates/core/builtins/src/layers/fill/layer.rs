@@ -383,7 +383,7 @@ impl TileBuilder<'_> {
 
         // The bucket's lines, or a quad for each vertex, from it to its
         // outline end.
-        let outline = outline_shader.filter(|_| !bucket.basic_lines.is_empty()).and_then(|shader| {
+        let outline = outline_shader.filter(|_| !bucket.basic_line_segments.is_empty()).and_then(|shader| {
             if let Some(indexes) = self.pulled_indexes {
                 let quad_geometry = FillGeometry {
                     vertices: Vec::new(),

@@ -58,16 +58,31 @@ pub fn serve_with_keep_alive(
     registry: Arc<Registry>,
     keep_alive: Option<Arc<dyn std::any::Any + Send + Sync>>,
 ) {
+    serve_with_cache_bytes(port, registry, keep_alive, None);
+}
+
+/// Runs tile workers as [`serve_with_keep_alive`] does with an optional
+/// per-connection data cache budget in bytes. Defaults to 32 MiB.
+pub fn serve_with_cache_bytes(
+    port: &web_sys::MessagePort,
+    registry: Arc<Registry>,
+    keep_alive: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    data_cache_bytes: Option<u32>,
+) {
     // The Web Worker's script reports a panic's message from `mlnPanic`.
     super::set_panic_hook();
     let replies = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&replies);
     // A raster tile's reply comes once the browser decoded its image,
     // outside a slice.
-    let host = TileWorkerHost::new(registry, move |reply| {
+    let send = move |reply| {
         sink.lock().push(reply);
         pump::wake();
-    });
+    };
+    let host = match data_cache_bytes {
+        Some(bytes) => TileWorkerHost::with_cache_bytes(registry, bytes as usize, send),
+        None => TileWorkerHost::new(registry, send),
+    };
     let connection = Rc::new_cyclic(|weak: &std::rc::Weak<Connection>| {
         let connection = std::rc::Weak::clone(weak);
         let listener = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {

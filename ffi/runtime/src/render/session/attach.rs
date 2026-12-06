@@ -258,10 +258,14 @@ fn start_thread(shared: Arc<SessionShared>) -> Result<(ThreadId, Option<Joined>)
         // The worker holds the session from here on.
         drop(shared);
         let worker = Cell::new(worker);
-        crate::web::drive_session(id, queue.clone(), move || {
+        crate::web::drive_session(id, queue.clone(), move |deadline| {
             let mut current = worker.take();
-            queue.run_once(&mut current);
-            if queue.is_stopped() {
+            if let Some(deadline) = deadline {
+                crate::web::pump::run_queue(&queue, &mut current, deadline);
+            } else {
+                queue.run_once(&mut current);
+            }
+            if queue.is_stopped() && !queue.has_pending() {
                 queue.close();
                 drop(current);
             } else {

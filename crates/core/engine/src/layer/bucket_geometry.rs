@@ -221,6 +221,13 @@ pub struct BucketGeometry {
 }
 
 impl BucketGeometry {
+    /// Whether a bucket's upload stored its indexes, for layer tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn test_keeps_indexes(&self, vec: &GeometryVec<u16>) -> bool {
+        self.indexes.get(vec.key).is_some()
+    }
+
     /// The vertices that `vec`, a bucket's, moved into.
     fn vertices<V>(&self, vec: &GeometryVec<V>) -> Option<&VertexBuffer> {
         self.vertices.get(vec.key)

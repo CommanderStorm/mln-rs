@@ -19,16 +19,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mln_engine::exec::pool::Pool;
+use mln_engine::exec::queue::Queue;
 use mln_style::time::Instant;
 use wasm_bindgen::prelude::*;
 
-/// How long each slice runs the pools' tasks. The steps run in every slice,
-/// however long they take.
-const SLICE: Duration = Duration::from_millis(4);
+const SLICE: Duration = Duration::from_millis(8);
+const POOL_SLICE: Duration = Duration::from_millis(4);
 
 /// What a step runs in each slice. It returns `false` once it is done, which
 /// removes it.
-type StepFn = Box<dyn FnMut() -> bool>;
+type StepFn = Box<dyn FnMut(Instant) -> bool>;
 
 struct Entry {
     #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step closure")]
@@ -148,12 +148,13 @@ impl Pump {
         if self.stopped.get() || self.running.replace(true) {
             return;
         }
-        let deadline = Instant::now() + SLICE;
-        self.run_steps();
+        let start = Instant::now();
+        let deadline = start + SLICE;
+        self.run_steps(deadline);
         let tasks = Instant::now();
-        let more = self.run_tasks(deadline);
+        let more = self.run_tasks(start + POOL_SLICE);
         self.pool_time.set(self.pool_time.get() + tasks.elapsed());
-        self.run_steps();
+        self.run_steps(deadline);
         self.running.set(false);
         if more {
             self.wake();
@@ -171,13 +172,13 @@ impl Pump {
         more
     }
 
-    fn run_steps(&self) {
+    fn run_steps(&self, deadline: Instant) {
         let steps: Vec<Rc<Entry>> = self.steps.borrow().clone();
         for entry in steps {
             // A step that runs already, from a step that runs the pump's
             // work itself, runs once.
             let Ok(mut run) = entry.run.try_borrow_mut() else { continue };
-            if entry.live.get() && !run() {
+            if entry.live.get() && !run(deadline) {
                 entry.live.set(false);
             }
         }
@@ -216,7 +217,12 @@ impl Drop for Step {
 /// Runs `step` in each slice from the next one on, and posts one. `step`
 /// returns whether it should keep running. It runs on this thread and may
 /// add or drop steps, but must not run a slice itself.
-pub fn add(step: impl FnMut() -> bool + 'static) -> Step {
+pub fn add(mut step: impl FnMut() -> bool + 'static) -> Step {
+    add_timed(move |_| step())
+}
+
+/// A step that shares its slice's deadline with the other steps.
+pub(crate) fn add_timed(step: impl FnMut(Instant) -> bool + 'static) -> Step {
     #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step closure")]
     let entry = Rc::new(Entry { run: std::cell::RefCell::new(Box::new(step)), live: Cell::new(true) });
     PUMP.with(|pump| {
@@ -224,6 +230,10 @@ pub fn add(step: impl FnMut() -> bool + 'static) -> Step {
         pump.wake();
     });
     Step { entry: Some(entry) }
+}
+
+pub(crate) fn run_queue<S>(queue: &Queue<S>, state: &mut S, deadline: Instant) {
+    queue.run_for(state, deadline.saturating_duration_since(Instant::now()));
 }
 
 /// Runs `pool`'s tasks in each slice, until the guard drops. Its waker

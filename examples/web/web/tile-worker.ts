@@ -65,7 +65,7 @@ export function serve({
   addEventListener("unhandledrejection", (event) => fatal(event.reason));
 
   // A session's port, whose batches of replies the control port counts.
-  function connect(port: MessagePort) {
+  function connect(port: MessagePort, dataCacheBytes: number) {
     if (dead !== null) {
       tell(port, dead);
       return;
@@ -76,7 +76,7 @@ export function serve({
       if (Array.isArray(message)) report({ replies: message.length });
       post(message, transfer);
     }) as typeof port.postMessage;
-    call(() => mlnWebServeTileWorker(port));
+    call(() => mlnWebServeTileWorker(port, dataCacheBytes));
   }
 
   onmessage = async ({ data }: MessageEvent<StartTileWorker>) => {
@@ -98,7 +98,7 @@ export function serve({
         call(() => mlnWebSetOpeningHoursClock(data.unixSeconds));
         report({ clockAck: data.seq });
       } else {
-        connect(data.port);
+        connect(data.port, data.dataCacheBytes);
       }
     };
   };

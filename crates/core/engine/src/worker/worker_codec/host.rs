@@ -47,9 +47,19 @@ impl TileWorkerHost {
     /// filled by the same calls as the map side's. Its data cache keeps
     /// 32 MiB.
     pub fn new(registry: Arc<Registry>, replies: impl Fn(Encoded) + Send + Sync + 'static) -> Self {
+        Self::with_cache_bytes(registry, DEFAULT_DATA_CACHE_BYTES, replies)
+    }
+
+    /// Like [`new`](Self::new), with a cache budget in estimated bytes.
+    /// A tile larger than the budget stays until another tile takes its place.
+    pub fn with_cache_bytes(
+        registry: Arc<Registry>,
+        data_cache_bytes: usize,
+        replies: impl Fn(Encoded) + Send + Sync + 'static,
+    ) -> Self {
         TileWorkerHost {
             jobs: Mutex::new(Jobs {
-                cache: DataCache::new(DEFAULT_DATA_CACHE_BYTES),
+                cache: DataCache::new(data_cache_bytes),
                 // The labelled tiles of a view that resume here, about.
                 memo: DiscoveryMemo::new(16),
             }),

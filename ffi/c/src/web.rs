@@ -180,7 +180,11 @@ mod tile_worker {
     /// types, expression functions, or projections.
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
-    pub fn serve(port: &web_sys::MessagePort, registry: Option<u64>) -> Result<(), JsValue> {
+    pub fn serve(
+        port: &web_sys::MessagePort,
+        registry: Option<u64>,
+        data_cache_bytes: Option<u32>,
+    ) -> Result<(), JsValue> {
         let (registry, keep_alive) = match registry {
             None | Some(0) => (crate::registry::registry(), None),
             Some(handle) => {
@@ -190,7 +194,7 @@ mod tile_worker {
                 (std::sync::Arc::clone(&entry.registry), Some(keep_alive))
             }
         };
-        mln_runtime::web::tile_worker::serve_with_keep_alive(port, registry, keep_alive);
+        mln_runtime::web::tile_worker::serve_with_cache_bytes(port, registry, keep_alive, data_cache_bytes);
         Ok(())
     }
 }

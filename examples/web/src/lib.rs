@@ -66,9 +66,9 @@ static TILE_WORKER_CLOCK: std::sync::LazyLock<mln_example_common::OpeningHoursCl
 /// disconnects. web/tile-worker.ts calls it for each port that a map's Web
 /// Worker sends it.
 #[wasm_bindgen(js_name = mlnWebServeTileWorker)]
-pub fn serve_tile_worker(port: &web_sys::MessagePort) {
+pub fn serve_tile_worker(port: &web_sys::MessagePort, data_cache_bytes: Option<u32>) {
     let registry = mln_example_common::registry_with_clock(TILE_WORKER_CLOCK.clone());
-    mln_runtime::web::tile_worker::serve(port, registry);
+    mln_runtime::web::tile_worker::serve_with_cache_bytes(port, registry, None, data_cache_bytes);
 }
 
 /// Updates this tile worker instance's `OpeningHoursClock` before the map
