@@ -94,7 +94,12 @@ fn every_program_compiles() {
             let plain =
                 [&[][..], program.properties].map(|uniforms| program.variant_key(&parameters, uniforms, variant));
             let defined = program.variant_defines().into_iter().map(|define| plain[0].with_define(define));
-            for key in plain.clone().into_iter().chain(defined) {
+            let tile_clip = (!variant.is_globe()
+                && [source.vertex, source.fragment].into_iter().flatten().any(|text| text.contains("TILE_CLIP")))
+            .then(|| plain.clone().into_iter().map(|key| key.with_define("TILE_CLIP")))
+            .into_iter()
+            .flatten();
+            for key in plain.clone().into_iter().chain(defined).chain(tile_clip) {
                 match compile(device, index_table.layout(), &key, source) {
                     Ok(compiled) => {
                         let text = [Some(PRELUDE), source.prelude, source.vertex, source.fragment];

@@ -205,6 +205,10 @@ pub(crate) struct FillTile {
     /// [`set_opaque`](Self::set_opaque) changes it as the layer's values
     /// do.
     opaque: bool,
+    /// Whether the outline uses rasterized `DrawMode::Lines` primitives (e.g.
+    /// CPU WebGPU adapters), which keep stencil clipping because the shader
+    /// only knows the centerline rather than the rasterized pixel offset.
+    hardware_line_outline: bool,
     /// The fill of the bucket's triangles, if it has any.
     fill: Option<FillDraw>,
     /// The outline of the bucket's lines, if the layer outlines and the
@@ -336,9 +340,16 @@ impl TileBuilder<'_> {
         let do_outline = *evaluated.fill_antialias.uniform() && (!self.pattern || self.outline_is_fill_color);
         // The outlines fade at their edges, so they blend.
         let color_mode = ColorMode::alpha_blended();
-        let fill_shader = res.shader_key(self.fill_program, uniforms, self.projection_variant);
-        let outline_shader =
-            do_outline.then(|| res.shader_key(self.outline_program, uniforms, self.projection_variant));
+        let hardware_line_outline = self.pulled_indexes.is_none() && self.outline_quad.is_none();
+        let default_tile_clip = res.caps().shader_tile_clip && !self.projection_variant.is_globe();
+        let fill_shader = {
+            let key = res.shader_key(self.fill_program, uniforms, self.projection_variant);
+            if default_tile_clip { key.with_define("TILE_CLIP") } else { key }
+        };
+        let outline_shader = do_outline.then(|| {
+            let key = res.shader_key(self.outline_program, uniforms, self.projection_variant);
+            if default_tile_clip && !hardware_line_outline { key.with_define("TILE_CLIP") } else { key }
+        });
 
         let uniform_paint = uniforms.contains("color") && uniforms.contains("opacity");
         let opaque = self.opaque && uniform_paint;
@@ -457,6 +468,7 @@ impl TileBuilder<'_> {
             pattern: self.pattern,
             uniform_paint,
             opaque,
+            hardware_line_outline,
             fill,
             outline,
         })
@@ -707,6 +719,11 @@ impl Layer for RenderFillLayer {
     ) {
         let layer_id = cx.base.style.base().id.as_str();
         let layer = &*cx.values.evaluated;
+        let tile_clip = cx.res.caps().shader_tile_clip
+            && !cx.frame.is_drape()
+            && !cx.frame.view.is_globe()
+            && !cx.frame.terrain
+            && crate::layers::tiles_are_disjoint(render_tiles.iter().map(|tile| tile.draw_id().to_unwrapped()));
         for &tile in render_tiles {
             let tile_id = tile.draw_id();
             let Some(render_data) = tile.data_for_pass(RenderPass::TRANSLUCENT) else {
@@ -770,11 +787,15 @@ impl Layer for RenderFillLayer {
                 binders,
                 pattern: cached.pattern,
             };
-            let tile_draws = [(&cached.fill, false, cached.opaque), (&cached.outline, true, false)];
-            for (draw, outline, opaque) in tile_draws {
+            let tile_draws = [
+                (&cached.fill, false, cached.opaque, tile_clip),
+                (&cached.outline, true, false, tile_clip && !cached.hardware_line_outline),
+            ];
+            for (draw, outline, opaque, draw_tile_clip) in tile_draws {
                 let Some(draw) = draw else {
                     continue;
                 };
+                draw.mesh.set_shader_define(&mut cx.res, "TILE_CLIP", draw_tile_clip);
                 let Some((blocks, projection)) = uniforms.build(draw, outline, cx.frame, &cx.res) else {
                     continue;
                 };
@@ -783,7 +804,7 @@ impl Layer for RenderFillLayer {
                     order: draw.mesh.seq(),
                     opaque,
                     depth: Depth::Layer { sub_layer: draw.sub_layer, mask: draw.depth },
-                    clip: true,
+                    clip: !draw_tile_clip,
                 };
                 if let Some(atlases) = &draw.atlases {
                     atlases.bind(&draw.mesh, &mut cx.res, cx.frame);
@@ -904,7 +925,14 @@ mod tests {
         };
         let depth = super::fill_depth(opaque);
         let fill = FillDraw::new(res, shader, fill_color_mode(opaque), 1, depth, geometry, None);
-        FillTile { pattern: false, uniform_paint, opaque, fill: Some(fill), outline: None }
+        FillTile {
+            pattern: false,
+            uniform_paint,
+            opaque,
+            hardware_line_outline: false,
+            fill: Some(fill),
+            outline: None,
+        }
     }
 
     // A tile's fill keeps drawing as the layer's values say from frame to

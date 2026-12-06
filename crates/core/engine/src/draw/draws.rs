@@ -140,6 +140,13 @@ impl LayerFrame<'_> {
         self.collision_shapes
     }
 
+    /// Whether the frame draws into an offscreen terrain drape rather than the
+    /// map target itself.
+    #[must_use]
+    pub fn is_drape(&self) -> bool {
+        matches!(self.into, DrawsInto::Drape { .. })
+    }
+
     /// Whether the frame is a drape whose shading the terrain's surface
     /// adds: a hillshade draws its slopes there, unlit.
     #[must_use]

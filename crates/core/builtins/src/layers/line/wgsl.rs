@@ -38,6 +38,10 @@ struct VertexOutput {
     @location(8) v_lineprogress: f32,
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(9) v_tile_clip: vec4<f32>,
+#endif
 #endif
 #ifndef HAS_UNIFORM_u_dasharray
     @location(10) @interpolate(flat) v_dash_width: f32,
@@ -117,7 +121,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / drawable.ratio, 0.0, 0.0);
-    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
+    let projected_offset = drawable.matrix * vec4<f32>(offset2 / drawable.ratio, 0.0, 0.0);
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos, 0.0, 1.0) + projected_offset + projected_extrude, projectionVector[globalIndex.value]);
+#ifdef TILE_CLIP
+    let d = (offset2 + dist) / drawable.ratio + projectionVector[globalIndex.value].translate;
+    out.v_tile_clip = vec4<f32>(pos.x + d.x, (8192.0 - pos.x) - d.x, pos.y + d.y, (8192.0 - pos.y) - d.y);
+#endif
 #endif
 
     // Calculate gamma scale
@@ -181,6 +190,10 @@ struct FragmentInput {
     @location(8) v_lineprogress: f32,
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(9) v_tile_clip: vec4<f32>,
+#endif
 #endif
 #ifndef HAS_UNIFORM_u_dasharray
     @location(10) @interpolate(flat) v_dash_width: f32,
@@ -234,6 +247,18 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // The gradient ramp is stored in a texture indexed by the ratio along the entire line
     let color = textureSample(image, image_sampler, vec2<f32>(in.v_lineprogress, 0.5));
 
+#ifndef PROJECTION_GLOBE
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.v_tile_clip) * 0.01;
+    if (in.v_tile_clip.x < -tile_clip_eps.x || in.v_tile_clip.y <= tile_clip_eps.y
+        || in.v_tile_clip.z < -tile_clip_eps.z || in.v_tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
+#endif
     return color * (alpha * opacity * sdf_alpha);
 }
 ",
@@ -262,6 +287,10 @@ struct VertexOutput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(6) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(6) v_tile_clip: vec4<f32>,
+#endif
 #endif
 };
 
@@ -328,7 +357,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / drawable.ratio, 0.0, 0.0);
-    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
+    let projected_offset = drawable.matrix * vec4<f32>(offset2 / drawable.ratio, 0.0, 0.0);
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos, 0.0, 1.0) + projected_offset + projected_extrude, projectionVector[globalIndex.value]);
+#ifdef TILE_CLIP
+    let d = (offset2 + dist) / drawable.ratio + projectionVector[globalIndex.value].translate;
+    out.v_tile_clip = vec4<f32>(pos.x + d.x, (8192.0 - pos.x) - d.x, pos.y + d.y, (8192.0 - pos.y) - d.y);
+#endif
 #endif
 
     // Calculate gamma scale
@@ -363,6 +397,10 @@ struct FragmentInput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(6) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(6) v_tile_clip: vec4<f32>,
+#endif
 #endif
 };
 
@@ -395,6 +433,18 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // Sample gradient texture
     let color = textureSample(image, image_sampler, vec2<f32>(in.v_lineprogress, 0.5));
 
+#ifndef PROJECTION_GLOBE
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.v_tile_clip) * 0.01;
+    if (in.v_tile_clip.x < -tile_clip_eps.x || in.v_tile_clip.y <= tile_clip_eps.y
+        || in.v_tile_clip.z < -tile_clip_eps.z || in.v_tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
+#endif
     return color * (alpha * opacity);
 }
 ",
@@ -432,6 +482,10 @@ struct VertexOutput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(9) v_tile_clip: vec4<f32>,
+#endif
 #endif
 };
 
@@ -503,7 +557,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / ratio, 0.0, 0.0);
-    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
+    let projected_offset = drawable.matrix * vec4<f32>(offset2 / ratio, 0.0, 0.0);
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos, 0.0, 1.0) + projected_offset + projected_extrude, projectionVector[globalIndex.value]);
+#ifdef TILE_CLIP
+    let d = (offset2 + dist) / ratio + projectionVector[globalIndex.value].translate;
+    out.v_tile_clip = vec4<f32>(pos.x + d.x, (8192.0 - pos.x) - d.x, pos.y + d.y, (8192.0 - pos.y) - d.y);
+#endif
 #endif
 
     let extrude_length_without_perspective = length(dist);
@@ -547,6 +606,10 @@ struct FragmentInput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(9) v_tile_clip: vec4<f32>,
+#endif
 #endif
 };
 
@@ -636,6 +699,18 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
 
     let pattern_color = mix(color_a, color_b, tileProps.fade);
 
+#ifndef PROJECTION_GLOBE
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.v_tile_clip) * 0.01;
+    if (in.v_tile_clip.x < -tile_clip_eps.x || in.v_tile_clip.y <= tile_clip_eps.y
+        || in.v_tile_clip.z < -tile_clip_eps.z || in.v_tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
+#endif
     return pattern_color * (alpha * opacity);
 }
 ",
@@ -671,6 +746,10 @@ struct VertexOutput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(9) v_tile_clip: vec4<f32>,
+#endif
 #endif
 #ifndef HAS_UNIFORM_u_dasharray
     @location(10) @interpolate(flat) v_dash_width: f32,
@@ -752,7 +831,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / drawable.ratio, 0.0, 0.0);
-    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
+    let projected_offset = drawable.matrix * vec4<f32>(offset2 / drawable.ratio, 0.0, 0.0);
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos, 0.0, 1.0) + projected_offset + projected_extrude, projectionVector[globalIndex.value]);
+#ifdef TILE_CLIP
+    let d = (offset2 + dist) / drawable.ratio + projectionVector[globalIndex.value].translate;
+    out.v_tile_clip = vec4<f32>(pos.x + d.x, (8192.0 - pos.x) - d.x, pos.y + d.y, (8192.0 - pos.y) - d.y);
+#endif
 #endif
 
     // Calculate gamma scale
@@ -817,6 +901,10 @@ struct FragmentInput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(9) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(9) v_tile_clip: vec4<f32>,
+#endif
 #endif
 #ifndef HAS_UNIFORM_u_dasharray
     @location(10) @interpolate(flat) v_dash_width: f32,
@@ -872,6 +960,18 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     // Calculate SDF alpha
     let sdf_alpha = smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
+#ifndef PROJECTION_GLOBE
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.v_tile_clip) * 0.01;
+    if (in.v_tile_clip.x < -tile_clip_eps.x || in.v_tile_clip.y <= tile_clip_eps.y
+        || in.v_tile_clip.z < -tile_clip_eps.z || in.v_tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
+#endif
     return color * (alpha * opacity * sdf_alpha);
 }
 ",
@@ -902,6 +1002,10 @@ struct VertexOutput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(6) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(6) v_tile_clip: vec4<f32>,
+#endif
 #endif
 };
 
@@ -967,7 +1071,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let projected_extrude = base - projected_no_extrude;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / ratio, 0.0, 0.0);
-    let base = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
+    let projected_offset = drawable.matrix * vec4<f32>(offset2 / ratio, 0.0, 0.0);
+    let base = applyLayerDepth(drawable.matrix * vec4<f32>(pos, 0.0, 1.0) + projected_offset + projected_extrude, projectionVector[globalIndex.value]);
+#ifdef TILE_CLIP
+    let d = (offset2 + dist) / ratio + projectionVector[globalIndex.value].translate;
+    out.v_tile_clip = vec4<f32>(pos.x + d.x, (8192.0 - pos.x) - d.x, pos.y + d.y, (8192.0 - pos.y) - d.y);
+#endif
 #endif
     let inv_w = 1.0 / base.w;
 
@@ -1006,6 +1115,10 @@ struct FragmentInput {
 #endif
 #ifdef PROJECTION_GLOBE
     @location(6) v_tile_x: f32,
+#else
+#ifdef TILE_CLIP
+    @location(6) v_tile_clip: vec4<f32>,
+#endif
 #endif
 };
 
@@ -1015,6 +1128,17 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     if (clippedAtAntimeridian(in.v_tile_x)) {
         discard;
     }
+#else
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.v_tile_clip) * 0.01;
+    if (in.v_tile_clip.x < -tile_clip_eps.x || in.v_tile_clip.y <= tile_clip_eps.y
+        || in.v_tile_clip.z < -tile_clip_eps.z || in.v_tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
 #endif
 #ifdef HAS_UNIFORM_u_color
     let color = props.color;

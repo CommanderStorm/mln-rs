@@ -314,6 +314,11 @@ impl Layer for RenderLineLayer {
         out.main().composite(Composite::of(*paint.line_layer_opacity.uniform(), *paint.line_layer_blend.uniform()));
 
         let render_pass = render_pass(cx.values);
+        let tile_clip = cx.res.caps().shader_tile_clip
+            && !cx.frame.is_drape()
+            && !cx.frame.view.is_globe()
+            && !cx.frame.terrain
+            && crate::layers::tiles_are_disjoint(render_tiles.iter().map(|tile| tile.draw_id().to_unwrapped()));
         for tile in render_tiles {
             let tile_id = tile.draw_id();
 
@@ -330,6 +335,7 @@ impl Layer for RenderLineLayer {
                 continue;
             };
             let res = &mut cx.res;
+            cached.mesh.set_shader_define(res, "TILE_CLIP", tile_clip);
             refresh_paint_attributes(&cached.mesh, res, changes, |res| {
                 let buffer = &binders.interleaved_vertex_buffer;
                 let paint = paint_vertices(res, render_data.geometry(), buffer, binders.depends_on_feature_state());
@@ -341,7 +347,7 @@ impl Layer for RenderLineLayer {
                 let draw = Draw {
                     order: cached.mesh.seq(),
                     opaque: cached.pass & RenderPass::OPAQUE != RenderPass::NONE,
-                    clip: true,
+                    clip: !tile_clip,
                     ..Draw::DEFAULT
                 };
                 if let Some(atlases) = &cached.atlases {
@@ -495,7 +501,14 @@ impl RenderLineLayer {
         } else {
             (LineType::Simple, &programs::LINE)
         };
-        let shader = res.shader_key(program, paint.uniforms, cx.base.projection_variant);
+        let shader = {
+            let key = res.shader_key(program, paint.uniforms, cx.base.projection_variant);
+            if res.caps().shader_tile_clip && !cx.base.projection_variant.is_globe() {
+                key.with_define("TILE_CLIP")
+            } else {
+                key
+            }
+        };
         if let Some(atlases) = &atlases {
             // A pattern binds the atlas's texture and no other.
             textures = atlases.textures(&shader);

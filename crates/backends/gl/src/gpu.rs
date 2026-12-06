@@ -664,6 +664,7 @@ impl GlGpu {
                 cpu_rasterizer: renderer.contains("llvmpipe") || renderer.contains("softpipe"),
                 max_line_width,
                 binds_vertex_buffers: false,
+                shader_tile_clip: false,
             };
             (caps, max_anisotropy, line_widths[0].min(1.0)..=max_line_width, renderer, invalidates)
         };

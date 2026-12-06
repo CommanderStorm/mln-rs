@@ -52,6 +52,9 @@ struct VertexOutput {
 #ifndef HAS_UNIFORM_u_opacity
     @location(6) opacity: f32,
 #endif
+#ifdef TILE_CLIP
+    @location(7) tile_clip: vec4<f32>,
+#endif
 };
 
 @vertex
@@ -99,11 +102,16 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
 #endif
-    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    let clip = projectTileWithPoles(pos, pos, projection);
     let invW = 1.0 / clip.w;
     let ndcXY = clip.xy * invW;
 
     out.position = clip;
+#ifdef TILE_CLIP
+    let t = projection.translate;
+    out.tile_clip = vec4<f32>(pos.x + t.x, (8192.0 - pos.x) - t.x, pos.y + t.y, (8192.0 - pos.y) - t.y);
+#endif
     out.v_pos_a = get_pattern_pos(
         drawable.pixel_coord_upper,
         drawable.pixel_coord_lower,
@@ -155,6 +163,9 @@ struct FragmentInput {
 #endif
 #ifndef HAS_UNIFORM_u_opacity
     @location(6) opacity: f32,
+#endif
+#ifdef TILE_CLIP
+    @location(7) tile_clip: vec4<f32>,
 #endif
 };
 
@@ -213,16 +224,29 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let dist = length(in.v_pos - in.position.xy);
     let alpha = 1.0 - smoothstep(0.0, 1.0, dist);
 
+    var out_color: vec4<f32>;
     if (tileProps.sdf > 0.5) {
         let sdf_edge = (256.0 - 64.0) / 256.0;
         let sdf_gamma_a = max(fwidth(color_a.a) * 0.5, 1.0 / 255.0 / 16.0);
         let sdf_gamma_b = max(fwidth(color_b.a) * 0.5, 1.0 / 255.0 / 16.0);
         let sdf_alpha_a = smoothstep(sdf_edge - sdf_gamma_a, sdf_edge + sdf_gamma_a, color_a.a);
         let sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color_b.a);
-        return mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade) * alpha * opacity;
+        out_color = mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade) * alpha * opacity;
+    } else {
+        // The outline fades over a pixel from the line, as in the GLSL shaders.
+        out_color = mix(color_a, color_b, props.fade) * alpha * opacity;
     }
-    // The outline fades over a pixel from the line, as in the GLSL shaders.
-    return mix(color_a, color_b, props.fade) * alpha * opacity;
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.tile_clip) * 0.01;
+    if (in.tile_clip.x < -tile_clip_eps.x || in.tile_clip.y <= tile_clip_eps.y
+        || in.tile_clip.z < -tile_clip_eps.z || in.tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
+    return out_color;
 }
 ",
     ),
@@ -242,6 +266,9 @@ struct VertexOutput {
     @location(1) opacity: f32,
 #endif
     @location(2) pos: vec2<f32>,
+#ifdef TILE_CLIP
+    @location(3) tile_clip: vec4<f32>,
+#endif
 };
 
 @vertex
@@ -255,11 +282,16 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
 #endif
-    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    let clip = projectTileWithPoles(pos, pos, projection);
     let invW = 1.0 / clip.w;
     let ndcXY = clip.xy * invW;
     out.position = clip;
     out.pos = (ndcXY * vec2<f32>(1.0, -1.0) + vec2<f32>(1.0)) * 0.5 * paintParams.world_size;
+#ifdef TILE_CLIP
+    let t = projection.translate;
+    out.tile_clip = vec4<f32>(pos.x + t.x, (8192.0 - pos.x) - t.x, pos.y + t.y, (8192.0 - pos.y) - t.y);
+#endif
 
 #ifndef HAS_UNIFORM_u_outline_color
     out.color = unpack_mix_color(in.outline_color, drawable.outline_color_t);
@@ -283,10 +315,23 @@ struct FragmentInput {
     @location(1) opacity: f32,
 #endif
     @location(2) pos: vec2<f32>,
+#ifdef TILE_CLIP
+    @location(3) tile_clip: vec4<f32>,
+#endif
 };
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.tile_clip) * 0.01;
+    if (in.tile_clip.x < -tile_clip_eps.x || in.tile_clip.y <= tile_clip_eps.y
+        || in.tile_clip.z < -tile_clip_eps.z || in.tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
     var color: vec4<f32>;
 #ifdef HAS_UNIFORM_u_outline_color
     color = props.outline_color;
@@ -331,6 +376,9 @@ struct VertexOutput {
 #endif
 #ifndef HAS_UNIFORM_u_opacity
     @location(5) opacity: f32,
+#endif
+#ifdef TILE_CLIP
+    @location(6) tile_clip: vec4<f32>,
 #endif
 };
 
@@ -379,8 +427,13 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
 #endif
-    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    let clip = projectTileWithPoles(pos, pos, projection);
     out.position = clip;
+#ifdef TILE_CLIP
+    let t = projection.translate;
+    out.tile_clip = vec4<f32>(pos.x + t.x, (8192.0 - pos.x) - t.x, pos.y + t.y, (8192.0 - pos.y) - t.y);
+#endif
     out.v_pos_a = get_pattern_pos(
         drawable.pixel_coord_upper,
         drawable.pixel_coord_lower,
@@ -428,6 +481,9 @@ struct FragmentInput {
 #endif
 #ifndef HAS_UNIFORM_u_opacity
     @location(5) opacity: f32,
+#endif
+#ifdef TILE_CLIP
+    @location(6) tile_clip: vec4<f32>,
 #endif
 };
 
@@ -483,15 +539,28 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
         in.color;
 #endif
 
+    var out_color: vec4<f32>;
     if (tileProps.sdf > 0.5) {
         let sdf_edge = (256.0 - 64.0) / 256.0;
         let sdf_gamma_a = max(fwidth(color_a.a) * 0.5, 1.0 / 255.0 / 16.0);
         let sdf_gamma_b = max(fwidth(color_b.a) * 0.5, 1.0 / 255.0 / 16.0);
         let sdf_alpha_a = smoothstep(sdf_edge - sdf_gamma_a, sdf_edge + sdf_gamma_a, color_a.a);
         let sdf_alpha_b = smoothstep(sdf_edge - sdf_gamma_b, sdf_edge + sdf_gamma_b, color_b.a);
-        return mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade) * opacity;
+        out_color = mix(color * sdf_alpha_a, color * sdf_alpha_b, props.fade) * opacity;
+    } else {
+        out_color = mix(color_a, color_b, props.fade) * opacity;
     }
-    return mix(color_a, color_b, props.fade) * opacity;
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.tile_clip) * 0.01;
+    if (in.tile_clip.x < -tile_clip_eps.x || in.tile_clip.y <= tile_clip_eps.y
+        || in.tile_clip.z < -tile_clip_eps.z || in.tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
+    return out_color;
 }
 ",
     ),
@@ -510,6 +579,9 @@ struct VertexOutput {
 #ifndef HAS_UNIFORM_u_opacity
     @location(1) opacity: f32,
 #endif
+#ifdef TILE_CLIP
+    @location(2) tile_clip: vec4<f32>,
+#endif
 };
 
 @vertex
@@ -523,8 +595,13 @@ fn main(in: VertexInput) -> VertexOutput {
 #else
     let pos = round_corner(vec2<f32>(f32(in.pos.x), f32(in.pos.y)), in.arc, drawable.corner_distance);
 #endif
-    let clip = projectTileWithPoles(pos, pos, projectionVector[globalIndex.value]);
+    let projection = projectionVector[globalIndex.value];
+    let clip = projectTileWithPoles(pos, pos, projection);
     out.position = clip;
+#ifdef TILE_CLIP
+    let t = projection.translate;
+    out.tile_clip = vec4<f32>(pos.x + t.x, (8192.0 - pos.x) - t.x, pos.y + t.y, (8192.0 - pos.y) - t.y);
+#endif
 
 #ifndef HAS_UNIFORM_u_color
     out.color = unpack_mix_color(in.color, drawable.color_t);
@@ -547,10 +624,23 @@ struct FragmentInput {
 #ifndef HAS_UNIFORM_u_opacity
     @location(1) opacity: f32,
 #endif
+#ifdef TILE_CLIP
+    @location(2) tile_clip: vec4<f32>,
+#endif
 };
 
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
+#ifdef TILE_CLIP
+    // Shift the half-open tile box [0, 8192) by 0.01 px via fwidth so pixel
+    // centers on a tile seam land on the right/bottom tile rather than both
+    // tiles discarding on f32 interpolation noise.
+    let tile_clip_eps = fwidth(in.tile_clip) * 0.01;
+    if (in.tile_clip.x < -tile_clip_eps.x || in.tile_clip.y <= tile_clip_eps.y
+        || in.tile_clip.z < -tile_clip_eps.z || in.tile_clip.w <= tile_clip_eps.w) {
+        discard;
+    }
+#endif
     var color: vec4<f32>;
 #ifdef HAS_UNIFORM_u_color
     color = props.color;
@@ -585,6 +675,9 @@ struct OutlineCorner {
     // far along the segment that is, from 0 at its start to 1 at its end.
     pos: vec2<f32>,
     t: f32,
+#ifdef TILE_CLIP
+    tile_clip: vec4<f32>,
+#endif
 };
 
 // A corner of the quad that draws the segment from `start` to `end`, of
@@ -592,7 +685,14 @@ struct OutlineCorner {
 // axis (vertically when it runs more across the screen than down it), from
 // one end to the other, with the attributes of its end as a wide line's
 // fragments get them.
-fn outline_corner(start: vec4<f32>, end: vec4<f32>, corner: vec2<i32>) -> OutlineCorner {
+fn outline_corner(
+    start: vec4<f32>,
+    end: vec4<f32>,
+    start_tile: vec2<f32>,
+    end_tile: vec2<f32>,
+    corner: vec2<i32>,
+    projection: ProjectionUBO,
+) -> OutlineCorner {
     var out: OutlineCorner;
     // The part of the segment in front of the camera, which the GPU clips
     // further: its ends have to be on screen to widen it.
@@ -625,9 +725,35 @@ fn outline_corner(start: vec4<f32>, end: vec4<f32>, corner: vec2<i32>) -> Outlin
 
     let at_end = corner.x != 0;
     let clip = select(a, b, at_end);
-    out.position = clip + vec4<f32>(offset * vec2<f32>(2.0, -2.0) / world * clip.w, 0.0, 0.0);
+    let d_ndc = offset * vec2<f32>(2.0, -2.0) / world;
+    out.position = clip + vec4<f32>(d_ndc * clip.w, 0.0, 0.0);
     out.pos = select(sa, sb, at_end);
     out.t = select(ta, tb, at_end);
+#ifdef TILE_CLIP
+    let rhs = d_ndc * clip.w;
+    let ndc_corner = out.position.xy / clip.w;
+    let j0 = projection.matrix[0].xy - ndc_corner * projection.matrix[0].w;
+    let j1 = projection.matrix[1].xy - ndc_corner * projection.matrix[1].w;
+    let det = j0.x * j1.y - j0.y * j1.x;
+    let d_tile = select(
+        vec2<f32>(0.0),
+        vec2<f32>(j1.y * rhs.x - j1.x * rhs.y, -j0.y * rhs.x + j0.x * rhs.y) / det,
+        abs(det) > 1e-20,
+    );
+    let base = mix(start_tile, end_tile, out.t);
+    let pos_corner = base + d_tile;
+    let projected_w = projection.matrix[0].w * pos_corner.x
+        + projection.matrix[1].w * pos_corner.y
+        + projection.matrix[3].w;
+    let w_ratio = select(1.0, clip.w / projected_w, projected_w > 1e-6);
+    let delta = d_tile + projection.translate;
+    out.tile_clip = vec4<f32>(
+        base.x + delta.x,
+        (8192.0 - base.x) - delta.x,
+        base.y + delta.y,
+        (8192.0 - base.y) - delta.y,
+    ) * w_ratio;
+#endif
     return out;
 }
 "#
@@ -647,6 +773,9 @@ struct VertexOutput {
     @location(1) opacity: f32,
 #endif
     @location(2) pos: vec2<f32>,
+#ifdef TILE_CLIP
+    @location(3) tile_clip: vec4<f32>,
+#endif
 };
 "#
     };
@@ -678,9 +807,12 @@ fn main(in: VertexInput) -> VertexOutput {
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
 #endif
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
-                                projectTileWithPoles(end, end, projection), in.pos);
+                                projectTileWithPoles(end, end, projection), start, end, in.pos, projection);
     out.position = corner.position;
     out.pos = corner.pos;
+#ifdef TILE_CLIP
+    out.tile_clip = corner.tile_clip;
+#endif
 
 #ifndef HAS_UNIFORM_u_outline_color
     out.color = unpack_mix_color(in.outline_color, drawable.outline_color_t);
@@ -725,9 +857,14 @@ fn main(@builtin(vertex_index) vertex_index: u32, @builtin(instance_index) insta
     let end = tile_position(outlineEnds[segment]);
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
                                 projectTileWithPoles(end, end, projection),
-                                vec2<i32>(i32(quad_corner >> 1u), i32(quad_corner & 1u)));
+                                start, end,
+                                vec2<i32>(i32(quad_corner >> 1u), i32(quad_corner & 1u)),
+                                projection);
     out.position = corner.position;
     out.pos = corner.pos;
+#ifdef TILE_CLIP
+    out.tile_clip = corner.tile_clip;
+#endif
 
     // The segment's paint values are its start's.
     let paint_layout = drawable.paint_layout;
@@ -773,6 +910,9 @@ struct VertexOutput {
 #endif
 #ifndef HAS_UNIFORM_u_opacity
     @location(6) opacity: f32,
+#endif
+#ifdef TILE_CLIP
+    @location(7) tile_clip: vec4<f32>,
 #endif
 };
 "#,
@@ -822,7 +962,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let end = round_corner(vec2<f32>(in.outline_end), in.outline_end_arc, drawable.corner_distance);
 #endif
     let corner = outline_corner(projectTileWithPoles(start, start, projection),
-                                projectTileWithPoles(end, end, projection), in.pos);
+                                projectTileWithPoles(end, end, projection), start, end, in.pos, projection);
     let pos = mix(start, end, corner.t);
 
     out.position = corner.position;
@@ -831,6 +971,9 @@ fn main(in: VertexInput) -> VertexOutput {
     out.v_pos_b = get_pattern_pos(drawable.pixel_coord_upper, drawable.pixel_coord_lower,
                                   props.to_scale * display_size_b, drawable.tile_ratio, pos);
     out.v_pos = corner.pos;
+#ifdef TILE_CLIP
+    out.tile_clip = corner.tile_clip;
+#endif
 #ifndef HAS_UNIFORM_u_color
     out.color = unpack_mix_color(in.color, drawable.color_t);
 #endif

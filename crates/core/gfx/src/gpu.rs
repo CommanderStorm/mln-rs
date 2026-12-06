@@ -94,6 +94,13 @@ pub struct Caps {
     /// of fill extrusions there as quads whose vertex shader reads the
     /// bucket's vertices by vertex index, rather than as instances.
     pub binds_vertex_buffers: bool,
+    /// Whether flat 2D fill and line layers clip disjoint tiles in their
+    /// fragment shader rather than against per-tile stencil masks. WebGPU sets
+    /// this so consecutive tile draws share stencil state and can be recorded
+    /// into `RenderBundle`s (`GPURenderBundleEncoder` cannot change stencil
+    /// reference values); native backends and OpenGL/WebGL keep hardware
+    /// stencil clipping so TBDR GPUs retain full early-Z/HSR.
+    pub shader_tile_clip: bool,
 }
 
 /// How the renderer clears the stencil of an open pass's depth attachment.

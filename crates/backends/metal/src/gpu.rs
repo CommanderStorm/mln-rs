@@ -426,6 +426,7 @@ impl MetalGpu {
             // The pulled quads draw in segments of their index buffer, past
             // the first from a first instance, which older GPUs don't take.
             binds_vertex_buffers: modern,
+            shader_tile_clip: false,
         };
         MetalGpu {
             device: device.clone(),

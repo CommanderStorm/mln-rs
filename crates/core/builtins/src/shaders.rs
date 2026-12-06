@@ -100,8 +100,9 @@ mod tests {
     use super::*;
 
     /// Defines that are internal to one shading language or graphics API rather
-    /// than shared program variant defines across all backends.
-    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL"];
+    /// than shared program variant defines across all backends. `TILE_CLIP` is
+    /// WGSL-only (`Caps::shader_tile_clip`).
+    const BACKEND_INTERNAL_DEFINES: &[&str] = &["GL_ES", "MLN_GL", "TILE_CLIP"];
 
     /// Extracts every preprocessor symbol tested by `#ifdef`, `#ifndef`,
     /// `#if defined(...)`, or `#elif defined(...)` in `source`, ignoring line

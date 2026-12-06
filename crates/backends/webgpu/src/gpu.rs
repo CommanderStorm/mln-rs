@@ -442,6 +442,7 @@ impl WebGpu {
             cpu_rasterizer: device.adapter_info().device_type == wgpu::DeviceType::Cpu,
             max_line_width: 1.0,
             binds_vertex_buffers: limits.max_storage_buffers_per_shader_stage >= VERTEX_STAGE_STORAGE_BUFFERS,
+            shader_tile_clip: true,
         };
         WebGpu {
             index_table: IndexTable::new(device.device()),

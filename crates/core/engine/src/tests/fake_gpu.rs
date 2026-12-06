@@ -35,6 +35,7 @@ const CAPS: Caps = Caps {
     cpu_rasterizer: false,
     max_line_width: 1.0,
     binds_vertex_buffers: false,
+    shader_tile_clip: false,
 };
 
 #[derive(Default)]
