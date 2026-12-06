@@ -665,6 +665,15 @@ fn resource_options(options: &RuntimeOptions) -> Result<ResourceOptions, Error> 
             .truncate(false)
             .open(cache_path)
             .map_err(|error| Error::invalid_argument(format!("can't open the cache database {path}: {error}")))?;
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(parent) = cache_path
+            .canonicalize()
+            .ok()
+            .and_then(|resolved| resolved.parent().map(Path::to_path_buf))
+            .or_else(|| cache_path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf))
+        {
+            mln_gfx::disk_cache::set_fallback_directory(Some(parent.join("mln-rs-gpu")));
+        }
         resource_options.cache_path = path.to_owned();
     }
     Ok(resource_options)

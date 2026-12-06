@@ -24,6 +24,8 @@ pub mod backend;
 pub mod color_mode;
 pub mod cull_face_mode;
 pub mod depth_mode;
+#[cfg(not(target_family = "wasm"))]
+pub mod disk_cache;
 pub mod draw_mode;
 pub mod error;
 pub mod export;

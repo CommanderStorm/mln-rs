@@ -33,6 +33,8 @@ windows = { workspace = true, features = [
   "Win32_Graphics_Direct3D12",
   "Win32_Graphics_Direct3D_Dxc",
   "Win32_Graphics_DirectComposition",
+  # `CoTaskMemFree`, which frees DXC's commit hash.
+  "Win32_System_Com",
   "Win32_System_Threading",
 ] }
 
@@ -44,6 +46,7 @@ mln_builtins = { package = "mln-rs-builtins", path = "../../core/builtins", feat
   "gpu-conformance",
 ] }
 mln_engine = { package = "mln-rs-engine", path = "../../core/engine" }
+tempfile.workspace = true
 
 [lints]
 workspace = true

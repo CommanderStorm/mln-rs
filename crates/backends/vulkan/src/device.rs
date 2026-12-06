@@ -21,6 +21,7 @@ use mln_gfx::{DepthStencilFormat, DepthStencilFormats, Error, ExportKinds, SyncK
 use parking_lot::Mutex;
 
 use crate::log_target;
+use crate::pipeline_cache::DevicePipelineCache;
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
 
@@ -570,6 +571,9 @@ pub(crate) struct Shared {
     /// The extensions enabled on the device: the library's, or those the
     /// host listed.
     device_extensions: Vec<CString>,
+    /// The pipeline cache shared by every renderer on this device, seeded once
+    /// on first use and destroyed when this device drops.
+    pipeline_cache: DevicePipelineCache,
     /// Whether the library made the device, and destroys it. The library's
     /// instance outlives every device.
     owned: bool,
@@ -584,6 +588,12 @@ unsafe impl Sync for Shared {}
 
 impl Drop for Shared {
     fn drop(&mut self) {
+        // Wait for any running background save, flush unsaved pipelines, and
+        // destroy the shared pipeline cache before destroying an owned
+        // `VkDevice` or returning to a `Device::from_raw` host.
+        // SAFETY: `Shared` is never shared with the background saver thread,
+        // so every `Device` and `VulkanGpu` has already dropped.
+        unsafe { self.pipeline_cache.teardown(&self.device, &self.properties) };
         if !self.owned {
             return;
         }
@@ -726,40 +736,39 @@ impl Device {
         tracing::info!(target: log_target::RENDER, device = %name, "graphics device uses a Vulkan physical device");
         let get_instance_proc_addr = entry.static_fn().get_instance_proc_addr;
         let get_device_proc_addr = instance.fp_v1_0().get_device_proc_addr;
-        Ok(Device {
-            shared: Arc::new(Shared {
-                entry,
-                instance,
-                debug_utils,
-                surface,
-                swapchain,
-                semaphore_fd,
-                memory_fd,
-                drm_format_modifier,
-                android_hardware_buffer,
-                memory_win32,
-                semaphore_win32,
-                metal_objects,
-                #[cfg(windows)]
-                dxgi: OnceLock::new(),
-                export_kinds: OnceLock::new(),
-                depth_export_kinds: OnceLock::new(),
-                physical_device,
-                device,
-                properties,
-                enabled_features,
-                features,
-                queue_family_index,
-                queue,
-                queue_mutex: queue_mutex(queue),
-                get_instance_proc_addr,
-                get_device_proc_addr,
-                instance_extensions: Some(extensions),
-                device_extensions: device_extensions.iter().map(|name| (*name).to_owned()).collect(),
-                owned: true,
-            }),
-            host_lock: None,
-        })
+        let shared = Arc::new(Shared {
+            entry,
+            instance,
+            debug_utils,
+            surface,
+            swapchain,
+            semaphore_fd,
+            memory_fd,
+            drm_format_modifier,
+            android_hardware_buffer,
+            memory_win32,
+            semaphore_win32,
+            metal_objects,
+            #[cfg(windows)]
+            dxgi: OnceLock::new(),
+            export_kinds: OnceLock::new(),
+            depth_export_kinds: OnceLock::new(),
+            physical_device,
+            device,
+            properties,
+            enabled_features,
+            features,
+            queue_family_index,
+            queue,
+            queue_mutex: queue_mutex(queue),
+            get_instance_proc_addr,
+            get_device_proc_addr,
+            instance_extensions: Some(extensions),
+            device_extensions: device_extensions.iter().map(|name| (*name).to_owned()).collect(),
+            pipeline_cache: DevicePipelineCache::new(),
+            owned: true,
+        });
+        Ok(Device { shared, host_lock: None })
     }
 
     /// The library's `VkDevice` on the GPU `selector` names, with the
@@ -1143,40 +1152,39 @@ impl Device {
             sampler_anisotropy: supported.sampler_anisotropy,
             ..Default::default()
         };
-        Ok(Device {
-            shared: Arc::new(Shared {
-                entry,
-                instance,
-                debug_utils: None,
-                surface,
-                swapchain,
-                semaphore_fd,
-                memory_fd,
-                drm_format_modifier,
-                android_hardware_buffer: hardware_buffers,
-                memory_win32,
-                semaphore_win32,
-                metal_objects,
-                #[cfg(windows)]
-                dxgi: OnceLock::new(),
-                export_kinds: OnceLock::new(),
-                depth_export_kinds: OnceLock::new(),
-                physical_device,
-                device: ash_device,
-                properties,
-                enabled_features,
-                features,
-                queue_family_index,
-                queue,
-                queue_mutex: queue_mutex(queue),
-                get_instance_proc_addr,
-                get_device_proc_addr,
-                instance_extensions: None,
-                device_extensions: enabled_extensions,
-                owned: false,
-            }),
-            host_lock: queue_lock.map(LockHold::new),
-        })
+        let shared = Arc::new(Shared {
+            entry,
+            instance,
+            debug_utils: None,
+            surface,
+            swapchain,
+            semaphore_fd,
+            memory_fd,
+            drm_format_modifier,
+            android_hardware_buffer: hardware_buffers,
+            memory_win32,
+            semaphore_win32,
+            metal_objects,
+            #[cfg(windows)]
+            dxgi: OnceLock::new(),
+            export_kinds: OnceLock::new(),
+            depth_export_kinds: OnceLock::new(),
+            physical_device,
+            device: ash_device,
+            properties,
+            enabled_features,
+            features,
+            queue_family_index,
+            queue,
+            queue_mutex: queue_mutex(queue),
+            get_instance_proc_addr,
+            get_device_proc_addr,
+            instance_extensions: None,
+            device_extensions: enabled_extensions,
+            pipeline_cache: DevicePipelineCache::new(),
+            owned: false,
+        });
+        Ok(Device { shared, host_lock: queue_lock.map(LockHold::new) })
     }
 
     /// The library's device `self`, which nothing else holds yet, with the
@@ -1429,6 +1437,22 @@ impl Shared {
 
     pub(crate) fn properties(&self) -> &vk::PhysicalDeviceProperties {
         &self.properties
+    }
+
+    /// The device's shared pipeline cache, created on first use from the
+    /// process's or disk cache's seed.
+    pub(crate) fn pipeline_cache(&self) -> Result<vk::PipelineCache, vk::Result> {
+        self.pipeline_cache.get_or_create(&self.device, &self.properties)
+    }
+
+    pub(crate) fn mark_pipeline_cache_dirty(&self) {
+        self.pipeline_cache.mark_dirty();
+    }
+
+    pub(crate) fn schedule_pipeline_cache_save(&self) {
+        // SAFETY: `Shared::drop` calls `self.pipeline_cache.teardown` before
+        // destroying or releasing `self.device`.
+        unsafe { self.pipeline_cache.schedule_save(&self.device, &self.properties) };
     }
 
     pub(crate) fn enabled_features(&self) -> &vk::PhysicalDeviceFeatures {

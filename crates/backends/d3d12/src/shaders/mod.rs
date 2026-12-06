@@ -8,6 +8,7 @@ pub(crate) mod hlsl;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use mln_gfx::disk_cache::DiskCache;
 use mln_gfx::gpu::{GpuError, ShaderKey};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::source::GlslSource;
@@ -17,9 +18,11 @@ use parking_lot::Mutex;
 
 use self::dxc::Dxc;
 
-/// Compiles programs to DXIL.
+/// Compiles programs to DXIL, which it keeps in the disk cache
+/// (`mln_gfx::disk_cache`) for the next process.
 pub struct ShaderCompiler {
     dxc: Dxc,
+    cache: Option<DiskCache>,
 }
 
 /// A program compiled to DXIL.
@@ -43,7 +46,7 @@ impl ShaderCompiler {
     /// with `GpuError::Unsupported`.
     pub fn new() -> Result<ShaderCompiler, GpuError> {
         let dxc = Dxc::load().map_err(|error| GpuError::Unsupported(format!("DXC: {error}")))?;
-        Ok(ShaderCompiler { dxc })
+        Ok(ShaderCompiler { dxc, cache: DiskCache::open("d3d12") })
     }
 
     /// The program of `key` with its defines, compiled from `source` once a
@@ -74,7 +77,7 @@ impl ShaderCompiler {
     /// as an overlay's, which bind through a root signature of the host's.
     pub fn compile_hlsl(&self, stage: Stage, source: &str, entry_point: &str) -> Result<Vec<u8>, GpuError> {
         let hlsl = hlsl::Hlsl { source: source.to_owned(), entry_point: entry_point.to_owned() };
-        self.dxc.compile(stage, &hlsl).map_err(GpuError::Invalid)
+        self.dxc.compile(stage, &hlsl, self.cache.as_ref()).map_err(GpuError::Invalid)
     }
 
     /// Compiles `program` from `source` with `defines` (`#define` lines).
@@ -102,7 +105,7 @@ impl ShaderCompiler {
                 }
             }
             let hlsl = hlsl::write(stage, &module)?;
-            self.dxc.compile(stage, &hlsl).map_err(|error| format!("{stage:?}: {error}"))
+            self.dxc.compile(stage, &hlsl, self.cache.as_ref()).map_err(|error| format!("{stage:?}: {error}"))
         };
         let vertex = compile(Stage::Vertex)?;
         let fragment = compile(Stage::Fragment)?;

@@ -38,6 +38,12 @@
 //! default; natively, wgpu renders through the same APIs as the others, so
 //! turn it on to share a wgpu device or surface with the map.
 //!
+//! The Vulkan and D3D12 backends keep what they compile, pipelines and DXIL,
+//! in a cache directory of the user's, so that the next process doesn't
+//! compile it again. [`mln_gfx::disk_cache::set_directory`] moves the
+//! directory or turns the cache off; Android and `OpenHarmony` have none
+//! until the app sets one.
+//!
 //! The `sqlite-cache` feature, on by default, gives a native runtime its cache
 //! database: the ambient cache, offline regions and `mbtiles://` sources.
 //! An app links one `sqlite3`, so with this feature the app's own `rusqlite`,

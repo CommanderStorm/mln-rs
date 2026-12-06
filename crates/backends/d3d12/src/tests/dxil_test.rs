@@ -13,7 +13,9 @@ fn programs() -> impl Iterator<Item = (&'static Program, &'static GlslSource)> {
 /// The first bytes of a DXIL container.
 const DXIL_MAGIC: &[u8] = b"DXBC";
 
+/// A compiler without the disk cache, so that every program compiles.
 fn compiler() -> ShaderCompiler {
+    mln_gfx::disk_cache::set_directory(None);
     ShaderCompiler::new().unwrap_or_else(|error| panic!("{error}: put DXC's dxcompiler.dll on the DLL search path"))
 }
 
@@ -56,4 +58,32 @@ fn only_the_pulled_and_sdf_symbol_programs_read_the_draw_offsets() {
             assert_eq!(compiled.reads_draw_offsets, reads, "{} ({})", program.name, variant.name);
         }
     }
+}
+
+// What a compiler compiles is in the disk cache, which the compilers of the
+// next process load the same DXIL from, and a damaged entry compiles again.
+#[test]
+fn dxil_is_kept_in_the_disk_cache() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    mln_gfx::disk_cache::set_directory(Some(dir.path().to_owned()));
+    let source = "float4 main(uint id : SV_VertexID) : SV_Position { return float4(id, 0, 0, 1); }";
+    let compile = || {
+        ShaderCompiler::new()
+            .and_then(|compiler| compiler.compile_hlsl(mln_glsl::Stage::Vertex, source, "main"))
+            .expect("the DXIL")
+    };
+    let entries = || -> Vec<_> {
+        std::fs::read_dir(dir.path().join("d3d12"))
+            .expect("the cache's directory")
+            .map(|entry| entry.expect("an entry").path())
+            .collect()
+    };
+    let compiled = compile();
+    assert!(compiled.starts_with(DXIL_MAGIC));
+    let [entry] = &entries()[..] else { panic!("one entry: {:?}", entries()) };
+    assert_eq!(compile(), compiled, "loaded");
+
+    std::fs::write(entry, b"damaged").expect("the damaged entry");
+    assert_eq!(compile(), compiled, "compiled again");
+    assert_ne!(std::fs::read(entry).expect("the entry"), b"damaged");
 }

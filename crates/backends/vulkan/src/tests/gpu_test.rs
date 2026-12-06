@@ -22,6 +22,37 @@ fn the_backend_passes_the_conformance_checks() {
     assert_checks_pass(&[("wall_quads", wall_quads)], || Some(VulkanGpu::new(&device).expect("VulkanGpu")));
 }
 
+// The pipelines that a device's backends made are in the disk cache once the
+// device drops, for the next process on the GPU to start from.
+#[test]
+fn a_dropped_device_leaves_its_pipelines_in_the_disk_cache() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    mln_gfx::disk_cache::set_directory(Some(dir.path().to_owned()));
+    assert_checks_pass(&[("wall_quads", wall_quads)], || Some(VulkanGpu::new(&device).expect("VulkanGpu")));
+    let properties = *device.shared.properties();
+    drop(device);
+    let data = crate::pipeline_cache::stored(&properties).expect("the pipeline cache's entry");
+    // VkPipelineCacheHeaderVersionOne: its length, its version, the vendor
+    // ID and the device ID.
+    let word = |at: usize| u32::from_le_bytes(data[at..at + 4].try_into().expect("four bytes"));
+    assert_eq!(word(4), vk::PipelineCacheHeaderVersion::ONE.as_raw() as u32);
+    assert_eq!((word(8), word(12)), (properties.vendor_id, properties.device_id));
+}
+
+#[test]
+fn backends_on_one_device_share_their_pipeline_cache() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    let first = VulkanGpu::new(&device).expect("VulkanGpu");
+    let second = VulkanGpu::new(&device).expect("VulkanGpu");
+    assert_ne!(first.pipeline_cache_handle(), vk::PipelineCache::null());
+    assert_eq!(first.pipeline_cache_handle(), second.pipeline_cache_handle());
+}
+
 #[test]
 fn a_backend_rejects_another_backends_ids() {
     let Some(device) = super::device() else {

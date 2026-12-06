@@ -325,8 +325,8 @@ pub struct VulkanGpu {
     caps: Caps,
     set_layouts: [vk::DescriptorSetLayout; DescriptorSetType::COUNT],
     pipeline_layout: vk::PipelineLayout,
-    /// The cache that pipelines are made through, seeded with what the
-    /// last `VulkanGpu` on a GPU of the same pipeline cache UUID left.
+    /// The device's shared pipeline cache (`device::Shared::pipeline_cache`),
+    /// seeded once per device from the process or disk cache.
     pipeline_cache: vk::PipelineCache,
     descriptor_pools: [DescriptorPoolGrowable; DescriptorSetType::COUNT],
     /// The format of `Depth24PlusStencil8` textures.
@@ -604,18 +604,7 @@ impl VulkanGpu {
         gpu.pipeline_layout =
             build_pipeline_layout(device, &gpu.set_layouts, UBO_INDEX_PUSH_CONSTANT_SIZE, "Gpu_PipelineLayout")
                 .map_err(GpuError::Invalid)?;
-        let seed = PIPELINE_CACHES
-            .lock()
-            .get_or_insert_default()
-            .get(&properties.pipeline_cache_uuid)
-            .cloned()
-            .unwrap_or_default();
-        // SAFETY: the driver checks the seed's header, and ignores data
-        // of another GPU or driver.
-        gpu.pipeline_cache = unsafe {
-            gpu.vk().create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(&seed), None)
-        }
-        .map_err(vk_error("the pipeline cache"))?;
+        gpu.pipeline_cache = shared.pipeline_cache().map_err(vk_error("the pipeline cache"))?;
         // SAFETY: the create info is valid for the device.
         gpu.placeholder_sampler = unsafe { gpu.vk().create_sampler(&vk::SamplerCreateInfo::default(), None) }
             .map_err(vk_error("the placeholder sampler"))?;
@@ -639,6 +628,11 @@ impl VulkanGpu {
     /// The device the backend renders on.
     pub(crate) fn device(&self) -> &Device {
         &self.device
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pipeline_cache_handle(&self) -> vk::PipelineCache {
+        self.pipeline_cache
     }
 
     /// The frames that may be in flight.
@@ -1303,6 +1297,7 @@ impl VulkanGpu {
         // the layout and the render pass are this backend's.
         let pipeline = unsafe { self.vk().create_graphics_pipelines(self.pipeline_cache, &[create_info], None) }
             .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
+        self.device.shared.mark_pipeline_cache_dirty();
         self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
         Ok(pipeline)
     }
@@ -1718,6 +1713,9 @@ impl VulkanGpu {
         let serial = self.next_serial;
         self.in_flight.push_back(Submission { serial, fence, command_buffers });
         self.next_serial = serial + 1;
+        // Saved off this thread once no new pipeline has come for a while,
+        // even if nothing is drawn after.
+        self.device.shared.schedule_pipeline_cache_save();
         Ok(())
     }
 
@@ -2750,13 +2748,10 @@ impl Drop for VulkanGpu {
             for fence in self.in_flight.drain(..).map(|submission| submission.fence).chain(self.free_fences.drain(..)) {
                 device.destroy_fence(fence, None);
             }
-            if let Ok(data) = device.get_pipeline_cache_data(self.pipeline_cache) {
-                PIPELINE_CACHES
-                    .lock()
-                    .get_or_insert_default()
-                    .insert(self.device.shared.properties().pipeline_cache_uuid, data);
-            }
-            device.destroy_pipeline_cache(self.pipeline_cache, None);
+            // Schedule a debounced save if pipelines were created without a
+            // following submit; the shared cache itself stays alive on the
+            // device and flushes synchronously once when the device drops.
+            self.device.shared.schedule_pipeline_cache_save();
             for (_, pipeline) in self.pipelines.drain() {
                 device.destroy_pipeline(pipeline.pipeline, None);
             }
@@ -2786,9 +2781,3 @@ impl Drop for VulkanGpu {
         }
     }
 }
-
-/// What each GPU's pipeline cache held when the last `VulkanGpu` on it
-/// dropped, by its pipeline cache UUID: the renderer of each map makes the
-/// same pipelines.
-static PIPELINE_CACHES: parking_lot::Mutex<Option<HashMap<[u8; vk::UUID_SIZE], Vec<u8>>>> =
-    parking_lot::Mutex::new(None);

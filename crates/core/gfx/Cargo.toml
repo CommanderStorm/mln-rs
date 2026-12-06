@@ -26,11 +26,19 @@ raw-window-handle.workspace = true
 slotmap.workspace = true
 thiserror.workspace = true
 
+# The lock of the disk cache's directory (`disk_cache`), which the browser
+# build leaves out.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+parking_lot.workspace = true
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 # `Gpu::write_buffer_from_host`: bytes in a JS array;
 # `Gpu::write_texture_from_bitmap`: a decoded image in an `ImageBitmap`.
 js-sys.workspace = true
 web-sys = { workspace = true, features = ["ImageBitmap"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+tempfile.workspace = true
 
 [features]
 # The shading languages whose text the programs keep

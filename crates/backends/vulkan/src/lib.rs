@@ -33,6 +33,7 @@ mod descriptor_set;
 pub mod device;
 pub mod exported_target;
 mod gpu;
+mod pipeline_cache;
 mod renderer_backend;
 mod shaders;
 mod surface_resource;

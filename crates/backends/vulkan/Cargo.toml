@@ -47,6 +47,7 @@ mln_builtins = { package = "mln-rs-builtins", path = "../../core/builtins", feat
   "gpu-conformance",
 ] }
 mln_engine = { package = "mln-rs-engine", path = "../../core/engine" }
+tempfile.workspace = true
 
 [lints]
 workspace = true

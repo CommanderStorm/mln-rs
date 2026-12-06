@@ -1,18 +1,26 @@
 // DXC, from the `dxcompiler.dll` of the DLL search path, loaded when the
 // first compiler is made, as wgpu loads it. Where `dxil.dll` sits beside it,
 // DXC validates and signs what it compiles.
+//
+// What it compiles is kept in the disk cache (`mln_gfx::disk_cache`), under
+// the versions of the compiler and the validator, the arguments and the
+// source, so that the next process loads it instead.
 
 use std::ffi::c_void;
 
+use mln_gfx::disk_cache::{self, DiskCache};
 use mln_glsl::Stage;
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows::Win32::Graphics::Direct3D::Dxc::{
-    CLSID_DxcCompiler, DXC_ARG_OPTIMIZATION_LEVEL3, DXC_CP_UTF8, DxcBuffer, IDxcBlob, IDxcCompiler3, IDxcResult,
+    CLSID_DxcCompiler, CLSID_DxcValidator, DXC_ARG_OPTIMIZATION_LEVEL3, DXC_CP_UTF8, DxcBuffer, IDxcBlob,
+    IDxcCompiler3, IDxcResult, IDxcValidator, IDxcVersionInfo, IDxcVersionInfo2,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::{GUID, HRESULT, Interface, PCWSTR, s, w};
 
 use super::hlsl::Hlsl;
+use crate::log_target;
 
 /// `DxcCreateInstance`.
 type CreateInstance = unsafe extern "system" fn(*const GUID, *const GUID, *mut *mut c_void) -> HRESULT;
@@ -31,6 +39,9 @@ impl Drop for Library {
 /// A DXC compiler.
 pub(crate) struct Dxc {
     compiler: IDxcCompiler3,
+    /// The versions of the compiler and the validator, which the DXIL
+    /// depends on: the start of the disk cache's keys.
+    versions: Vec<u8>,
     // After `compiler`, which is released first.
     _library: Library,
 }
@@ -53,11 +64,19 @@ impl Dxc {
             .ok()
             .map_err(|error| format!("DxcCreateInstance: {error}"))?;
         let compiler = compiler.ok_or_else(|| "DxcCreateInstance made no compiler".to_owned())?;
-        Ok(Dxc { compiler, _library: library })
+        let mut validator: Option<IDxcValidator> = None;
+        // SAFETY: as above, for the validator, which fails without
+        // `dxil.dll`.
+        let _ = unsafe { create(&CLSID_DxcValidator, &IDxcValidator::IID, (&raw mut validator).cast()) };
+        let mut versions = b"dxc".to_vec();
+        append_version(&mut versions, Some(&compiler));
+        append_version(&mut versions, validator.as_ref());
+        Ok(Dxc { compiler, versions, _library: library })
     }
 
-    /// Compiles a stage's HLSL to DXIL, for shader model 6.0.
-    pub(crate) fn compile(&self, stage: Stage, hlsl: &Hlsl) -> Result<Vec<u8>, String> {
+    /// Compiles a stage's HLSL to DXIL, for shader model 6.0, or loads what
+    /// a compile of the same left in `cache`.
+    pub(crate) fn compile(&self, stage: Stage, hlsl: &Hlsl, cache: Option<&DiskCache>) -> Result<Vec<u8>, String> {
         let entry_point: Vec<u16> = hlsl.entry_point.encode_utf16().chain([0]).collect();
         let profile = match stage {
             Stage::Vertex => w!("vs_6_0"),
@@ -74,9 +93,29 @@ impl Dxc {
             DXC_ARG_OPTIMIZATION_LEVEL3,
             w!("-no-warnings"),
         ];
+        let Some(cache) = cache else { return self.compile_uncached(hlsl, &arguments) };
+        let mut key = self.versions.clone();
+        for argument in arguments {
+            // SAFETY: each argument is a string that ends with a null.
+            for unit in unsafe { argument.as_wide() } {
+                key.extend_from_slice(&unit.to_le_bytes());
+            }
+            key.extend_from_slice(&[0, 0]);
+        }
+        key.extend_from_slice(hlsl.source.as_bytes());
+        let name = disk_cache::entry_name("dxil", &key);
+        if let Some(dxil) = cache.load(&name, &key) {
+            return Ok(dxil);
+        }
+        let dxil = self.compile_uncached(hlsl, &arguments)?;
+        cache.store(&name, &key, &dxil);
+        Ok(dxil)
+    }
+
+    fn compile_uncached(&self, hlsl: &Hlsl, arguments: &[PCWSTR]) -> Result<Vec<u8>, String> {
         let source = DxcBuffer { Ptr: hlsl.source.as_ptr().cast(), Size: hlsl.source.len(), Encoding: DXC_CP_UTF8.0 };
         // SAFETY: the buffer and the arguments outlive the call.
-        let result: IDxcResult = unsafe { self.compiler.Compile(&raw const source, Some(&arguments), None) }
+        let result: IDxcResult = unsafe { self.compiler.Compile(&raw const source, Some(arguments), None) }
             .map_err(|error| format!("DXC: {error}"))?;
         // SAFETY: the result is DXC's, and the blobs it hands out live as
         // long as they are held.
@@ -88,6 +127,37 @@ impl Dxc {
             }
             let object = result.GetResult().map_err(|error| format!("DXC: {error}"))?;
             Ok(bytes(&object).to_vec())
+        }
+    }
+}
+
+/// Appends the version of a DXC object, its commit where it reports one, or
+/// a zero for none.
+fn append_version(key: &mut Vec<u8>, object: Option<&impl Interface>) {
+    let Some(info) = object.and_then(|object| object.cast::<IDxcVersionInfo>().ok()) else {
+        key.push(0);
+        return;
+    };
+    key.push(1);
+    let (mut major, mut minor) = (0, 0);
+    // SAFETY: the pointers are to live integers.
+    if unsafe { info.GetVersion(&raw mut major, &raw mut minor) }.is_err() {
+        tracing::debug!(target: log_target::RENDER, "DXC reports no version");
+    }
+    key.extend_from_slice(&major.to_le_bytes());
+    key.extend_from_slice(&minor.to_le_bytes());
+    let Ok(info) = info.cast::<IDxcVersionInfo2>() else { return };
+    let (mut count, mut hash) = (0, std::ptr::null_mut());
+    // SAFETY: the pointers are to a live integer and a live pointer, which
+    // DXC sets to a string of its allocator's, freed here.
+    unsafe {
+        if info.GetCommitInfo(&raw mut count, &raw mut hash).is_ok() && !hash.is_null() {
+            key.extend_from_slice(&count.to_le_bytes());
+            key.extend_from_slice(std::ffi::CStr::from_ptr(hash).to_bytes());
+            key.push(0);
+        }
+        if !hash.is_null() {
+            CoTaskMemFree(Some(hash.cast_const().cast()));
         }
     }
 }
