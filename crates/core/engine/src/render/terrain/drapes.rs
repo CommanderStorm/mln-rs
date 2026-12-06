@@ -93,9 +93,8 @@ const ZOOM_DRAPE_STEP: f64 = 0.5;
 /// all deferred drapes mid-motion while still refining when motion pauses.
 const ZOOM_SETTLE_DELAY: Duration = Duration::from_millis(100);
 /// Maximum number of staggerable drapes (already-textured stale drapes during
-/// motion/refinement, tile-arrival redraws, and brand-new drapes entering
-/// during motion or backed by a retired ancestor stand-in) to render in one
-/// frame, nearest-tile-first.
+/// motion/refinement, tile-arrival redraws, and brand-new child drapes backed
+/// by a retired ancestor stand-in) to render in one frame, nearest-tile-first.
 const MAX_DRAPES_PER_FRAME: usize = 2;
 /// Maximum number of dropped drape textures kept in the recycle pool while
 /// terrain is actively panning or zooming.
@@ -789,17 +788,12 @@ impl Drapes {
                             drape.stand_in = Some((texture, coords, ancestor_tile));
                             true
                         }
-                    } else if parameters.camera_moving {
-                        // Brand-new tile panning in at the edge during active
-                        // motion: render nearest tiles first up to budget and
-                        // drain far-edge tiles on the next frame.
-                        if budget > 0 {
-                            budget -= 1;
-                            false
-                        } else {
-                            true
-                        }
                     } else {
+                        // A brand-new drape with no retired ancestor stand-in
+                        // (e.g. zooming out to parent tiles or panning onto new
+                        // ground) has nothing to display if deferred, so draw
+                        // it immediately while still counting it against this
+                        // frame's stagger budget.
                         budget = budget.saturating_sub(1);
                         false
                     }
@@ -823,10 +817,10 @@ impl Drapes {
                 let kept = exact || zoom_defer || budget_defer;
                 drape.updated = !kept;
                 let live = !kept || drape.texture.is_some();
-                // Count waiting stand-in and deferred new children in `held`
-                // too so `cap_sizes` stays stable as they drain instead of
-                // shrinking active drapes on later frames.
-                let reserved = live || drape.stand_in.is_some() || drape.budget_deferred;
+                // Count waiting stand-in children in `held` too so `cap_sizes`
+                // stays stable as they drain instead of shrinking active drapes
+                // on later frames.
+                let reserved = live || drape.stand_in.is_some();
                 if drape.key.lit {
                     tile_live_lit += usize::from(live);
                     tile_held_lit += usize::from(reserved);

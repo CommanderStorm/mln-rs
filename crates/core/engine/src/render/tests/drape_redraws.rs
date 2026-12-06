@@ -983,33 +983,46 @@ fn new_child_drapes_sample_retired_ancestor_while_rendering_progressively() {
     assert_eq!(0, map.renderer.renderer.terrain().drapes().retired_count());
 }
 
-/// Panning new terrain tiles into view while `camera_moving` is true caps even
-/// ancestorless drapes to 2/frame and drains the rest on subsequent frames.
+/// Brand-new terrain drapes that have no retired ancestor stand-in (such as
+/// parent tiles entering while zooming out rapidly, or new tiles entering on a
+/// fast pan) must draw immediately even when `camera_moving` is true so tiles
+/// never flash blank.
 #[test]
-fn panning_new_tiles_during_motion_staggers_drape_draws() {
+fn brand_new_drapes_without_stand_in_render_immediately_during_motion() {
     let mut map = DrapedMap::new(Tiles::default());
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 0.0).unwrap()),
+        zoom: Some(3.0),
+        ..Default::default()
+    });
+    map.settle();
+    assert_eq!(4, map.textured().len());
+
+    // Fling zoom out across a tile-zoom boundary (z=3 -> z=2): the retired
+    // tiles are children of the new parent tiles, so no ancestor stand-in
+    // exists. All 4 parent drapes must draw on this frame with no blank tiles.
+    map.camera_moving = true;
     map.transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(0.0, 0.0).unwrap()),
         zoom: Some(2.0),
         ..Default::default()
     });
-    map.settle();
+    let (_, repaint_zoom_out, drawn_zoom_out) = map.frame_status();
+    assert_eq!(4, drawn_zoom_out.len(), "all parent drapes draw immediately on zoom out: {drawn_zoom_out:?}");
+    assert_eq!(4, map.textured().len(), "no parent tile left blank");
+    assert!(!repaint_zoom_out);
+    assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
 
-    // Jump to an unrelated longitude (no shared tiles or retired ancestors)
-    // while camera_moving is active: all 4 tiles are brand-new with no ancestor.
-    map.camera_moving = true;
+    // Fast pan at the same zoom onto unrelated tiles during active motion
+    // (no retired ancestor): likewise all 4 draw immediately without flashing blank.
     map.transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(0.0, 180.0).unwrap()),
         zoom: Some(2.0),
         ..Default::default()
     });
-    let (_, repaint1, drawn1) = map.frame_status();
-    assert_eq!(2, drawn1.len(), "caps brand-new drapes during motion to 2: {drawn1:?}");
-    assert!(repaint1, "requests immediate repaint to drain remaining tiles");
-
-    let (_, _, drawn2) = map.frame_status();
-    assert_eq!(2, drawn2.len(), "drains remaining 2 drapes on next frame: {drawn2:?}");
-    assert_eq!(4, (&drawn1 | &drawn2).len());
+    let (_, _, drawn_pan) = map.frame_status();
+    assert_eq!(4, drawn_pan.len(), "all brand-new drapes draw immediately on pan: {drawn_pan:?}");
+    assert_eq!(4, map.textured().len(), "no panned tile left blank");
     assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
 }
 
@@ -1040,55 +1053,34 @@ fn pooled_drape_textures_are_counted_and_released_when_idle() {
     let start = crate::tests::start_time();
     map.time_point = Some(start);
     map.transform.jump_to(&CameraOptions {
-        center: Some(LatLng::new(0.0, 0.0).unwrap()),
+        center: Some(LatLng::new(0.0, 90.0).unwrap()),
         zoom: Some(3.0),
         ..Default::default()
     });
     map.settle();
     assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count());
 
-    // Jump to an unrelated tile neighborhood (without crossing the antimeridian)
-    // while `camera_moving` is true: the 4 old tiles recycle into the pool; 2
-    // are reused immediately and 2 remain pooled.
-    map.camera_moving = true;
-    map.time_point = Some(start + Duration::from_millis(16));
-    map.transform.jump_to(&CameraOptions {
-        center: Some(LatLng::new(0.0, 90.0).unwrap()),
-        zoom: Some(3.0),
-        ..Default::default()
-    });
-    let (_, repaint1, drawn1) = map.frame_status();
-    assert_eq!(2, drawn1.len());
-    assert!(repaint1);
-    assert_eq!(2, map.renderer.renderer.terrain().drapes().pooled_count());
-    let stats1 = map.renderer.renderer.rendering_stats().terrain;
-    assert_eq!(2, stats1.drapes);
-    // 2 active + 2 pooled drapes + depth/stencil.
-    assert_eq!(4 * DRAPE_BYTES + DEPTH_STENCIL_BYTES, stats1.mem_drapes as u64);
-
-    // Next frame drains the remaining 2 tiles using the 2 pooled textures.
-    map.time_point = Some(start + Duration::from_millis(32));
-    let (_, _, _, drawn2) = map.frame_info();
-    assert_eq!(2, drawn2.len());
-    assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count());
-
     // Pan onto the interior of one of those 4 tiles while `camera_moving` stays
-    // true (simulating a paused gesture): 3 tiles leave the viewport into the
-    // pool with no remaining drape draws, scheduling a cleanup deadline that
-    // clears the pool once it elapses.
-    let pause_at = start + Duration::from_millis(50);
+    // true: 3 tiles leave the viewport into the pool, remain counted in
+    // `mem_drapes`, and schedule a settle cleanup deadline.
+    map.camera_moving = true;
+    let pause_at = start + Duration::from_secs(1);
     map.time_point = Some(pause_at);
     map.transform.jump_to(&CameraOptions {
         center: Some(LatLng::new(21.0, 67.5).unwrap()),
         zoom: Some(3.0),
         ..Default::default()
     });
-    let (_, repaint_after_drop, repaint_at, drawn_after_drop) = map.frame_info();
+    let (_, _, repaint_at, drawn_after_drop) = map.frame_info();
     assert!(drawn_after_drop.is_empty());
-    assert!(!repaint_after_drop);
     let pooled_now = map.renderer.renderer.terrain().drapes().pooled_count();
     assert_eq!(3, pooled_now, "dropped tile textures enter the pool during motion");
     let expected_deadline = pause_at + Duration::from_millis(100);
+    assert_eq!(
+        crate::render::terrain::DrapeRepaint::At(expected_deadline),
+        map.renderer.renderer.terrain().drapes().repaint(),
+        "drapes schedule idle cleanup rather than immediate repaint"
+    );
     assert_eq!(Some(expected_deadline), repaint_at, "schedules idle cleanup for pooled textures");
     let stats_pooled = map.renderer.renderer.rendering_stats().terrain;
     assert_eq!(1, stats_pooled.drapes);
@@ -1098,9 +1090,33 @@ fn pooled_drape_textures_are_counted_and_released_when_idle() {
         "mem_drapes includes pooled GPU textures"
     );
 
-    map.time_point = Some(expected_deadline);
-    let (_, repaint_done, repaint_at_done, _) = map.frame_info();
-    assert!(!repaint_done);
+    // Moving back over all 4 tiles before the deadline reuses the 3 pooled textures.
+    map.time_point = Some(pause_at + Duration::from_millis(16));
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 90.0).unwrap()),
+        zoom: Some(3.0),
+        ..Default::default()
+    });
+    let (_, _, _, drawn_reuse) = map.frame_info();
+    assert_eq!(3, drawn_reuse.len());
+    assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count());
+
+    // Dropping 3 tiles again and advancing to the cleanup deadline releases the pool.
+    let second_pause = pause_at + Duration::from_millis(32);
+    map.time_point = Some(second_pause);
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(21.0, 67.5).unwrap()),
+        zoom: Some(3.0),
+        ..Default::default()
+    });
+    let (_, _, second_repaint_at, _) = map.frame_info();
+    let second_deadline = second_pause + Duration::from_millis(100);
+    assert_eq!(Some(second_deadline), second_repaint_at);
+    assert_eq!(3, map.renderer.renderer.terrain().drapes().pooled_count());
+
+    map.time_point = Some(second_deadline);
+    let (_, _, repaint_at_done, _) = map.frame_info();
+    assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
     assert_eq!(None, repaint_at_done);
     assert_eq!(0, map.renderer.renderer.terrain().drapes().pooled_count(), "pool cleared at deadline");
 }
