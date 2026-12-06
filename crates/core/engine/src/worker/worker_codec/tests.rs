@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use mln_style::bitmap::PremultipliedImage;
 use mln_style::collections::VecSet;
 use mln_style::conversion::{Convertible, Error as ConversionError};
 use mln_style::crs::WorldMapping;
@@ -12,6 +13,7 @@ use mln_style::property::evaluation::PropertyEvaluationParameters;
 use mln_style::property::transition::{TransitionOptions, TransitionParameters};
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
+use mln_wire::payload::Payload;
 
 use super::map_side::MapCodec;
 use super::worker_side::WorkerCodec;
@@ -209,9 +211,9 @@ impl ThroughCodec {
     }
 
     /// The reply to `run`, encoded on the worker's side.
-    fn reply(&mut self, request: &[u8]) -> Encoded {
-        let (id, body) = envelope::read_job_id(request).unwrap();
-        let job = self.worker.decode_job(body).unwrap();
+    fn reply(&mut self, request: Encoded) -> Encoded {
+        let (id, body) = envelope::read_job_id(&request.bytes).unwrap();
+        let job = self.worker.decode_job(body, request.payloads).unwrap();
         let (sender, reply) = std::sync::mpsc::channel();
         run_job(Run { id, job, superseded: Arc::default() }, Some(&mut self.cache), None, move |r, times| {
             let _ = sender.send((r, times));
@@ -223,14 +225,13 @@ impl ThroughCodec {
     /// Decodes a reply on the map side.
     fn decode(&mut self, reply: Encoded) -> (JobId, JobResult) {
         let (id, _, body) = envelope::read_reply_header(&reply.bytes).unwrap();
-        let body = Encoded { bytes: body.to_vec(), payloads: reply.payloads };
-        (id, self.map.decode_result(body))
+        (id, self.map.decode_result(body, reply.payloads))
     }
 
     fn run(&mut self, run: &Run) -> JobResult {
         let id = run.id;
         let request = self.map.encode_run(run).unwrap();
-        let reply = self.reply(&request);
+        let reply = self.reply(request);
         let (replied, result) = self.decode(reply);
         assert_eq!(replied, id);
         result
@@ -560,7 +561,7 @@ fn layouts_have_the_layers_they_answer() {
 
     let mut codec = ThroughCodec::new();
     let request = codec.map.encode_run(&job(&sent, full(&tile_data()), Resolved::default())).unwrap();
-    let reply = codec.reply(&request);
+    let reply = codec.reply(request);
     codec.map.encode_run(&job(&newer, full(&tile_data()), Resolved::default())).unwrap();
     drop(newer);
 
@@ -572,10 +573,15 @@ fn layouts_have_the_layers_they_answer() {
     }
 }
 
+/// The bytes of a frame and its payloads.
+fn frame_len(frame: &Encoded) -> usize {
+    frame.bytes.len() + frame.payloads.iter().map(Payload::len).sum::<usize>()
+}
+
 /// The keys of each table that a job's frame tells the worker to forget, in
 /// the order of `Tables::all`.
-fn forgotten(request: &[u8]) -> Vec<Vec<u64>> {
-    let (_, body) = envelope::read_job_id(request).unwrap();
+fn forgotten(request: &Encoded) -> Vec<Vec<u64>> {
+    let (_, body) = envelope::read_job_id(&request.bytes).unwrap();
     envelope::take(body).unwrap().0
 }
 
@@ -590,7 +596,8 @@ fn styles_and_layers_are_defined_once() {
     let first_style = style(&layers);
     let first = map.encode_run(&job(&first_style, data_input(&data), Resolved::default())).unwrap();
     let second = map.encode_run(&job(&first_style, data_input(&data), Resolved::default())).unwrap();
-    assert!(second.len() * 5 < first.len(), "{} bytes, then {}", first.len(), second.len());
+    let (first, second) = (first.bytes.len(), second.bytes.len());
+    assert!(second * 5 < first, "{first} bytes, then {second}");
 
     // Evaluated again (another zoom), the line layer's properties travel
     // again, but not the layer or its expressions, and the fill layer by key.
@@ -599,7 +606,8 @@ fn styles_and_layers_are_defined_once() {
     let again = style(&[Arc::clone(&layers[0]), Arc::clone(&line.base().evaluated_properties)]);
     drop(line);
     let third = map.encode_run(&job(&again, data_input(&data), Resolved::default())).unwrap();
-    assert!(third.len() < first.len() / 2 && third.len() > second.len());
+    let third = third.bytes.len();
+    assert!(third < first / 2 && third > second);
 
     // Once nothing holds the line layer, the instance forgets it, its
     // expression, its properties as evaluated twice, both styles, and the
@@ -641,7 +649,8 @@ fn answers_cross_without_pixels() {
     let resumed = map.encode_run(&job(&style, DataInput::Cached(key(1)), answer(&dependencies))).unwrap();
     // Positions and metrics: tens of bytes a glyph, where its bitmap is
     // hundreds.
-    assert!(resumed.len() - empty.len() < 256 * 40, "{} bytes", resumed.len() - empty.len());
+    let extra = frame_len(&resumed) - frame_len(&empty);
+    assert!(extra < 256 * 40, "{extra} bytes");
 }
 
 /// Evaluated values without a wire form.
@@ -681,8 +690,9 @@ fn failed_jobs_define_nothing() {
 
     // Decoded without the failed job, the next one defines the layer.
     let request = map.encode_run(&job(&style(&[fill]), DataInput::Cached(key(1)), Resolved::default())).unwrap();
-    let (_, body) = envelope::read_job_id(&request).unwrap();
-    let Job::Layout(job) = WorkerCodec::new(crate::tests::registry()).decode_job(body).unwrap() else {
+    let (_, body) = envelope::read_job_id(&request.bytes).unwrap();
+    let Job::Layout(job) = WorkerCodec::new(crate::tests::registry()).decode_job(body, request.payloads).unwrap()
+    else {
         panic!("not a layout job");
     };
     assert_eq!(job.style.layers[0].style().base().id, "water");
@@ -695,12 +705,12 @@ fn a_missing_layer_type_fails_its_job() {
     let mut map = MapCodec::new(crate::tests::registry());
     let request =
         map.encode_run(&job(&style(&layers(&[FILL])), DataInput::Cached(key(1)), Resolved::default())).unwrap();
-    let (_, body) = envelope::read_job_id(&request).unwrap();
+    let (_, body) = envelope::read_job_id(&request.bytes).unwrap();
 
     let mut builder = crate::RegistryBuilder::new();
     mln_style::expression::functions::register_builtin_functions(builder.functions_mut()).unwrap();
     builder.add_layer_type::<crate::tests::types::layers::TestFeatures<mln_style::layers::Line>>().unwrap();
-    let Err(error) = WorkerCodec::new(builder.build()).decode_job(body) else {
+    let Err(error) = WorkerCodec::new(builder.build()).decode_job(body, request.payloads) else {
         panic!("decoded a fill layer without its type");
     };
     assert!(error.contains("unknown layer type"), "{error}");
@@ -716,7 +726,7 @@ fn an_undecodable_body_fails_its_job() {
     let mut request = Vec::new();
     envelope::write_job_header(&mut request, &id(4));
     request.extend_from_slice(&[0xff; 16]);
-    host.handle(&request);
+    host.handle(Encoded::from(request));
 
     let reply = replies.lock().pop().expect("a reply");
     let (job, JobResult::Failed(error)) = ThroughCodec::new().decode(reply) else {
@@ -727,7 +737,7 @@ fn an_undecodable_body_fails_its_job() {
 
     // A frame without a job id can't be answered: the host replies with
     // nothing, which the map side takes as the instance lost.
-    host.handle(&[1, 2]);
+    host.handle(Encoded::from(vec![1, 2]));
     assert_eq!(replies.lock().pop(), Some(Encoded::default()));
 }
 
@@ -765,9 +775,9 @@ fn an_ancestor_crosses_once_for_its_cut_tiles() {
     let style = style(&layers(&[FILL]));
     let ancestor = Arc::new(Ancestor::new(tile_data()));
     let cut = |x| TileData::Cut(Arc::new(CutData::new(Arc::clone(&ancestor), Cut { dz: 1, x, y: 0 })));
-    let first = map.encode_run(&job(&style, full(&cut(0)), Resolved::default())).unwrap();
-    let second = map.encode_run(&job(&style, full(&cut(1)), Resolved::default())).unwrap();
-    assert!(second.len() * 5 < first.len(), "{} bytes, then {}", first.len(), second.len());
+    let first = frame_len(&map.encode_run(&job(&style, full(&cut(0)), Resolved::default())).unwrap());
+    let second = frame_len(&map.encode_run(&job(&style, full(&cut(1)), Resolved::default())).unwrap());
+    assert!(second * 5 < first, "{first} bytes, then {second}");
 
     drop(ancestor);
     let forget = forgotten(&map.encode_run(&job(&style, DataInput::Cached(key(1)), Resolved::default())).unwrap());
@@ -776,7 +786,7 @@ fn an_ancestor_crosses_once_for_its_cut_tiles() {
 
 /// A PNG of opaque pixels that differ from their neighbours.
 fn png(width: u32, height: u32) -> Arc<Vec<u8>> {
-    let mut image = mln_style::bitmap::PremultipliedImage::new(mln_style::size::Size::new(width, height));
+    let mut image = PremultipliedImage::new(mln_style::size::Size::new(width, height));
     for (i, pixel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         *pixel = [(i % 251) as u8, (i / 7 % 253) as u8, (i * 3 % 255) as u8, 255];
     }
@@ -788,28 +798,33 @@ fn decode_job(job: Job) -> Run {
     Run { id: id(1), job, superseded: Arc::default() }
 }
 
-/// A raster tile's image crosses as it decodes directly, its pixels as a
-/// payload, and a decoding error crosses as the tile's.
+/// A raster tile's image crosses as it decodes directly, its encoded bytes
+/// and its pixels as payloads, and a decoding error crosses as the tile's.
 #[test]
 fn raster_decodes_cross() {
     for data in [Arc::new(fixture("test/fixtures/annotations/emerald.png")), png(64, 64)] {
-        let raster = || decode_job(Job::Raster { data: Arc::clone(&data) });
+        let raster = || decode_job(Job::Raster { data: Payload::Shared(Arc::clone(&data)), pixels: false });
         let (JobResult::Raster(direct), JobResult::Raster(through)) =
             (direct_result(raster()), ThroughCodec::new().run(&raster()))
         else {
             panic!("not images");
         };
-        assert!(direct.valid());
-        assert_eq!((through.size, &through.data), (direct.size, &direct.data));
+        assert!(direct.pixels().is_some_and(PremultipliedImage::valid));
+        assert_eq!(through, direct);
     }
 
     let mut codec = ThroughCodec::new();
-    let request = codec.map.encode_run(&decode_job(Job::Raster { data: png(64, 64) })).unwrap();
-    let reply = codec.reply(&request);
+    let data = png(64, 64);
+    let request = codec
+        .map
+        .encode_run(&decode_job(Job::Raster { data: Payload::Shared(Arc::clone(&data)), pixels: false }))
+        .unwrap();
+    assert_eq!(request.payloads, [Payload::Shared(data)], "the encoded image travels as a payload, shared");
+    let reply = codec.reply(request);
     assert_eq!(reply.payloads.len(), 1, "the pixels travel as a payload");
     assert!(reply.bytes.len() < 64);
 
-    let garbage = || decode_job(Job::Raster { data: Arc::new(b"not an image".to_vec()) });
+    let garbage = || decode_job(Job::Raster { data: Payload::Bytes(b"not an image".to_vec()), pixels: false });
     let (JobResult::Failed(direct), JobResult::Failed(through)) =
         (direct_result(garbage()), ThroughCodec::new().run(&garbage()))
     else {
@@ -825,7 +840,7 @@ fn dem_decodes_cross() {
     use mln_style::tileset::RasterEncoding;
     let custom = RasterEncoding::Custom { red_factor: 0.0, green_factor: 25.6, blue_factor: 0.1, base_shift: 3446.4 };
     for encoding in [RasterEncoding::Mapbox, RasterEncoding::Terrarium, custom] {
-        let dem = || decode_job(Job::Dem { data: png(16, 16), encoding });
+        let dem = || decode_job(Job::Dem { data: Payload::Shared(png(16, 16)), encoding });
         let (JobResult::Dem(direct), JobResult::Dem(through)) = (direct_result(dem()), ThroughCodec::new().run(&dem()))
         else {
             panic!("not DEMs");
@@ -837,7 +852,7 @@ fn dem_decodes_cross() {
         assert_eq!(through.get(-1, 3), through.get(0, 3), "the border repeats the edge");
     }
 
-    let not_square = || decode_job(Job::Dem { data: png(16, 8), encoding: RasterEncoding::Mapbox });
+    let not_square = || decode_job(Job::Dem { data: Payload::Shared(png(16, 8)), encoding: RasterEncoding::Mapbox });
     let JobResult::Failed(error) = ThroughCodec::new().run(&not_square()) else {
         panic!("not an error");
     };
@@ -872,7 +887,7 @@ fn malformed_dems_fail() {
     let decode = |dim, stride, image| {
         let mut bytes = Vec::new();
         envelope::append(&mut bytes, &Malformed::Dem(dim, stride, RasterEncoding::Mapbox, image), ()).unwrap();
-        MapCodec::new(crate::tests::registry()).decode_result(Encoded::from(bytes))
+        MapCodec::new(crate::tests::registry()).decode_result(&bytes, Vec::new())
     };
     for (dim, stride, image) in dems {
         let JobResult::Failed(_) = decode(dim, stride, image) else {
@@ -961,7 +976,7 @@ fn resource_decodes_cross() {
         superseded: Arc::default(),
     };
     let request = codec.map.encode_run(&run).unwrap();
-    let reply = codec.reply(&request);
+    let reply = codec.reply(request);
     assert!(!reply.payloads.is_empty(), "large buffer / images travel as transferable payloads");
     let (reply_id, JobResult::Resource(decoded)) = codec.decode(reply) else {
         panic!("expected Resource");

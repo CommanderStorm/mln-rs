@@ -47,7 +47,7 @@ use crate::worker::job::{
     DataInput, DataKey, Job, JobId, JobResult, JobTimes, LayoutJob, Reply, Run, SourceKey, SourceStyle, TileKey,
 };
 use crate::worker::tile_workers::InlineWorkers;
-use crate::worker::worker_codec::{Encoded, MapCodec, WorkerCodec, read_job_id, read_reply_header};
+use crate::worker::worker_codec::{MapCodec, WorkerCodec, read_job_id, read_reply_header};
 
 /// A vector tile's layout job, as a tile worker runs it once the tile has
 /// every glyph and image it needs: the selection of each layer's features,
@@ -391,8 +391,8 @@ impl Codec {
     pub fn send(&mut self, layout: &TileLayout, data: TileData) -> Result<WorkerJob, Error> {
         self.generation += 1;
         let frame = self.map.encode_run(&layout.run_of(data, self.generation)).map_err(Error::failed)?;
-        let (id, body) = read_job_id(&frame).ok_or_else(|| Error::failed("a job frame without its id"))?;
-        let job = self.worker.decode_job(body).map_err(Error::failed)?;
+        let (id, body) = read_job_id(&frame.bytes).ok_or_else(|| Error::failed("a job frame without its id"))?;
+        let job = self.worker.decode_job(body, frame.payloads).map_err(Error::failed)?;
         Ok(WorkerJob(Run { id, job, superseded: Arc::default() }))
     }
 
@@ -402,8 +402,7 @@ impl Codec {
         let encoded = self.worker.encode_reply(&reply.0, &JobTimes::default());
         let (_, _, body) =
             read_reply_header(&encoded.bytes).ok_or_else(|| Error::failed("a reply frame without its header"))?;
-        let body = Encoded { bytes: body.to_vec(), payloads: encoded.payloads };
-        match self.map.decode_result(body) {
+        match self.map.decode_result(body, encoded.payloads) {
             JobResult::Laid(output) => {
                 let tile = reply.0.id.tile().ok_or_else(|| Error::failed("the reply isn't a tile job"))?;
                 Ok(LaidOut { id: tile.id, result: output.result })

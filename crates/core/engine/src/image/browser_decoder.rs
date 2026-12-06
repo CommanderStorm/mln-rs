@@ -6,6 +6,10 @@
 //! read back through a `VideoFrame` or a canvas (`read_bitmap`), then
 //! premultiplied as the Rust decoders premultiply them. The decoding and the
 //! readback are Orbis's (github.com/sargunv/orbis, crates/orb-web's host).
+//!
+//! A raster tile's image skips the readback (`decode_bitmap`): the browser
+//! premultiplies its texels as it decodes them, rounding as `premultiply`
+//! does, and the bitmap goes to the GPU as it is.
 
 use std::cell::Cell;
 
@@ -13,12 +17,14 @@ use js_sys::{Reflect, Uint8Array};
 use mln_style::bitmap::UnassociatedImage;
 use mln_style::error::Error;
 use mln_style::size::Size;
+use mln_wire::host_bitmap::HostBitmap;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-use crate::image::decoder::{DecodeDone, ImageDecoder};
+use crate::image::decoder::{DecodeDone, ImageDecoder, Source};
 use crate::image::image::ImageType;
 use crate::image::premultiply::premultiply;
+use crate::tile_store::raster::RasterImage;
 
 #[wasm_bindgen]
 extern "C" {
@@ -31,49 +37,79 @@ pub(crate) struct BrowserDecoder;
 
 impl BrowserDecoder {
     pub(crate) fn decode_straight(
-        data: &[u8],
+        data: Source<'_>,
         kind: ImageType,
         done: Box<dyn FnOnce(Result<UnassociatedImage, Error>)>,
     ) {
-        // The blob copies the bytes now; the caller keeps its own.
-        let blob = web_sys::Blob::new_with_u8_array_sequence(&js_sys::Array::of1(&Uint8Array::from(data)));
+        let blob = blob(data);
         wasm_bindgen_futures::spawn_local(async move {
             let image = match blob {
                 Ok(blob) => decode_image(&blob).await,
                 Err(error) => Err(error),
             };
-            done(image.map_err(|error| {
-                let error = error.as_string().unwrap_or_else(|| format!("{error:?}"));
-                let format = match kind {
-                    ImageType::Png => "PNG",
-                    ImageType::Webp => "WebP",
-                    ImageType::Jpeg => "JPEG",
-                };
-                Error::invalid_argument(format!("invalid {format}: {error}"))
-            }));
+            done(image.map_err(|error| decode_error(kind, &error)));
+        });
+    }
+
+    /// Decodes a raster tile's image into a bitmap of premultiplied texels,
+    /// which a texture uploads as it is.
+    pub(crate) fn decode_bitmap(data: Source<'_>, kind: ImageType, done: Box<dyn FnOnce(Result<RasterImage, Error>)>) {
+        let blob = blob(data);
+        wasm_bindgen_futures::spawn_local(async move {
+            let bitmap = match blob {
+                Ok(blob) => decode_bitmap(&blob, "premultiply").await,
+                Err(error) => Err(error),
+            };
+            done(
+                bitmap
+                    .map(|bitmap| RasterImage::Bitmap(HostBitmap::new(bitmap)))
+                    .map_err(|error| decode_error(kind, &error)),
+            );
         });
     }
 }
 
 impl ImageDecoder for BrowserDecoder {
-    fn decode(&self, data: &[u8], kind: ImageType, done: DecodeDone) {
+    fn decode(&self, data: Source<'_>, kind: ImageType, done: DecodeDone) {
         Self::decode_straight(data, kind, Box::new(move |result| done(result.map(premultiply))));
     }
 }
 
+/// A blob of `data`'s bytes, which it copies now: the caller keeps its own.
+/// Bytes in a JS array go to it from there.
+fn blob(data: Source<'_>) -> Result<web_sys::Blob, JsValue> {
+    let array = match data {
+        Source::Memory(bytes) => Uint8Array::from(bytes),
+        Source::Host(bytes) => bytes.array().ok_or_else(|| JsValue::from_str("host bytes of another thread"))?,
+    };
+    web_sys::Blob::new_with_u8_array_sequence(&js_sys::Array::of1(&array))
+}
+
+/// The error of an image of type `kind` that the browser didn't decode.
+fn decode_error(kind: ImageType, error: &JsValue) -> Error {
+    let error = error.as_string().unwrap_or_else(|| format!("{error:?}"));
+    let format = match kind {
+        ImageType::Png => "PNG",
+        ImageType::Webp => "WebP",
+        ImageType::Jpeg => "JPEG",
+    };
+    Error::invalid_argument(format!("invalid {format}: {error}"))
+}
+
 /// Decodes an image to straight RGBA8 texels.
 async fn decode_image(blob: &web_sys::Blob) -> Result<UnassociatedImage, JsValue> {
-    let bitmap = decode_bitmap(blob).await?;
+    let bitmap = decode_bitmap(blob, "none").await?;
     let image = read_bitmap(&bitmap).await;
     bitmap.close();
     image
 }
 
-/// Decodes an image into an `ImageBitmap` with straight alpha and no colour
-/// conversion, on the page or in a worker.
-async fn decode_bitmap(blob: &web_sys::Blob) -> Result<web_sys::ImageBitmap, JsValue> {
+/// Decodes an image into an `ImageBitmap` without colour conversion, on the
+/// page or in a worker, its alpha as `premultiply_alpha` says: `"none"` for
+/// straight alpha, `"premultiply"` for premultiplied.
+async fn decode_bitmap(blob: &web_sys::Blob, premultiply_alpha: &str) -> Result<web_sys::ImageBitmap, JsValue> {
     let options = js_sys::Object::new();
-    Reflect::set(&options, &"premultiplyAlpha".into(), &"none".into())?;
+    Reflect::set(&options, &"premultiplyAlpha".into(), &premultiply_alpha.into())?;
     Reflect::set(&options, &"colorSpaceConversion".into(), &"none".into())?;
     JsFuture::from(create_image_bitmap(blob, &options)?).await?.dyn_into()
 }

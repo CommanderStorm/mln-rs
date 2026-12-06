@@ -58,12 +58,14 @@ impl TileWorkerHost {
         }
     }
 
-    /// Runs the job in a frame from the map side, and sends its reply.
-    pub fn handle(&self, request: &[u8]) {
-        let Some((id, body)) = envelope::read_job_id(request) else {
+    /// Runs the job in a frame from the map side, with the payloads it came
+    /// with, and sends its reply.
+    pub fn handle(&self, request: Encoded) {
+        let Encoded { bytes, payloads } = request;
+        let Some((id, body)) = envelope::read_job_id(&bytes) else {
             return self.lost("a tile worker request without a job id");
         };
-        let decoded = self.codec.lock().decode_job(body);
+        let decoded = self.codec.lock().decode_job(body, payloads);
         let send = {
             let codec = Arc::clone(&self.codec);
             let replies = Arc::clone(&self.replies);

@@ -761,6 +761,24 @@ pub trait Gpu {
     /// padding, to `region` of `texture`, which is
     /// [`sampled`](TextureUsage::sampled).
     fn write_texture(&mut self, texture: TextureId, region: TextureRegion, data: &[u8]) -> Result<(), GpuError>;
+    /// Writes the texels of `bitmap`, premultiplied RGBA8 as the browser
+    /// decoded them, rows from the top and without a colour conversion, to
+    /// the region of its size at `x`, `y` of `texture`, which is
+    /// [`sampled`](TextureUsage::sampled) and
+    /// [`Rgba8Unorm`](TextureFormat::Rgba8Unorm). The texels go from the
+    /// bitmap to the GPU without entering wasm memory. A backend that can
+    /// upload a bitmap overrides this, which fails with
+    /// [`GpuError::Unsupported`].
+    #[cfg(target_family = "wasm")]
+    fn write_texture_from_bitmap(
+        &mut self,
+        _texture: TextureId,
+        _x: u32,
+        _y: u32,
+        _bitmap: &web_sys::ImageBitmap,
+    ) -> Result<(), GpuError> {
+        Err(GpuError::Unsupported("image bitmap uploads".to_owned()))
+    }
 
     /// Fills mip levels 1 and on of `texture`, which is
     /// [`mipmapped`](TextureDesc::mipmapped), each with the average of the

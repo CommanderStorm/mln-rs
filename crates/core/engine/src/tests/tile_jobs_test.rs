@@ -606,7 +606,7 @@ struct Instances(Rc<RefCell<InstancesState>>);
 struct InstancesState {
     sink: Option<ReplySink>,
     hosts: Vec<Option<TileWorkerHost>>,
-    queued: Vec<VecDeque<Vec<u8>>>,
+    queued: Vec<VecDeque<Encoded>>,
     replies: Arc<Mutex<Vec<(usize, Encoded)>>>,
     started: usize,
 }
@@ -641,11 +641,11 @@ impl Instances {
     /// Runs the frames that wait for `instance`, and sends their replies.
     fn step(&self, instance: usize) {
         let state = self.0.borrow();
-        let frames: Vec<Vec<u8>> = state.queued[instance].iter().cloned().collect();
+        let frames: Vec<Encoded> = state.queued[instance].iter().cloned().collect();
         drop(state);
         self.0.borrow_mut().queued[instance].clear();
         for frame in frames {
-            self.0.borrow().hosts[instance].as_ref().expect("a live instance").handle(&frame);
+            self.0.borrow().hosts[instance].as_ref().expect("a live instance").handle(frame);
         }
         let state = self.0.borrow();
         let sink = state.sink.as_ref().expect("a sink");
@@ -673,7 +673,7 @@ impl WorkerInstances for Instances {
         self.0.borrow().hosts.len()
     }
 
-    fn post(&mut self, instance: usize, request: Vec<u8>) {
+    fn post(&mut self, instance: usize, request: Encoded) {
         self.0.borrow_mut().queued[instance].push_back(request);
     }
 
@@ -818,7 +818,7 @@ fn raster_size(tiles: &OneTile, x: u32) -> Option<Size> {
     let Some(Contents::Raster(raster)) = tiles.tile_at(&OverscaledTileID::from_zxy(1, x, 0)).contents() else {
         return None;
     };
-    Some(raster.image.size)
+    Some(raster.image.size())
 }
 
 /// Decodes come back in any order: each tile takes only the reply of its

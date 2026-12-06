@@ -792,6 +792,7 @@ impl SourceTiles {
         }
 
         self.handle_wrap_jump(parameters.view.world_copy_longitude() as f32, ctx);
+        self.update_raster_pixels(update.layers, ctx);
 
         let fade = self.tile_fade(update);
         let desired = self.compute_desired_covers(update);
@@ -1758,6 +1759,21 @@ impl SourceTiles {
     pub(crate) fn dump_debug_logs(&self) {
         for tile in self.cover() {
             tile.dump_debug_logs(self.info.kind);
+        }
+    }
+
+    /// Has the raster tiles decode to texels in memory while a plugin layer,
+    /// which reads them, draws the source. In the browser the tiles decoded
+    /// without them load again once one does.
+    fn update_raster_pixels(&mut self, layers: &[Arc<dyn ErasedEvaluatedLayer>], ctx: &mut StoreContext) {
+        let pixels =
+            self.info.kind == SourceKind::Raster && layers.iter().any(|layer| layer.entry().dynamic().is_some());
+        if pixels == self.info.raster_pixels {
+            return;
+        }
+        self.info.raster_pixels = pixels;
+        if pixels && cfg!(target_family = "wasm") {
+            self.clear_all(ctx);
         }
     }
 

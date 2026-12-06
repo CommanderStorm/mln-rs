@@ -9,10 +9,19 @@
 //! `Vec` of plain values (vertices, indices). Without payloads in the
 //! context the arrays are written in the message.
 //!
-//! On wasm a host can hand over its payloads as the JS arrays they arrived
-//! in (`Payload::Host`). Each field copies its array into wasm memory, but
-//! for `pod::read_payload`, whose caller can keep it in JS.
+//! An `Arc<Vec<u8>>` travels as itself (`Payload::Shared`), which an
+//! instance on another thread of this process reads without a copy. On wasm
+//! the payloads go to another instance, so each array is copied out of wasm
+//! memory once, into the JS array the host transfers (`Payload::Host`); the
+//! other instance reads them as the JS arrays they arrived in. Each field
+//! copies its array into wasm memory, but for `pod::read_payload` and
+//! `raw::read`, whose callers can keep it in JS. A decoded image can travel
+//! as an `ImageBitmap` (`bitmap`), which only payloads carry.
 
+use std::sync::Arc;
+
+#[cfg(all(target_family = "wasm", feature = "js"))]
+use crate::host_bitmap::HostBitmap;
 #[cfg(all(target_family = "wasm", feature = "js"))]
 use crate::host_bytes::HostBytes;
 
@@ -20,19 +29,27 @@ use crate::host_bytes::HostBytes;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Payload {
     Bytes(Vec<u8>),
+    /// Bytes that the writer shares.
+    Shared(Arc<Vec<u8>>),
     /// A JS array, outside wasm memory.
     #[cfg(all(target_family = "wasm", feature = "js"))]
     Host(HostBytes),
+    /// A decoded image, outside wasm memory.
+    #[cfg(all(target_family = "wasm", feature = "js"))]
+    Bitmap(HostBitmap),
 }
 
 impl Payload {
-    /// The number of bytes.
+    /// The number of bytes: for a bitmap, of its RGBA8 texels.
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
             Payload::Bytes(bytes) => bytes.len(),
+            Payload::Shared(bytes) => bytes.len(),
             #[cfg(all(target_family = "wasm", feature = "js"))]
             Payload::Host(bytes) => bytes.len(),
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            Payload::Bitmap(bitmap) => 4 * bitmap.width() as usize * bitmap.height() as usize,
         }
     }
 
@@ -41,13 +58,29 @@ impl Payload {
         self.len() == 0
     }
 
-    /// The bytes in wasm memory: a JS array's, copied.
+    /// The bytes in wasm memory: a JS array's, copied, and shared bytes,
+    /// copied unless this held the last reference. A bitmap has none.
     #[must_use]
     pub fn into_vec(self) -> Vec<u8> {
         match self {
             Payload::Bytes(bytes) => bytes,
+            Payload::Shared(bytes) => Arc::unwrap_or_clone(bytes),
             #[cfg(all(target_family = "wasm", feature = "js"))]
             Payload::Host(bytes) => bytes.to_vec(),
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            Payload::Bitmap(_) => Vec::new(),
+        }
+    }
+
+    /// The bytes in wasm memory, shared: a JS array's, copied. A bitmap has
+    /// none.
+    #[must_use]
+    pub fn into_shared(self) -> Arc<Vec<u8>> {
+        match self {
+            Payload::Shared(bytes) => bytes,
+            Payload::Bytes(bytes) => Arc::new(bytes),
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            payload @ (Payload::Host(_) | Payload::Bitmap(_)) => Arc::new(payload.into_vec()),
         }
     }
 }
@@ -93,24 +126,58 @@ impl crate::Context for Payloads {
     }
 }
 
+/// Moves the payload that `make` makes to the payloads in `w`'s context and
+/// writes 1 and its index, or returns false without payloads in the context.
+fn write_index(w: &mut crate::Writer<'_>, make: impl FnOnce() -> Payload) -> bool {
+    let index = w.context_mut::<Payloads>().map(|Payloads(payloads)| {
+        payloads.push(Some(make()));
+        payloads.len() - 1
+    });
+    let Some(index) = index else {
+        return false;
+    };
+    w.push(1);
+    crate::write_varint(w, index as u64);
+    true
+}
+
+/// Writes 0 and `bytes` in the message.
+fn write_inline(bytes: &[u8], w: &mut crate::Writer<'_>) {
+    w.push(0);
+    crate::write_varint(w, bytes.len() as u64);
+    w.extend_from_slice(bytes);
+}
+
+/// The payload of a copy of `bytes`.
+#[cfg(not(all(target_family = "wasm", feature = "js")))]
+fn copied(bytes: &[u8]) -> Payload {
+    Payload::Bytes(bytes.to_vec())
+}
+
+/// The payload of a copy of `bytes`, in the JS array that the host
+/// transfers.
+#[cfg(all(target_family = "wasm", feature = "js"))]
+fn copied(bytes: &[u8]) -> Payload {
+    Payload::Host(HostBytes::from_slice(bytes))
+}
+
 /// Writes an array: 0 and the bytes in the message, or 1 and the index of
 /// the payload it moved to.
 fn write(bytes: &[u8], w: &mut crate::Writer<'_>) {
-    let index = if bytes.len() >= PAYLOAD_MIN {
-        w.context_mut::<Payloads>().map(|Payloads(payloads)| {
-            payloads.push(Some(Payload::Bytes(bytes.to_vec())));
-            payloads.len() - 1
-        })
-    } else {
-        None
-    };
-    if let Some(index) = index {
-        w.push(1);
-        crate::write_varint(w, index as u64);
-    } else {
-        w.push(0);
-        crate::write_varint(w, bytes.len() as u64);
-        w.extend_from_slice(bytes);
+    if bytes.len() < PAYLOAD_MIN || !write_index(w, || copied(bytes)) {
+        write_inline(bytes, w);
+    }
+}
+
+/// Writes a shared array as `write` does, sharing it with the payload
+/// rather than copying it, but on wasm with `js`.
+fn write_shared(bytes: &Arc<Vec<u8>>, w: &mut crate::Writer<'_>) {
+    #[cfg(all(target_family = "wasm", feature = "js"))]
+    let payload = || copied(bytes);
+    #[cfg(not(all(target_family = "wasm", feature = "js")))]
+    let payload = || Payload::Shared(Arc::clone(bytes));
+    if bytes.len() < PAYLOAD_MIN || !write_index(w, payload) {
+        write_inline(bytes, w);
     }
 }
 
@@ -131,8 +198,17 @@ fn read_payload(r: &mut crate::Reader<'_>) -> Option<Payload> {
     }
 }
 
+/// Reads an array's bytes: not a bitmap.
+fn read_bytes(r: &mut crate::Reader<'_>) -> Option<Payload> {
+    match read_payload(r)? {
+        #[cfg(all(target_family = "wasm", feature = "js"))]
+        Payload::Bitmap(_) => r.fail("an image where bytes belong"),
+        payload => Some(payload),
+    }
+}
+
 fn read(r: &mut crate::Reader<'_>) -> Option<Vec<u8>> {
-    read_payload(r).map(Payload::into_vec)
+    read_bytes(r).map(Payload::into_vec)
 }
 
 /// A `Vec<u8>`.
@@ -151,11 +227,11 @@ pub mod shared_bytes {
     use std::sync::Arc;
 
     pub fn write(bytes: &Arc<Vec<u8>>, w: &mut crate::Writer<'_>) {
-        super::write(bytes, w);
+        super::write_shared(bytes, w);
     }
 
     pub fn read(r: &mut crate::Reader<'_>) -> Option<Arc<Vec<u8>>> {
-        super::read(r).map(Arc::new)
+        super::read_bytes(r).map(super::Payload::into_shared)
     }
 
     /// An `Option<Arc<Vec<u8>>>`.
@@ -184,6 +260,53 @@ pub mod shared_bytes {
     }
 }
 
+/// An array as the payload it travels as, which its reader may keep in JS
+/// on wasm (`Payload::Host`).
+pub mod raw {
+    use super::Payload;
+
+    /// Writes `payload`'s bytes as `shared_bytes` writes them; a JS array
+    /// travels as another reference to it.
+    pub fn write(payload: &Payload, w: &mut crate::Writer<'_>) {
+        match payload {
+            Payload::Bytes(bytes) => super::write(bytes, w),
+            Payload::Shared(bytes) => super::write_shared(bytes, w),
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            Payload::Host(bytes) => {
+                if bytes.len() < super::PAYLOAD_MIN || !super::write_index(w, || Payload::Host(bytes.clone())) {
+                    super::write_inline(&bytes.to_vec(), w);
+                }
+            }
+            #[cfg(all(target_family = "wasm", feature = "js"))]
+            Payload::Bitmap(_) => w.fail("an image where bytes belong".to_owned()),
+        }
+    }
+
+    pub fn read(r: &mut crate::Reader<'_>) -> Option<Payload> {
+        super::read_bytes(r)
+    }
+}
+
+/// A decoded image in an `ImageBitmap`, which only travels as a payload:
+/// without payloads in the context, it can't be written.
+#[cfg(all(target_family = "wasm", feature = "js"))]
+pub mod bitmap {
+    use super::{HostBitmap, Payload};
+
+    pub fn write(bitmap: &HostBitmap, w: &mut crate::Writer<'_>) {
+        if !super::write_index(w, || Payload::Bitmap(bitmap.clone())) {
+            w.fail("an image bitmap without payloads to travel in".to_owned());
+        }
+    }
+
+    pub fn read(r: &mut crate::Reader<'_>) -> Option<HostBitmap> {
+        match super::read_payload(r)? {
+            Payload::Bitmap(bitmap) => Some(bitmap),
+            _ => r.fail("bytes where an image bitmap belongs"),
+        }
+    }
+}
+
 /// A `Vec` of plain values, as their bytes.
 pub mod pod {
     use super::Payload;
@@ -194,15 +317,15 @@ pub mod pod {
 
     pub fn read<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Vec<T>> {
         Some(match read_payload::<T>(r)? {
-            Payload::Bytes(bytes) => bytemuck::pod_collect_to_vec(&bytes),
             #[cfg(all(target_family = "wasm", feature = "js"))]
             Payload::Host(bytes) => bytes.to_pod_vec(),
+            bytes => bytemuck::pod_collect_to_vec(&bytes.into_vec()),
         })
     }
 
     /// The values' bytes as they arrived, a whole number of `T`s.
     pub fn read_payload<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Payload> {
-        let bytes = super::read_payload(r)?;
+        let bytes = super::read_bytes(r)?;
         if !bytes.len().is_multiple_of(size_of::<T>()) {
             return r.fail("bytes that are not a whole number of values");
         }

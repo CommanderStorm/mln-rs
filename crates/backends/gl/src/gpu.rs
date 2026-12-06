@@ -1558,6 +1558,67 @@ impl Gpu for GlGpu {
         Ok(())
     }
 
+    /// Writes the bitmap with `texSubImage2D`, which takes an `ImageBitmap`'s
+    /// texels as they are. WebGL ignores the unpack flip, premultiplication
+    /// and colour conversion for one, but they're set for it anyway, as for
+    /// texels to take as they are, and then set back to what they were, for
+    /// a host that shares the context.
+    #[cfg(target_family = "wasm")]
+    fn write_texture_from_bitmap(
+        &mut self,
+        texture: TextureId,
+        x: u32,
+        y: u32,
+        bitmap: &web_sys::ImageBitmap,
+    ) -> Result<(), GpuError> {
+        let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
+        if !entry.usage.sampled || entry.format != TextureFormat::Rgba8Unorm {
+            return Err(GpuError::Invalid("a bitmap written to a texture that isn't sampled RGBA8".to_owned()));
+        }
+        let (width, height) = (bitmap.width(), bitmap.height());
+        if width == 0 || height == 0 {
+            return Err(GpuError::Invalid("a bitmap that was closed or transferred".to_owned()));
+        }
+        if width > entry.size.width.saturating_sub(x) || height > entry.size.height.saturating_sub(y) {
+            return Err(GpuError::Invalid("a bitmap written outside its texture".to_owned()));
+        }
+        let object = entry.object.name().ok_or_else(|| GpuError::Invalid("a write to a framebuffer".to_owned()))?;
+        let (_, gl_format, kind) = texture_format(entry.format, self.desktop).ok_or(GpuError::UnknownId("texture"))?;
+        self.current(|gpu| {
+            use web_sys::WebGl2RenderingContext as Gl;
+            let (gl, state) = gpu.context.parts();
+            state.activate_texture(gl, 0, Some(object));
+            let webgl2 = gpu.context.webgl2();
+            // Texels already premultiplied stay as they are with the
+            // premultiplication on: off, a browser would unpremultiply them.
+            let unpack = [
+                (Gl::UNPACK_FLIP_Y_WEBGL, 0),
+                (Gl::UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1),
+                (Gl::UNPACK_COLORSPACE_CONVERSION_WEBGL, Gl::NONE as i32),
+            ];
+            let previous = unpack.map(|(name, _)| (name, unpack_parameter(webgl2, name)));
+            for (name, value) in unpack {
+                webgl2.pixel_storei(name, value);
+            }
+            let written = webgl2.tex_sub_image_2d_with_u32_and_u32_and_image_bitmap(
+                glow::TEXTURE_2D,
+                0,
+                x as i32,
+                y as i32,
+                gl_format,
+                kind,
+                bitmap,
+            );
+            for (name, value) in previous {
+                if let Some(value) = value {
+                    webgl2.pixel_storei(name, value);
+                }
+            }
+            written
+        })
+        .map_err(|error| GpuError::Invalid(format!("texSubImage2D of a bitmap: {error:?}")))
+    }
+
     fn generate_mipmaps(&mut self, texture: TextureId) -> Result<(), GpuError> {
         if self.pass.is_some() {
             return Err(open_pass("generating mips"));
@@ -2135,4 +2196,12 @@ impl Drop for CurrentGpu<'_> {
     fn drop(&mut self) {
         self.0.context.done_current();
     }
+}
+
+/// The value of the pixel store parameter `name`, a flag or an enum, as
+/// `pixelStorei` takes it.
+#[cfg(target_family = "wasm")]
+fn unpack_parameter(webgl2: &web_sys::WebGl2RenderingContext, name: u32) -> Option<i32> {
+    let value = webgl2.get_parameter(name).ok()?;
+    value.as_bool().map(i32::from).or_else(|| value.as_f64().map(|value| value as i32))
 }

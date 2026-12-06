@@ -13,6 +13,7 @@ use mln_style::collections::VecSet;
 use mln_style::error::Error;
 use mln_style::hash::HashSet;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
+use mln_wire::payload::Payload;
 
 use crate::layer::layer_drawing::ChangedBuckets;
 use crate::layer::tile_layout::{Dependencies, LayoutParams};
@@ -553,10 +554,10 @@ impl<'a> TileMut<'a> {
                 };
                 let lane = if inline { Lane(0) } else { self.store.jobs.lane()? };
                 let image = Arc::clone(image);
-                let data = Arc::clone(&image);
+                let data = Payload::Shared(Arc::clone(&image));
                 let job = match decode.dem {
                     Some(encoding) => Job::Dem { data, encoding },
-                    None => Job::Raster { data },
+                    None => Job::Raster { data, pixels: self.source.raster_pixels },
                 };
                 let id = JobId::Tile { tile, generation: decode.generation };
                 decode.work = DecodeWork::Running { job: in_flight(id, lane), image: Some(image) };
@@ -706,7 +707,7 @@ impl<'a> CopyStart<'a> {
                     bucket_geometry: contents.bucket_geometry.clone(),
                 }))
             }
-            Contents::Raster(raster) => Contents::Raster(RasterContents::with_shared_image(Arc::clone(&raster.image))),
+            Contents::Raster(raster) => Contents::Raster(RasterContents::new(raster.image.clone())),
             Contents::Dem(dem) => Contents::Dem(DemContents::new(dem.dem().clone())),
             Contents::Empty => Contents::Empty,
         };

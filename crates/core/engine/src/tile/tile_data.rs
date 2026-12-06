@@ -290,12 +290,12 @@ impl Wire for TileData {
             TileData::Mvt(tile) => {
                 w.push(0);
                 tile.promote_id().cloned().write(w);
-                payload::bytes::write(tile.bytes(), w);
+                payload::shared_bytes::write(tile.bytes(), w);
             }
             TileData::Mlt(tile) => {
                 w.push(1);
                 tile.promote_id().cloned().write(w);
-                payload::bytes::write(tile.bytes(), w);
+                payload::shared_bytes::write(tile.bytes(), w);
             }
             TileData::Features(features) => {
                 w.push(2);
@@ -312,11 +312,11 @@ impl Wire for TileData {
         Some(match r.byte()? {
             0 => {
                 let promote_id = Option::read(r)?;
-                TileData::Mvt(MvtTile::with_promote_id(Arc::new(payload::bytes::read(r)?), promote_id))
+                TileData::Mvt(MvtTile::with_promote_id(payload::shared_bytes::read(r)?, promote_id))
             }
             1 => {
                 let promote_id = Option::read(r)?;
-                TileData::Mlt(MltTile::with_promote_id(Arc::new(payload::bytes::read(r)?), promote_id))
+                TileData::Mlt(MltTile::with_promote_id(payload::shared_bytes::read(r)?, promote_id))
             }
             2 => TileData::Features(Arc::new(Vec::read(r)?)),
             3 => TileData::Cut(Arc::new(CutData::read(r)?)),

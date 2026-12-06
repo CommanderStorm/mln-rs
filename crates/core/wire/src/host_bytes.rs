@@ -3,8 +3,10 @@
 //! A tile worker's reply reaches the map's instance as JS arrays
 //! ([`payload`](crate::payload)). The vertex and index arrays among them can
 //! go from there to the GPU (`GPUQueue.writeBuffer`) without a copy in wasm
-//! memory; a reader that needs the bytes themselves copies them in
-//! (`to_vec`, `to_pod_vec`).
+//! memory, and an encoded image to the browser's decoder; a reader that
+//! needs the bytes themselves copies them in (`to_vec`, `to_pod_vec`). The
+//! arrays that an instance sends start out as `HostBytes` too, copied out of
+//! wasm memory once (`from_slice`).
 //!
 //! The buckets that hold them are `Send` and `Sync`, and a JS value is
 //! neither, so a `HostBytes` is a key into a table of its thread. The
@@ -35,6 +37,12 @@ impl HostBytes {
         HostBytes { key, len }
     }
 
+    /// A copy of `bytes` in a new JS array, which a host can transfer.
+    #[must_use]
+    pub fn from_slice(bytes: &[u8]) -> Self {
+        HostBytes::new(js_sys::Uint8Array::from(bytes))
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.len
@@ -53,9 +61,16 @@ impl HostBytes {
         array
     }
 
+    /// Takes the array out, to transfer it: `None` on a thread other than
+    /// the one that made it.
+    #[must_use]
+    pub fn into_array(self) -> Option<js_sys::Uint8Array> {
+        ARRAYS.with(|arrays| arrays.borrow_mut().remove(&self.key))
+    }
+
     /// A copy of the bytes in wasm memory.
     #[must_use]
-    pub(crate) fn to_vec(&self) -> Vec<u8> {
+    pub fn to_vec(&self) -> Vec<u8> {
         self.to_pod_vec()
     }
 

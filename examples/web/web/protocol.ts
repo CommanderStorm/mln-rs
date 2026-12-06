@@ -461,9 +461,10 @@ export type TileWorkerReport =
 
 /**
  * From a tile worker to the map's runtime, over a session's port: a batch of
- * replies, each its bytes and its payloads, or that its instance panicked.
+ * replies, each its bytes and its payloads (raster tiles' images as the
+ * bitmaps the browser decoded), or that its instance panicked.
  */
-export type FromTileWorker = Uint8Array[][] | { fatal: string };
+export type FromTileWorker = (Uint8Array | ImageBitmap)[][] | { fatal: string };
 
 declare global {
   /** The message of the panic that aborted this instance (src/lib.rs). */

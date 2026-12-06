@@ -27,6 +27,7 @@ use crate::draw::texture2d::Texture2D;
 use crate::draw::vertex_attribute::Uniforms;
 use crate::draw::vertices::VertexBuffer;
 use crate::log_target;
+use crate::tile_store::raster::RasterImage;
 
 /// The renderer's GPU resources, as a layer's hooks make and read them: the
 /// vertex and index buffers and the textures of its meshes, the meshes it
@@ -125,6 +126,19 @@ impl<'a> Resources<'a> {
         self.context.add_texture_with(|texture| {
             texture.set_image(Some(image));
             texture.set_mipmapped(true);
+            texture.set_sampler(sampler);
+        })
+    }
+
+    /// A texture of a raster image, which it shares, with a full chain of
+    /// mips if `mipmapped`, sampled as `sampler` says, which the first draw
+    /// that binds it uploads: a bitmap straight from the browser's decoder
+    /// to the GPU (`RasterImage::Bitmap`).
+    #[must_use]
+    pub fn raster_texture(&mut self, image: RasterImage, sampler: SamplerState, mipmapped: bool) -> Texture {
+        self.context.add_texture_with(|texture| {
+            texture.set_image(Some(image));
+            texture.set_mipmapped(mipmapped);
             texture.set_sampler(sampler);
         })
     }

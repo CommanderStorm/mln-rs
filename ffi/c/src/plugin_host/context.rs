@@ -790,7 +790,8 @@ pub(crate) fn tile_raster_info(handle: u64) -> Result<HostReply, Error> {
     let DynamicTileData::Raster(raster) = tile.inner.data() else {
         return HostReply::wire(&Option::<RasterTileMeta>::None);
     };
-    let img = raster.image();
+    // A plugin layer's source decodes its tiles to texels.
+    let img = raster.pixels().ok_or_else(|| Error::new(ErrorKind::NotFound, "tile's texels are not in memory"))?;
     let image_id = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();

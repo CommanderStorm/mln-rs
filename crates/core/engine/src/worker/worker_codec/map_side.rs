@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use mln_style::error::Error;
-use mln_wire::payload::Payloads;
+use mln_wire::payload::{Payload, Payloads};
 use mln_wire::shared::Role;
 
 use super::envelope::{self, Encoded};
@@ -28,11 +28,13 @@ impl MapCodec {
     }
 
     /// The frame of `run`: its header, then the keys of the shared values
-    /// that are gone on this side, then the job. Fails for what can't cross,
-    /// which then defines nothing.
-    pub(crate) fn encode_run(&mut self, run: &Run) -> Result<Vec<u8>, String> {
+    /// that are gone on this side, then the job, its large arrays (tile
+    /// data) as payloads. Fails for what can't cross, which then defines
+    /// nothing.
+    pub(crate) fn encode_run(&mut self, run: &Run) -> Result<Encoded, String> {
         let mut job = Vec::new();
-        let written = envelope::append(&mut job, &run.job, &mut self.tables);
+        let mut payloads = Payloads::new();
+        let written = envelope::append(&mut job, &run.job, (&mut payloads, &mut self.tables));
         self.tables.settle(written.is_ok());
         written?;
         // After the job, which keeps alive what it defines.
@@ -41,15 +43,14 @@ impl MapCodec {
         envelope::write_job_header(&mut bytes, &run.id);
         envelope::append(&mut bytes, &forget, ())?;
         bytes.extend_from_slice(&job);
-        Ok(bytes)
+        Ok(Encoded { bytes, payloads: payloads.into_vec() })
     }
 
-    /// The result in a reply's body. A body this side can't decode becomes
-    /// `Failed`.
-    pub(crate) fn decode_result(&mut self, body: Encoded) -> JobResult {
-        let Encoded { bytes, payloads } = body;
+    /// The result in a reply's `body`, whose payloads are `payloads`. A body
+    /// this side can't decode becomes `Failed`.
+    pub(crate) fn decode_result(&mut self, body: &[u8], payloads: Vec<Payload>) -> JobResult {
         let context = (Payloads::from(payloads), &mut self.tables, &*self.registry);
-        envelope::decode::<JobResult>(&bytes, context)
+        envelope::decode::<JobResult>(body, context)
             .unwrap_or_else(|error| JobResult::Failed(Error::failed(format!("a tile worker's reply: {error}"))))
     }
 }

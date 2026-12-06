@@ -27,8 +27,10 @@ slotmap.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-# `Gpu::write_buffer_from_host`: bytes in a JS array.
+# `Gpu::write_buffer_from_host`: bytes in a JS array;
+# `Gpu::write_texture_from_bitmap`: a decoded image in an `ImageBitmap`.
 js-sys.workspace = true
+web-sys = { workspace = true, features = ["ImageBitmap"] }
 
 [features]
 # The shading languages whose text the programs keep

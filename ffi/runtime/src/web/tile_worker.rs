@@ -4,7 +4,8 @@
 //! the messages). A host runs a tile's job as its message arrives, one job
 //! per message, so the browser's event loop runs between jobs; raster and
 //! raster-dem tiles' images decode in the browser's decoder, whose answer
-//! the job replies with later.
+//! the job replies with later. A raster tile's reply carries the decoded
+//! `ImageBitmap` itself, transferred.
 //!
 //! The JavaScript that runs the Web Worker sends `{fatal: message}` over
 //! each port instead when the instance panics, which it sees as an `error`
@@ -15,11 +16,11 @@ use std::sync::Arc;
 
 use mln_engine::Registry;
 use mln_engine::worker::worker_codec::{Encoded, TileWorkerHost};
-use mln_wire::payload::Payload;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
 
-use super::pump;
+use super::{frames, pump};
+use crate::log_target;
 
 /// The tile workers of one port.
 struct Connection {
@@ -75,7 +76,10 @@ pub fn serve_with_keep_alive(
             if data.is_null() {
                 connection.disconnect();
             } else {
-                connection.host.handle(&js_sys::Uint8Array::new(&data).to_vec());
+                // A malformed request gets the reply of a frame without a
+                // header: the map side then takes this instance as lost.
+                let request = frames::read(&data, false).and_then(|mut frames| frames.pop());
+                connection.host.handle(request.unwrap_or_default());
                 pump::wake();
             }
         });
@@ -100,21 +104,12 @@ impl Connection {
             return;
         }
         let transfer = js_sys::Array::new();
-        let batch: js_sys::Array = replies
-            .into_iter()
-            .map(|reply| {
-                std::iter::once(reply.bytes)
-                    .chain(reply.payloads.into_iter().map(Payload::into_vec))
-                    .map(|part| {
-                        let part = js_sys::Uint8Array::from(&part[..]);
-                        transfer.push(&part.buffer());
-                        part
-                    })
-                    .collect::<js_sys::Array>()
-            })
-            .collect();
-        if let Err(error) = self.port.post_message_with_transferable(&batch, &transfer) {
-            web_sys::console::error_2(&JsValue::from_str("posting tile worker replies failed:"), &error);
+        let batch: js_sys::Array = replies.into_iter().map(|reply| frames::write(reply, &transfer)).collect();
+        if let Err(error) = frames::post(&self.port, &batch, &transfer) {
+            tracing::error!(target: log_target::GENERAL, error = ?error, "Posting tile worker replies failed");
+            // The replies' jobs are lost: the map side gives them to another
+            // instance once it reads that this one is.
+            let _ = self.port.post_message(&js_sys::Array::of1(&frames::lost()));
         }
     }
 

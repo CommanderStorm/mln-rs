@@ -14,7 +14,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use mln_style::bitmap::PremultipliedImage;
 use mln_style::collections::VecSet;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
@@ -23,7 +22,7 @@ use mln_style::hash::HashMap;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::RasterEncoding;
 use mln_style::time::Instant;
-use mln_wire::payload::shared_bytes;
+use mln_wire::payload::{self, Payload, shared_bytes};
 use mln_wire::shared;
 use parking_lot::Mutex;
 
@@ -39,6 +38,7 @@ use crate::text::glyph::FontFaces;
 use crate::tile::dem_data::DEMData;
 use crate::tile::{OverscaledTileID, TileData, TileLayers};
 use crate::tile_store::contents::LayoutResult;
+use crate::tile_store::raster::RasterImage;
 use crate::worker::worker_codec::fields::{SharedAvailableImages, SharedSourceStyle};
 
 /// A source, as the renderer numbers it. Never reused within a renderer, so
@@ -111,15 +111,19 @@ mod resource_layer_type {
 #[derive(mln_wire::Wire)]
 pub(crate) enum Job {
     Layout(LayoutJob),
-    /// Decodes a raster tile's image.
+    /// Decodes a raster tile's image, whose encoded bytes a worker in
+    /// another wasm instance hands the browser's decoder as the JS array
+    /// they arrived in: to texels in memory if `pixels`, which a plugin
+    /// layer reads, and otherwise to what the GPU uploads.
     Raster {
-        #[wire(with = "shared_bytes")]
-        data: Arc<Vec<u8>>,
+        #[wire(with = "payload::raw")]
+        data: Payload,
+        pixels: bool,
     },
     /// Decodes a raster-dem tile's image into its DEM.
     Dem {
-        #[wire(with = "shared_bytes")]
-        data: Arc<Vec<u8>>,
+        #[wire(with = "payload::raw")]
+        data: Payload,
         encoding: RasterEncoding,
     },
     /// Decodes a plugin layer resource on a worker, producing wire-native
@@ -231,7 +235,7 @@ pub(crate) enum JobResult {
     /// `Cached(key)` missed: the worker evicted the data or never had it.
     NeedsData,
     /// A raster tile's image.
-    Raster(PremultipliedImage),
+    Raster(RasterImage),
     /// A raster-dem tile's DEM, with its border filled from its own edges.
     Dem(DEMData),
     /// A decoded plugin layer resource.
@@ -276,11 +280,11 @@ pub(crate) fn run_job(
             guard.finish(result, times);
         }
         // The guard goes with the decode, which replies when it answers.
-        Job::Raster { data } => decoder::decode(&data, move |image| {
+        Job::Raster { data, pixels } => decoder::decode_raster(&data, pixels, move |image| {
             let result = image.map_or_else(JobResult::Failed, JobResult::Raster);
             guard.finish(result, JobTimes::default());
         }),
-        Job::Dem { data, encoding } => decoder::decode(&data, move |image| {
+        Job::Dem { data, encoding } => decoder::decode_payload(&data, move |image| {
             let dem = image.and_then(|image| DEMData::new(&image, encoding).map_err(Error::failed));
             guard.finish(dem.map_or_else(JobResult::Failed, JobResult::Dem), JobTimes::default());
         }),

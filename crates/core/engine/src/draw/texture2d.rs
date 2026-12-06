@@ -11,6 +11,23 @@ use mln_gfx::texture2d::SamplerState;
 use mln_style::bitmap::PremultipliedImage;
 
 use crate::draw::resources::{Device, SharedGpuTexture};
+use crate::tile_store::raster::RasterImage;
+
+/// The image a texture's next upload writes.
+pub(crate) enum TextureImage {
+    Owned(Rc<PremultipliedImage>),
+    /// A raster image, which the texture shares with its tile.
+    Raster(RasterImage),
+}
+
+impl TextureImage {
+    fn size(&self) -> mln_style::size::Size {
+        match self {
+            TextureImage::Owned(image) => image.size,
+            TextureImage::Raster(image) => image.size(),
+        }
+    }
+}
 
 /// A texture of the renderer: its size, format and sampler state, the image
 /// it waits to upload, and once made, a texture of the backend's
@@ -28,7 +45,7 @@ pub(crate) struct Texture2D {
     /// The context's sampler of `sampler`, once a draw bound it.
     sampler_id: Option<SamplerId>,
     /// The image the next upload writes.
-    image: Option<Rc<PremultipliedImage>>,
+    image: Option<TextureImage>,
 }
 
 impl Texture2D {
@@ -166,9 +183,46 @@ impl Texture2D {
     /// Writes the image [`TextureMut::set_image`] set, if any.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, device: &mut Device) -> Result<(), GpuError> {
         match self.image.take() {
-            Some(image) if image.valid() => self.upload_data(gpu, device, &image.data, texture_size(image.size)),
-            _ => Ok(()),
+            None => Ok(()),
+            Some(TextureImage::Owned(image)) => self.upload_pixels(gpu, device, &image),
+            Some(TextureImage::Raster(RasterImage::Pixels(image))) => self.upload_pixels(gpu, device, &image),
+            #[cfg(target_family = "wasm")]
+            Some(TextureImage::Raster(RasterImage::Bitmap(bitmap))) => self.upload_bitmap(gpu, device, &bitmap),
         }
+    }
+
+    /// Writes `image` to the whole texture as `upload_data` does, unless it
+    /// has no pixels.
+    fn upload_pixels(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        device: &mut Device,
+        image: &PremultipliedImage,
+    ) -> Result<(), GpuError> {
+        if image.valid() { self.upload_data(gpu, device, &image.data, texture_size(image.size)) } else { Ok(()) }
+    }
+
+    /// Writes `bitmap` to the whole texture, first making it of its size,
+    /// and then its mips from it if it has any. Fails for a bitmap that was
+    /// transferred away.
+    #[cfg(target_family = "wasm")]
+    fn upload_bitmap(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        device: &mut Device,
+        bitmap: &mln_wire::host_bitmap::HostBitmap,
+    ) -> Result<(), GpuError> {
+        let size = Size::new(bitmap.width(), bitmap.height());
+        self.set_size(size);
+        if size.is_empty() {
+            return Ok(());
+        }
+        let texture = self.create(gpu, device)?;
+        let image = bitmap.bitmap().ok_or_else(|| GpuError::Invalid("an image bitmap that is gone".to_owned()))?;
+        gpu.write_texture_from_bitmap(texture, 0, 0, &image)?;
+        device.stats.num_texture_updates += 1;
+        device.stats.texture_update_bytes += size.width as usize * size.height as usize * 4;
+        if self.mipmapped { gpu.generate_mipmaps(texture) } else { Ok(()) }
     }
 
     /// The texture a draw binds, made through `gpu` and holding its image.
@@ -242,12 +296,25 @@ impl<'a> TextureMut<'a> {
 
     /// Sets the RGBA image the next upload writes, and the texture's size to
     /// the image's.
-    pub(crate) fn set_image(&mut self, image: Option<Rc<PremultipliedImage>>) {
+    pub(crate) fn set_image(&mut self, image: Option<impl Into<TextureImage>>) {
+        let image = image.map(Into::into);
         if let Some(image) = &image {
-            self.set_size(texture_size(image.size));
+            self.set_size(texture_size(image.size()));
             self.set_format(TextureFormat::Rgba8Unorm);
         }
         self.texture.image = image;
+    }
+}
+
+impl From<Rc<PremultipliedImage>> for TextureImage {
+    fn from(image: Rc<PremultipliedImage>) -> Self {
+        TextureImage::Owned(image)
+    }
+}
+
+impl From<RasterImage> for TextureImage {
+    fn from(image: RasterImage) -> Self {
+        TextureImage::Raster(image)
     }
 }
 

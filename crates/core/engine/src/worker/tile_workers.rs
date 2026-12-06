@@ -27,10 +27,11 @@ pub(crate) struct Lane(pub(crate) usize);
 /// decoded from.
 pub(crate) enum ReplyBody {
     Result(Box<JobResult>),
-    /// The bytes of a reply of a lane's worker instance, the `instance`th
-    /// that lane had.
+    /// A reply of a lane's worker instance, the `instance`th that lane had,
+    /// whose body starts at `body` of its bytes.
     Encoded {
-        body: Encoded,
+        reply: Encoded,
+        body: usize,
         instance: u64,
     },
 }

@@ -30,6 +30,7 @@
 //! canvases that a session's attach and surface changes hand its worker in
 //! the session's side here, until the worker takes them.
 
+mod frames;
 pub mod pump;
 pub mod shaper;
 pub mod tile_worker;

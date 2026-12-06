@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use mln_style::error::Error;
-use mln_wire::payload::Payloads;
+use mln_wire::payload::{Payload, Payloads};
 use mln_wire::shared::Role;
 
 use super::envelope::{self, Encoded};
@@ -24,13 +24,13 @@ impl WorkerCodec {
         WorkerCodec { tables: Tables::new(Role::Copies), registry }
     }
 
-    /// Decodes a job's body: forgets what the map side lists as gone, then
-    /// reads the job. Fails for a job that names a registration this side's
-    /// registry lacks.
-    pub(crate) fn decode_job(&mut self, body: &[u8]) -> Result<Job, String> {
+    /// Decodes a job's body, whose payloads are `payloads`: forgets what the
+    /// map side lists as gone, then reads the job. Fails for a job that names
+    /// a registration this side's registry lacks.
+    pub(crate) fn decode_job(&mut self, body: &[u8], payloads: Vec<Payload>) -> Result<Job, String> {
         let (forget, job): (Vec<Vec<u64>>, &[u8]) = envelope::take(body)?;
         self.tables.forget(&forget);
-        envelope::decode(job, (&mut self.tables, &*self.registry))
+        envelope::decode(job, (Payloads::from(payloads), &mut self.tables, &*self.registry))
     }
 
     /// Encodes `reply`, with how long its stages took, its arrays as

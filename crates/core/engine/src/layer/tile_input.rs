@@ -27,7 +27,7 @@ use crate::source::{DemTiles, RasterTiles};
 use crate::text::atlas::ImagePosition;
 use crate::tile_store::contents::GeometryContents;
 use crate::tile_store::dem::DemContents;
-use crate::tile_store::raster::RasterContents;
+use crate::tile_store::raster::{RasterContents, RasterImage};
 
 /// What a layer of the style half `T` draws from: a kind of tile and what
 /// such a tile holds for the layer, its [`Data`](Self::Data).
@@ -168,12 +168,23 @@ impl<'a> RasterTile<'a> {
         })
     }
 
-    /// The tile's image.
+    /// The tile's image, which a texture uploads.
     #[must_use]
-    pub fn image(self) -> &'a PremultipliedImage {
+    pub fn image(self) -> RasterImage {
         match self {
-            RasterTile::Tile(raster) => &raster.image,
-            RasterTile::Image(image) => &image.image,
+            RasterTile::Tile(raster) => raster.image.clone(),
+            RasterTile::Image(image) => RasterImage::Pixels(Arc::clone(&image.image)),
+        }
+    }
+
+    /// The tile's texels, where they are in memory: in the browser, a
+    /// raster tile's stay in the bitmap the browser decoded
+    /// (`RasterImage::Bitmap`).
+    #[must_use]
+    pub fn pixels(self) -> Option<&'a PremultipliedImage> {
+        match self {
+            RasterTile::Tile(raster) => raster.image.pixels(),
+            RasterTile::Image(image) => Some(&image.image),
         }
     }
 

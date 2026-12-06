@@ -9,8 +9,10 @@
 //!
 //! - Large byte arrays (encoded tiles, decoded images and DEMs, vertex and
 //!   index arrays) travel beside a frame's bytes as payloads (`Encoded`,
-//!   `mln_wire::payload`), which a host transfers to the other instance
-//!   rather than copies.
+//!   `mln_wire::payload`), both ways, which a host transfers to the other
+//!   instance rather than copies. In the browser a raster tile's decoded
+//!   image travels as the `ImageBitmap` the browser decoded it into, which
+//!   the map side uploads as it is (`RasterImage::Bitmap`).
 //! - What many jobs share crosses once per instance, then by key
 //!   (`mln_wire::shared`): source styles, layers, their evaluated
 //!   properties and their expressions, and sets of images. A

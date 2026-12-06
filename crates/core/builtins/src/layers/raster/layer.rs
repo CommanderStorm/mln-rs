@@ -10,7 +10,6 @@
 // second. A texture keeps whether every texel of its image is opaque, which
 // lets a draw of it at full opacity draw in the opaque pass.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
@@ -91,13 +90,11 @@ impl RenderRasterLayer {
                 previous.texture
             }
             _ => {
-                let opaque = opaque_image(data.image());
-                let image = Rc::new(data.image().clone());
-                let texture = if mipmapped {
-                    res.mipmapped_image_texture(image, sampler)
-                } else {
-                    res.image_texture(image, sampler)
-                };
+                // Browser `ImageBitmap` tiles keep their pixels off the CPU,
+                // so we can't verify every alpha byte without a readback and
+                // treat them as translucent.
+                let opaque = data.image().pixels().is_some_and(opaque_image);
+                let texture = res.raster_texture(data.image(), sampler, mipmapped);
                 ImageTexture { texture, opaque }
             }
         }

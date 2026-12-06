@@ -161,7 +161,7 @@ fn an_empty_raster_tile_draws_nothing_and_a_missing_one_cannot_draw() {
 /// The size of the image raster tile `id` shows.
 fn image_size(tiles: &OneTile, id: &OverscaledTileID) -> Option<Size> {
     match tiles.tile_at(id).contents() {
-        Some(Contents::Raster(raster)) => Some(raster.image.size),
+        Some(Contents::Raster(raster)) => Some(raster.image.size()),
         _ => None,
     }
 }

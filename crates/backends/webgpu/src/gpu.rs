@@ -842,13 +842,18 @@ impl Gpu for WebGpu {
         if desc.usage.sampled {
             usage |= wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
         }
+        let format = texture_format(desc.format);
+        // `copyExternalImageToTexture` (`write_texture_from_bitmap`) writes
+        // only to textures it can render to.
+        if cfg!(target_family = "wasm") && desc.usage.sampled && format == wgpu::TextureFormat::Rgba8Unorm {
+            usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+        }
         if desc.usage.render_target {
             usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
         }
         if desc.usage.copy_src {
             usage |= wgpu::TextureUsages::COPY_SRC;
         }
-        let format = texture_format(desc.format);
         // A compute pass writes the mips of a texture that shaders can write,
         // on a device that runs it, and a render pass for each level those of
         // another (`generate_mipmaps`).
@@ -914,6 +919,54 @@ impl Gpu for WebGpu {
                 rows_per_image: Some(region.size.height),
             },
             wgpu::Extent3d { width: region.size.width, height: region.size.height, depth_or_array_layers: 1 },
+        );
+        self.writes.note_queue_write();
+        Ok(())
+    }
+
+    /// Copies the bitmap with `GPUQueue.copyExternalImageToTexture`, which
+    /// takes its texels as they are: premultiplied, unflipped, and with no
+    /// colour conversion from a bitmap decoded without one.
+    ///
+    /// wgpu panics where the browser's call throws, so this checks first
+    /// what makes it throw: a closed or transferred bitmap, which has no
+    /// texels left, and a copy outside the bitmap, which the whole bitmap's
+    /// can't be. A bitmap decoded from bytes is never cross-origin.
+    #[cfg(target_family = "wasm")]
+    fn write_texture_from_bitmap(
+        &mut self,
+        texture: TextureId,
+        x: u32,
+        y: u32,
+        bitmap: &web_sys::ImageBitmap,
+    ) -> Result<(), GpuError> {
+        let texture = &self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?.texture;
+        let usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        if !texture.usage().contains(usage) || texture.format() != wgpu::TextureFormat::Rgba8Unorm {
+            return Err(GpuError::Invalid("a bitmap written to a texture that isn't sampled RGBA8".to_owned()));
+        }
+        let (width, height) = (bitmap.width(), bitmap.height());
+        if width == 0 || height == 0 {
+            return Err(GpuError::Invalid("a bitmap that was closed or transferred".to_owned()));
+        }
+        if width > texture.width().saturating_sub(x) || height > texture.height().saturating_sub(y) {
+            return Err(GpuError::Invalid("a bitmap written outside its texture".to_owned()));
+        }
+        self.device.queue().copy_external_image_to_texture(
+            &wgpu::CopyExternalImageSourceInfo {
+                source: wgpu::ExternalImageSource::ImageBitmap(bitmap.clone()),
+                origin: wgpu::Origin2d::ZERO,
+                flip_y: false,
+            },
+            wgpu::CopyExternalImageDestInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+                color_space: wgpu::PredefinedColorSpace::Srgb,
+                premultiplied_alpha: true,
+            },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
         self.writes.note_queue_write();
         Ok(())

@@ -1371,7 +1371,9 @@ impl TileBackend for EngineTile<'_> {
         let DynamicTileData::Raster(raster) = self.inner.data() else {
             return None;
         };
-        let img = raster.image();
+        // A plugin layer's source decodes its tiles to texels
+        // (`SourceInfo::raster_pixels`).
+        let img = raster.pixels()?;
         let image_id = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();

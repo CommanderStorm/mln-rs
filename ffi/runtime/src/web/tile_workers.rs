@@ -2,12 +2,14 @@
 //! `WorkerInstances` over a `MessagePort` to each, whose other end a Web
 //! Worker serves with [`tile_worker::serve`](super::tile_worker::serve).
 //!
-//! A request goes as its bytes, transferred. A batch of replies comes back
-//! as an array, each reply an array of `Uint8Array`s: its bytes, then its
-//! payloads (pixels, vertices, indices), which the map takes as they are
-//! (`mln_wire::host_bytes`). A Web Worker whose instance panicked sends
-//! `{fatal: message}` instead: its jobs are lost, and a new Web Worker takes
-//! its place if the map side can start one.
+//! A request goes as its frame, and a batch of replies comes back as an
+//! array of them (`frames`). A request's payloads are the tiles' encoded
+//! data; a reply's are pixels, vertices and indices as `Uint8Array`s, and
+//! raster tiles' images as the `ImageBitmap`s the browser decoded them into.
+//! A Web Worker whose instance panicked sends `{fatal: message}` instead:
+//! its jobs are lost, and a new Web Worker takes its place if the map side
+//! can start one. So are they when a batch is malformed, or when a request
+//! can't be posted.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,8 +18,6 @@ use std::sync::Arc;
 use mln_engine::Registry;
 use mln_engine::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances};
 use mln_style::hash::HashMap;
-use mln_wire::host_bytes::HostBytes;
-use mln_wire::payload::Payload;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
 
@@ -129,6 +129,9 @@ impl WebPluginsHandle {
     }
 }
 
+use super::frames;
+use crate::log_target;
+
 type PortWithHandle = (web_sys::MessagePort, Option<Rc<WorkerHandle>>);
 type RespawnFn = Box<dyn Fn(usize) -> Option<PortWithHandle>>;
 
@@ -171,6 +174,17 @@ struct Handlers {
     on_fatal: Box<dyn Fn(usize, JsValue)>,
 }
 
+impl Handlers {
+    /// Reports instance `instance`, behind the port whose loss `lost` says,
+    /// lost, unless that port did already: its replacement, which takes the
+    /// instance's place, mustn't be lost too.
+    fn lose(&self, instance: usize, lost: &Cell<bool>) {
+        if !lost.replace(true) {
+            self.sink.lost(instance);
+        }
+    }
+}
+
 /// Tile worker instances behind `MessagePort`s, instance `i` behind port `i`.
 /// Dropping it disconnects them.
 struct PortInstances {
@@ -183,6 +197,8 @@ struct PortInstances {
 /// pool worker serving it so retired workers terminate once their ports drop.
 struct Port {
     port: web_sys::MessagePort,
+    /// Whether the port's instance was reported lost.
+    lost: Rc<Cell<bool>>,
     _listener: Closure<dyn FnMut(web_sys::MessageEvent)>,
     _worker: Option<Rc<WorkerHandle>>,
     /// Cleared on a per-connection `{setupError}` so a failing registry replay
@@ -201,32 +217,37 @@ impl Port {
         let handlers = Rc::clone(handlers);
         let allow_respawn = Rc::new(Cell::new(true));
         let allow_respawn_cb = Rc::clone(&allow_respawn);
+        let lost = Rc::new(Cell::new(false));
+        let port_lost = Rc::clone(&lost);
         let listener = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
             let data = event.data();
-            match data.dyn_into::<js_sys::Array>() {
-                Ok(batch) => {
-                    for reply in batch.iter() {
-                        handlers.sink.send(instance, decode(&reply.unchecked_into()));
-                    }
+            if !js_sys::Array::is_array(&data) {
+                // Read for its bitmaps, which it closes.
+                let _ = frames::read(&data, true);
+                let setup_error = js_sys::Reflect::get(&data, &JsValue::from_str("setupError"))
+                    .ok()
+                    .filter(|value| !value.is_undefined() && !value.is_null());
+                if let Some(message) = setup_error {
+                    allow_respawn_cb.set(false);
+                    (handlers.on_fatal)(instance, message);
+                } else {
+                    let message = js_sys::Reflect::get(&data, &JsValue::from_str("fatal")).unwrap_or(data);
+                    (handlers.on_fatal)(instance, message);
                 }
-                Err(data) => {
-                    let setup_error = js_sys::Reflect::get(&data, &JsValue::from_str("setupError"))
-                        .ok()
-                        .filter(|value| !value.is_undefined() && !value.is_null());
-                    if let Some(message) = setup_error {
-                        allow_respawn_cb.set(false);
-                        (handlers.on_fatal)(instance, message);
-                        handlers.sink.lost(instance);
-                    } else {
-                        let message = js_sys::Reflect::get(&data, &JsValue::from_str("fatal")).unwrap_or(data);
-                        (handlers.on_fatal)(instance, message);
-                        handlers.sink.lost(instance);
-                    }
-                }
+                handlers.lose(instance, &lost);
+                return;
+            }
+            let Some(replies) = frames::read(&data, true) else {
+                tracing::error!(target: log_target::GENERAL, instance, "A tile worker sent a malformed batch of replies");
+                handlers.lose(instance, &lost);
+                return;
+            };
+            for reply in replies {
+                handlers.sink.send(instance, reply);
             }
         });
         port.set_onmessage(Some(listener.as_ref().unchecked_ref()));
-        Port { port, _listener: listener, _worker: worker, allow_respawn }
+        Port { port, lost: port_lost, _listener: listener, _worker: worker, allow_respawn }
     }
 
     fn disconnect(&self) {
@@ -247,24 +268,19 @@ impl PortInstances {
     }
 }
 
-/// A reply as a Web Worker sends it.
-fn decode(reply: &js_sys::Array) -> Encoded {
-    let mut parts = reply.iter().map(js_sys::Uint8Array::from);
-    let bytes = parts.next().map(|bytes| bytes.to_vec()).unwrap_or_default();
-    let payloads = parts.map(|part| Payload::Host(HostBytes::new(part))).collect();
-    Encoded { bytes, payloads }
-}
-
 impl WorkerInstances for PortInstances {
     fn count(&self) -> usize {
         self.ports.len()
     }
 
-    fn post(&mut self, instance: usize, request: Vec<u8>) {
-        let bytes = js_sys::Uint8Array::from(&request[..]);
-        let transfer = js_sys::Array::of1(&bytes.buffer());
-        if let Err(error) = self.ports[instance].port.post_message_with_transferable(&bytes, &transfer) {
-            web_sys::console::error_2(&JsValue::from_str("posting to a tile worker failed:"), &error);
+    fn post(&mut self, instance: usize, request: Encoded) {
+        let transfer = js_sys::Array::new();
+        let request = frames::write(request, &transfer);
+        let port = &self.ports[instance];
+        if let Err(error) = frames::post(&port.port, &request, &transfer) {
+            tracing::error!(target: log_target::GENERAL, instance, error = ?error, "Posting to a tile worker failed");
+            // Its jobs, which it never gets, go to another.
+            self.handlers.lose(instance, &port.lost);
         }
     }
 

@@ -2944,6 +2944,7 @@ dependencies = [
  "slotmap",
  "thiserror 2.0.21",
  "tracing",
+ "web-sys",
 ]
 
 [[package]]
@@ -3318,6 +3319,7 @@ dependencies = [
  "parking_lot",
  "pollster",
  "tracing",
+ "web-sys",
  "web-time",
  "wgpu",
 ]
@@ -3333,6 +3335,7 @@ dependencies = [
  "js-sys",
  "mln-rs-wire-derive",
  "parking_lot",
+ "web-sys",
 ]
 
 [[package]]

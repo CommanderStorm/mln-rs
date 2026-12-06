@@ -32,9 +32,11 @@ wgpu.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 wgpu = { workspace = true, features = ["naga-ir"] }
 
-# `write_buffer_from_host`: bytes in a JS array.
+# `write_buffer_from_host`: bytes in a JS array; `write_texture_from_bitmap`:
+# a decoded image in an `ImageBitmap`.
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
+web-sys = { workspace = true, features = ["ImageBitmap"] }
 
 # The programs, which the tests compile and draw with, and the conformance
 # cases that `WebGpu`'s tests run; and the maps of the built-ins over a stub

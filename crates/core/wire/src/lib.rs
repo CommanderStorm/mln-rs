@@ -37,6 +37,8 @@
 extern crate self as mln_wire;
 
 #[cfg(all(target_family = "wasm", feature = "js"))]
+pub mod host_bitmap;
+#[cfg(all(target_family = "wasm", feature = "js"))]
 pub mod host_bytes;
 pub mod payload;
 pub mod shared;

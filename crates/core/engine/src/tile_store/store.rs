@@ -223,6 +223,10 @@ pub(crate) struct SourceInfo {
     counter: u64,
     /// The tiles' jobs run on the render thread as soon as they're ready.
     pub(crate) synchronous: bool,
+    /// Whether a plugin layer reads the source's raster tiles' texels, so
+    /// that their images decode to texels in memory, not to a bitmap that
+    /// only the GPU reads (`RasterImage::Bitmap`).
+    pub(crate) raster_pixels: bool,
     pub(crate) feature_state: SourceFeatureState,
 }
 
@@ -238,6 +242,7 @@ impl SourceInfo {
             data_version: 0,
             counter: 0,
             synchronous: false,
+            raster_pixels: false,
             feature_state: SourceFeatureState::new(),
         }
     }

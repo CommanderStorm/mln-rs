@@ -41,7 +41,7 @@ pub trait WorkerInstances {
     /// How many there are; frames go to `0..count()`.
     fn count(&self) -> usize;
     /// Sends a frame to the host of instance `instance`.
-    fn post(&mut self, instance: usize, request: Vec<u8>);
+    fn post(&mut self, instance: usize, request: Encoded);
     /// Puts a new instance, with a new host, in the place of `instance`,
     /// which was lost; its replies no longer arrive. Returns whether it
     /// could.
@@ -152,22 +152,16 @@ impl RemoteWorkers {
         }
     }
 
-    fn job_reply(
-        &mut self,
-        lane: Lane,
-        id: JobId,
-        times: JobTimes,
-        body: &[u8],
-        payloads: Vec<Payload>,
-    ) -> Option<TileEvent> {
+    /// The event of `reply`, a reply to job `id`, whose body starts at
+    /// `body` of its bytes.
+    fn job_reply(&mut self, lane: Lane, id: JobId, times: JobTimes, reply: Encoded, body: usize) -> Option<TileEvent> {
         // A reply of an instance lost since isn't in flight any more.
         let remote = self.lanes.get_mut(lane.0)?;
         if !remote.in_flight.remove(&id) {
             return None;
         }
-        let size = body.len() + payloads.iter().map(Payload::len).sum::<usize>();
-        self.bytes.1 += size as u64;
-        let body = ReplyBody::Encoded { body: Encoded { bytes: body.to_vec(), payloads }, instance: remote.instance };
+        self.bytes.1 += encoded_len(&reply) as u64;
+        let body = ReplyBody::Encoded { reply, body, instance: remote.instance };
         Some(TileEvent::Reply { lane, id, body, times })
     }
 
@@ -213,7 +207,7 @@ impl TileWorkers for RemoteWorkers {
         match remote.codec.encode_run(&run) {
             Ok(request) => {
                 remote.in_flight.insert(run.id);
-                self.bytes.0 += request.len() as u64;
+                self.bytes.0 += encoded_len(&request) as u64;
                 instances.post(lane.0, request);
             }
             // As a worker reports a job it can't decode.
@@ -233,7 +227,10 @@ impl TileWorkers for RemoteWorkers {
             return self.lose(lane);
         };
         match envelope::read_reply_header(&reply.bytes) {
-            Some((id, times, body)) => self.job_reply(lane, id, times, body, reply.payloads),
+            Some((id, times, body)) => {
+                let body = reply.bytes.len() - body.len();
+                self.job_reply(lane, id, times, reply, body)
+            }
             None => self.lose(lane),
         }
     }
@@ -241,9 +238,10 @@ impl TileWorkers for RemoteWorkers {
     fn decode(&mut self, lane: Lane, body: ReplyBody) -> Option<JobResult> {
         match body {
             ReplyBody::Result(result) => Some(*result),
-            ReplyBody::Encoded { body, instance } => {
+            ReplyBody::Encoded { reply, body, instance } => {
                 let remote = self.lanes.get_mut(lane.0).filter(|remote| remote.instance == instance)?;
-                Some(remote.codec.decode_result(body))
+                let body = reply.bytes.get(body..).unwrap_or_default();
+                Some(remote.codec.decode_result(body, reply.payloads))
             }
         }
     }
@@ -251,6 +249,11 @@ impl TileWorkers for RemoteWorkers {
     fn bytes(&self) -> (u64, u64) {
         self.bytes
     }
+}
+
+/// The bytes of a frame and its payloads.
+fn encoded_len(encoded: &Encoded) -> usize {
+    encoded.bytes.len() + encoded.payloads.iter().map(Payload::len).sum::<usize>()
 }
 
 /// Worker instances on threads of this process: a `TileWorkerHost` on each
@@ -267,7 +270,7 @@ pub struct ThreadWorkerInstances {
 /// to it, in order. Dropping it lets the thread end once it handled the
 /// requests sent before, and waits for it.
 struct WorkerThread {
-    requests: mpsc::Sender<Vec<u8>>,
+    requests: mpsc::Sender<Encoded>,
     _thread: Joined,
 }
 
@@ -290,11 +293,11 @@ impl ThreadWorkerInstances {
 
     fn start(instance: usize, registry: &Arc<Registry>, replies: &ReplySink) -> Option<WorkerThread> {
         let (registry, replies) = (Arc::clone(registry), replies.clone());
-        let (requests, received) = mpsc::channel::<Vec<u8>>();
+        let (requests, received) = mpsc::channel::<Encoded>();
         let thread = crate::exec::thread::spawn(format!("TileWorker {instance}"), move || {
             let host = TileWorkerHost::new(registry, move |reply| replies.send(instance, reply));
             for request in received {
-                host.handle(&request);
+                host.handle(request);
             }
         });
         match thread {
@@ -312,7 +315,7 @@ impl WorkerInstances for ThreadWorkerInstances {
         self.threads.len()
     }
 
-    fn post(&mut self, instance: usize, request: Vec<u8>) {
+    fn post(&mut self, instance: usize, request: Encoded) {
         if let Some(thread) = &self.threads[instance] {
             let _ = thread.requests.send(request);
         }

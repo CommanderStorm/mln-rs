@@ -53,6 +53,7 @@ js-sys.workspace = true
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = [
   "HtmlCanvasElement",
+  "ImageBitmap",
   "WebGl2RenderingContext",
   "WebGlContextAttributes",
   "WebGlFramebuffer",
