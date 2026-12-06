@@ -55,9 +55,9 @@ background work between frames, so that each frame shows the same on every run.
 suites twice, in one worker process per CPU (`MLN_RENDER_TEST_JOBS=<n>` sets the
 number; 1 runs them in the test's own process): as they are, and with the tile
 workers behind the worker codec of the browser build (`--tile-worker-codec 2`).
-It writes each test's actual, expected and diff images, an HTML report of the
-tests that failed, and every result as JSON, to `render_tests/` and
-`render_tests_through_the_codec/` in `target/tmp/`, or in the directory that
+It writes each non-passing test's actual, expected and diff images, an HTML
+report of the tests that failed, and every result as JSON, to `render_tests/`
+and `render_tests_through_the_codec/` in `target/tmp/`, or in the directory that
 `MLN_TEST_OUTPUT` names. `cargo run -p mln-rs-render-test -- --help` lists the
 runner's options, such as `--filter` and `--jobs`.
 

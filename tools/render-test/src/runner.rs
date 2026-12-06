@@ -118,8 +118,9 @@ impl Runner {
         }
     }
 
-    /// Runs `test`, writes its actual, expected and diff images or JSON to
-    /// its directory of the output, and returns how it ended.
+    /// Runs `test`, writes a non-passing test's actual, expected and diff
+    /// images or JSON to its directory of the output, and returns how it
+    /// ended.
     pub(crate) fn run(&self, test: &TestCase) -> TestResult {
         let _deadline = self.timeout.map(|limit| Watchdog::new(limit).arm());
         self.try_run(test).unwrap_or_else(|error| TestResult::errored(&test.id, test.ignored.clone(), error))
@@ -215,32 +216,57 @@ impl Runner {
                 .map_err(|e| format!("Failed to write {}: {e}", path.display()))
         };
         if let Some(image) = &outcome.image {
-            write("actual.png", &encode_png(image))?;
             // In logical pixels, as the report shows it.
             let logical = |physical: u32| ((physical as f32 / options.pixel_ratio).round() as u32).max(1);
             result.image_size = Some((logical(image.size.width), logical(image.size.height)));
         }
         if let Some(actual) = outcome.features {
-            write("actual.json", serde_json::to_string_pretty(&actual).expect("JSON serializes").as_bytes())?;
+            let write_actual = || -> Result<(), String> {
+                if let Some(image) = &outcome.image {
+                    write("actual.png", &encode_png(image))?;
+                }
+                write("actual.json", serde_json::to_string_pretty(&actual).expect("JSON serializes").as_bytes())
+            };
             let files = test.expected_files(".json");
-            let first = files.first().ok_or("The test has no expected result")?;
+            let Some(first) = files.first() else {
+                let _ = write_actual();
+                return Err("The test has no expected result".to_owned());
+            };
             let mut expected = Vec::new();
             for file in &files {
-                let text = std::fs::read(file).map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
-                expected.push(
-                    serde_json::from_slice(&text).map_err(|e| format!("Failed to parse {}: {e}", first.display()))?,
-                );
+                let text = match std::fs::read(file) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        let _ = write_actual();
+                        return Err(format!("Failed to read {}: {e}", file.display()));
+                    }
+                };
+                match serde_json::from_slice(&text) {
+                    Ok(value) => expected.push(value),
+                    Err(e) => {
+                        let _ = write_actual();
+                        return Err(format!("Failed to parse {}: {e}", first.display()));
+                    }
+                }
             }
             if !expected.iter().any(|expected| json_equal(&actual, expected)) {
                 result.status = Status::Failed;
+                write_actual()?;
                 result.query_diff = Some(json_diff(&actual, &expected[0]));
             }
         } else if let Some(image) = &outcome.image {
             let allowed = test.allowed.unwrap_or(options.allowed);
-            let compared = compare_image(image, &test.expected_files(".png"), options.threshold)?;
+            let compared = match compare_image(image, &test.expected_files(".png"), options.threshold) {
+                Ok(compared) => compared,
+                Err(error) => {
+                    let _ = write("actual.png", &encode_png(image));
+                    return Err(error);
+                }
+            };
             result.difference = Some(compared.difference);
             if compared.difference > allowed {
                 result.status = Status::Failed;
+                write("actual.png", &encode_png(image))?;
                 write("expected.png", &compared.expected)?;
                 write("diff.png", &encode_png(&compared.diff))?;
             } else if test.expectations.is_some() && !self.self_check {

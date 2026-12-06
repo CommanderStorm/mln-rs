@@ -68,9 +68,22 @@ all_compile = false
 "brew:vulkan-validationlayers" = { version = "latest", os = "macos" }
 "brew:vulkan-headers" = { version = "latest", os = "macos" }
 
-[deps.pnpm]
+# The browser demo's packages (examples/web/package.json). A CACHEDIR.TAG keeps
+# devices-cli from copying node_modules to a device with the root package's
+# tests.
+[deps.web]
 auto = true
-dir = "examples/web"
+description = "Install the browser demo's packages from its pnpm-lock.yaml"
+sources = [
+  "examples/web/package.json",
+  "examples/web/pnpm-lock.yaml",
+  "examples/web/pnpm-workspace.yaml",
+]
+outputs = [
+  "examples/web/node_modules/.modules.yaml",
+  "examples/web/node_modules/CACHEDIR.TAG",
+]
+run = "pnpm --dir examples/web install --frozen-lockfile && node -e \"require('node:fs').writeFileSync('examples/web/node_modules/CACHEDIR.TAG', 'Signature: 8a477f597d28d172789f06886806bc55\\n')\""
 
 # Once per user and Unicode version. One curl command, which cmd runs on
 # Windows too; --fail-early and --remove-on-error leave a file that it couldn't

@@ -363,6 +363,8 @@ fn tests_pass_fail_and_error() {
     for file in ["actual.png", "expected.png", "diff.png"] {
         assert!(out.join("static/fails").join(file).is_file(), "{file}");
     }
+    assert!(!out.join("static/passes").exists());
+    assert!(out.join("static/no-expected/actual.png").is_file());
     let json: Vec<crate::report::TestResult> =
         serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(json, result.results);
@@ -420,6 +422,8 @@ fn query_tests_compare_features() {
     let result = suite.run("{}");
     assert_eq!(status(&result, "query/empty"), Status::Passed);
     assert_eq!(status(&result, "query/one"), Status::Failed);
+    assert!(!suite.path("out/query/empty").exists());
+    assert!(suite.path("out/query/one/actual.json").is_file());
     assert!(
         result.results.iter().find(|r| r.id == "query/one").unwrap().query_diff.as_ref().unwrap().contains("Feature")
     );

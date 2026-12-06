@@ -16,8 +16,8 @@ pub enum Status {
 }
 
 /// What a test that ran left: its status, and what the report shows of it.
-/// Its actual, expected and diff images or JSON are in the run's output, in
-/// the test's id's directory.
+/// For a test that didn't pass, its actual, expected and diff images or JSON
+/// are in the run's output, in the test's id's directory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TestResult {
     pub id: String,

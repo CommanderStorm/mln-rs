@@ -10,7 +10,7 @@ Runs the render and query tests of a manifest's suites.
 
 Options:
   --manifest <path>          The manifest: its suites, ignores and expectations
-  --output <dir>             Where the HTML report and each test's images go
+  --output <dir>             Where the HTML report and failing tests' images go
   --filter <regex>           Run only the tests whose id the regex matches
   --jobs <n>                 Run the tests in n worker processes
                              (default 1: in this process; 0: one per CPU)
@@ -27,7 +27,7 @@ Options:
 pub struct Arguments {
     /// The manifest of the run's suites.
     pub manifest: PathBuf,
-    /// Where the HTML report and each test's images go.
+    /// Where the HTML report and failing tests' images go.
     pub output: PathBuf,
     /// A regex that the id of each test to run matches.
     pub filter: Option<String>,
