@@ -168,6 +168,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     if (drawable.pitch_with_map) {
         position = projectTileWithElevation(position.xy, position.z, projection);
     }
+    position = applyLayerDepth(position, projection);
     const float2 tex_origin = float2(vertx.tex_origin);
 
     return {
@@ -369,6 +370,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     if (drawable.pitch_with_map) {
         position = projectTileWithElevation(position.xy, position.z, projection);
     }
+    position = applyLayerDepth(position, projection);
     const float2 tex_origin = float2(vertx.tex_origin);
 
     // A glyph's edge's gamma, scaled by clip w, and the inner edge of its
@@ -629,6 +631,7 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]], uin
     if (drawable.pitch_with_map) {
         position = projectTileWithElevation(position.xy, position.z, projection);
     }
+    position = applyLayerDepth(position, projection);
     const bool is_icon = (is_sdf == ICON);
     const float2 texsize = is_icon ? drawable.texsize_icon : drawable.texsize;
     const float2 tex_origin = float2(vertx.tex_origin);

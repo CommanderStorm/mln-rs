@@ -131,7 +131,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const half antialiasblur = 1.0 / DEVICE_PIXEL_RATIO / (radius + stroke_width);
 
     return {
-        .position       = position,
+        .position       = (props.pitch_with_map || (position.z >= 0.0 && position.z <= position.w))
+                              ? applyLayerDepth(position, projectionVector[uboIndex])
+                              : position,
         .extrude        = extrude,
         .antialiasblur  = antialiasblur,
 

@@ -14,6 +14,7 @@ pub static VERTEX_TEXEL: Program = Program {
     buffers: &[],
     paint_params: None,
     projection: Projection::None,
+    clip_layer_depth: false,
     attributes: &[Attribute::new("pos_texel", Short4)],
     instance_attributes: &[],
     textures: &[ProgramTexture::texels("image", Stages::Vertex)],
@@ -33,6 +34,7 @@ pub static TERRAIN_PROBE: Program = Program {
     buffers: &[TERRAIN_SURFACE],
     paint_params: None,
     projection: Projection::None,
+    clip_layer_depth: false,
     attributes: &[
         // Where a probe draws, in clip x and y, then where it reads the
         // height, in tile units.

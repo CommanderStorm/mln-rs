@@ -1857,9 +1857,14 @@ impl RenderLayer for DynamicHosted {
         }
     }
 
-    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+    fn upload(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        clip_depth: Option<crate::draw::draws::ClipLayerDepth>,
+    ) {
         if self.base.is_renderable {
-            self.draws.upload(gpu, context);
+            self.draws.upload(gpu, context, clip_depth);
         }
     }
 

@@ -17,6 +17,7 @@ pub static CIRCLE: Program = Program {
     ],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         POS,
         Attribute::new("color", Float4),

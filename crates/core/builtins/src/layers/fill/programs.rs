@@ -104,6 +104,7 @@ pub static FILL: Program = Program {
     buffers: FILL_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[POS, FILL_COLOR, FILL_OPACITY, FILL_ARC],
     instance_attributes: &[],
     textures: &[],
@@ -116,6 +117,7 @@ pub static FILL_OUTLINE: Program = Program {
     buffers: FILL_OUTLINE_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[POS, FILL_OUTLINE_COLOR, FILL_OPACITY, FILL_ARC],
     instance_attributes: &[],
     textures: &[],
@@ -130,6 +132,7 @@ pub static FILL_PATTERN: Program = Program {
     buffers: FILL_PATTERN_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         POS,
         FILL_COLOR,
@@ -154,6 +157,7 @@ pub static FILL_OUTLINE_PATTERN: Program = Program {
     buffers: FILL_PATTERN_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         POS,
         FILL_COLOR,
@@ -178,6 +182,7 @@ pub static FILL_OUTLINE_INSTANCED: Program = Program {
     buffers: FILL_OUTLINE_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[POS],
     instance_attributes: &[
         FILL_OUTLINE_COLOR,
@@ -210,6 +215,7 @@ pub static FILL_OUTLINE_PULLED: Program = Program {
     ],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[],
     instance_attributes: &[],
     textures: &[],
@@ -226,6 +232,7 @@ pub static FILL_OUTLINE_PATTERN_INSTANCED: Program = Program {
     buffers: FILL_PATTERN_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[POS],
     instance_attributes: &[
         FILL_COLOR,

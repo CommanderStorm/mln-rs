@@ -172,6 +172,7 @@ void main() {
     if (pitch_with_map != 0) {
         gl_Position = projectTileWithElevation(gl_Position.xy, gl_Position.z);
     }
+    gl_Position = applyLayerDepth(gl_Position);
 
     vec2 tex_origin = vec2(a_tex_origin);
     vec2 texsize = MLN_ELEM(drawableVector).texsize;
@@ -372,6 +373,7 @@ void main() {
     if (pitch_with_map != 0) {
         gl_Position = projectTileWithElevation(gl_Position.xy, gl_Position.z);
     }
+    gl_Position = applyLayerDepth(gl_Position);
 
     vec2 tex_origin = vec2(a_tex_origin);
     vec2 texsize = MLN_ELEM(drawableVector).texsize;
@@ -643,6 +645,7 @@ void main() {
     if (pitch_with_map != 0) {
         gl_Position = projectTileWithElevation(gl_Position.xy, gl_Position.z);
     }
+    gl_Position = applyLayerDepth(gl_Position);
 
     bool is_icon = (is_sdf == ICON);
     v_is_icon = int(is_icon);

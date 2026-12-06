@@ -43,6 +43,7 @@ pub static TERRAIN: Program = Program {
     ],
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     // A grid vertex: x and y in tile units, whether it is a skirt's lower
     // edge, and 0.
     attributes: &[Attribute::new("pos", Short4)],
@@ -60,6 +61,7 @@ pub static TERRAIN_DEPTH: Program = Program {
     buffers: &[TERRAIN_DRAWABLE, TERRAIN_SURFACE],
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[Attribute::new("pos", Short4)],
     instance_attributes: &[],
     textures: &[ProgramTexture::UNUSED, ProgramTexture::UNUSED, GROUND_DEM],

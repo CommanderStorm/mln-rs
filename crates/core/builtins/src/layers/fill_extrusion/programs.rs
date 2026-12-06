@@ -77,6 +77,7 @@ pub static FILL_EXTRUSION: Program = Program {
     buffers: FILL_EXTRUSION_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[
         POS,
         FILL_EXTRUSION_DECIMALS_ED,
@@ -101,6 +102,7 @@ pub static FILL_EXTRUSION_INSTANCED: Program = Program {
     buffers: FILL_EXTRUSION_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[POS],
     instance_attributes: &[
         FILL_EXTRUSION_OUTLINE_POS,
@@ -129,6 +131,7 @@ pub static FILL_EXTRUSION_WALL: Program = Program {
     buffers: FILL_EXTRUSION_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[
         POS,
         FILL_EXTRUSION_OUTLINE_POS,
@@ -166,6 +169,7 @@ pub static FILL_EXTRUSION_PULLED: Program = Program {
     ],
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[],
     instance_attributes: &[],
     textures: &[ELEVATION_COLORS],
@@ -182,6 +186,7 @@ pub static FILL_EXTRUSION_PATTERN: Program = Program {
     buffers: FILL_EXTRUSION_PATTERN_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[
         POS,
         FILL_EXTRUSION_DECIMALS_ED,
@@ -208,6 +213,7 @@ pub static FILL_EXTRUSION_PATTERN_INSTANCED: Program = Program {
     buffers: FILL_EXTRUSION_PATTERN_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[POS],
     instance_attributes: &[
         FILL_EXTRUSION_OUTLINE_POS,
@@ -237,6 +243,7 @@ pub static FILL_EXTRUSION_PATTERN_WALL: Program = Program {
     buffers: FILL_EXTRUSION_PATTERN_BUFFERS,
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[
         POS,
         FILL_EXTRUSION_OUTLINE_POS,

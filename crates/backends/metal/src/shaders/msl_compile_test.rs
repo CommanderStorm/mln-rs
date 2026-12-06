@@ -84,8 +84,15 @@ fn uniform_properties(text: &str) -> BTreeSet<String> {
 
 /// ProgramParameters(1.0), the projection defines, and a uniform define per
 /// name.
-fn defines<'a>(projection: ProjectionVariant, uniforms: impl IntoIterator<Item = &'a String>) -> Vec<(String, String)> {
+fn defines<'a>(
+    program: &Program,
+    projection: ProjectionVariant,
+    uniforms: impl IntoIterator<Item = &'a String>,
+) -> Vec<(String, String)> {
     let mut defines = vec![("DEVICE_PIXEL_RATIO".to_owned(), "1.0".to_owned())];
+    if program.clip_layer_depth {
+        defines.push(("CLIP_LAYER_DEPTH".to_owned(), String::new()));
+    }
     if projection.is_globe() {
         defines.push((GLOBE_DEFINE.to_owned(), String::new()));
     }
@@ -114,10 +121,12 @@ fn every_shader_source_compiles() {
             // Every property per vertex, every property as a uniform, and each
             // one alone as a uniform.
             let mut variants = vec![
-                ("no uniforms".to_owned(), defines(projection, [])),
-                ("all uniforms".to_owned(), defines(projection, &properties)),
+                ("no uniforms".to_owned(), defines(program, projection, [])),
+                ("all uniforms".to_owned(), defines(program, projection, &properties)),
             ];
-            variants.extend(properties.iter().map(|name| (format!("uniform {name}"), defines(projection, [name]))));
+            variants.extend(
+                properties.iter().map(|name| (format!("uniform {name}"), defines(program, projection, [name]))),
+            );
             for (variant, defines) in variants {
                 match compile(&device, &text, &defines, source.fast_math) {
                     Ok(library) => {
@@ -217,8 +226,8 @@ fn pipelines_build_with_the_programs_attributes() {
         ];
         let variants = projection_variants(program).iter().flat_map(|&projection| {
             [
-                (format!("{projection:?}, no uniforms"), defines(projection, [])),
-                (format!("{projection:?}, all uniforms"), defines(projection, &properties)),
+                (format!("{projection:?}, no uniforms"), defines(program, projection, [])),
+                (format!("{projection:?}, all uniforms"), defines(program, projection, &properties)),
             ]
         });
         for (variant, defines) in variants {

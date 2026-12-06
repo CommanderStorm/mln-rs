@@ -5,7 +5,7 @@ use mln_style::time::Instant;
 
 use super::{RenderOrchestrator, SourceContents, layer_source};
 use crate::draw::context::Context;
-use crate::draw::draws::{DrawOrder, Group, depth_range_size};
+use crate::draw::draws::{ClipLayerDepth, DrawOrder, Group, depth_range_size};
 use crate::draw::resources::Resources;
 use crate::layer::render_layer::RenderLayer;
 use crate::map::MapMode;
@@ -43,9 +43,51 @@ impl RenderOrchestrator {
     /// Uploads the GPU objects of the frame's draws: the layers' draw
     /// groups and what draws into their targets, in drawing order, the
     /// globe's depth, the terrain, the sky and the atmosphere.
-    pub(crate) fn upload_draws(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+    pub(crate) fn upload_draws(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        context: &mut Context,
+        draw_groups_count: usize,
+        cutoffs: PassCutoffs,
+        clip_layer_depth: bool,
+    ) {
+        let main_depth_range_size = depth_range_size(draw_groups_count);
+        let mut current_layer = (draw_groups_count as u32).wrapping_sub(1);
         for layer in &mut self.layers {
-            layer.upload(gpu, context);
+            let mut groups = 0u32;
+            layer.visit_draw_groups(&mut |_| groups += 1);
+            if !layer.is_routed() {
+                let depth = (clip_layer_depth && groups > 0 && current_layer >= cutoffs.depth_test)
+                    .then_some(ClipLayerDepth { depth_range_size: main_depth_range_size, current_layer });
+                layer.upload(gpu, context, depth);
+            }
+            for _ in 0..groups {
+                current_layer = current_layer.saturating_sub(1);
+            }
+        }
+        for run_index in 0..self.shared.order().len() {
+            let Run::Shared(target) = self.shared.order()[run_index] else { continue };
+            let mut groups = 0u32;
+            for index in self.shared.writers(target) {
+                self.layers[index].visit_draw_groups(&mut |_| groups += 1);
+            }
+            let target_depth_range_size = depth_range_size(groups as usize);
+            let target_cutoffs = pass_cutoffs_of(self.shared.writers(target).map(|index| (&*self.layers[index], true)));
+            let writers: smallvec::SmallVec<[usize; 8]> = self.shared.writers(target).collect();
+            let mut target_layer = groups.wrapping_sub(1);
+            for index in writers {
+                let layer = &mut self.layers[index];
+                let mut layer_groups = 0u32;
+                layer.visit_draw_groups(&mut |_| layer_groups += 1);
+                let depth =
+                    (clip_layer_depth && layer_groups > 0 && target_layer >= target_cutoffs.depth_test).then_some(
+                        ClipLayerDepth { depth_range_size: target_depth_range_size, current_layer: target_layer },
+                    );
+                layer.upload(gpu, context, depth);
+                for _ in 0..layer_groups {
+                    target_layer = target_layer.saturating_sub(1);
+                }
+            }
         }
         self.globe_depth_pass.upload(gpu, context);
         self.terrain.upload(gpu, context);

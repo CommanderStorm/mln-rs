@@ -224,19 +224,35 @@ vec4 projectTileFor3D(vec2 pos, float elevation) {
     return interpolateProjectionFor3D(pos, projectToSphere(pos + MLN_PROJECTION.translate, pos), elevation);
 }
 
+vec4 applyLayerDepth(vec4 position) {
+    return position;
+}
+
 #endif
 
 #else
 
 #ifdef MLN_PROJECTION
 
+// On non-globe projections, `depth_offset` carries a 2D read-only layer's
+// depth in (0, 1) when the draw uses a fixed [0, 1] viewport instead of a
+// per-layer depth range, mapped to OpenGL's [-1, 1] clip Z.
+vec4 applyLayerDepth(vec4 position) {
+#ifdef CLIP_LAYER_DEPTH
+    if (MLN_PROJECTION.depth_offset > 0.0) {
+        position.z = (MLN_PROJECTION.depth_offset * 2.0 - 1.0) * position.w;
+    }
+#endif
+    return position;
+}
+
 vec4 projectTile(vec2 pos) {
-    return MLN_PROJECTION.matrix * vec4(pos, 0.0, 1.0);
+    return applyLayerDepth(MLN_PROJECTION.matrix * vec4(pos, 0.0, 1.0));
 }
 
 // Pole vertices only exist on the globe; put them behind the near plane so their triangles are clipped.
 vec4 projectTile(vec2 pos, vec2 rawPos) {
-    vec4 result = MLN_PROJECTION.matrix * vec4(pos, 0.0, 1.0);
+    vec4 result = applyLayerDepth(MLN_PROJECTION.matrix * vec4(pos, 0.0, 1.0));
     if (rawPos.y < GLOBE_POLE_NORTH_Y || rawPos.y > GLOBE_POLE_SOUTH_Y) {
         result.z = -10000000.0;
     }

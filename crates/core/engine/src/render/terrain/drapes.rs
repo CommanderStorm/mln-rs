@@ -1052,10 +1052,6 @@ impl Drapes {
             let size = Size::new(*size, *size);
             let parameters = parameters.drape(transform, clip_masks, composite, size, tile.to_unwrapped());
             for drape in stacks.iter_mut().filter(|drape| drape.updated) {
-                let context = &mut *parameters.context;
-                for layer in &drape.layers {
-                    layer.draws.upload(gpu, context);
-                }
                 let layers = &drape.layers;
                 drape.groups = DrawGroups::of(
                     |visit| {
@@ -1065,6 +1061,10 @@ impl Drapes {
                     },
                     |tiles| parameters.stencil_clear_tiles(tiles),
                 );
+                let context = &mut *parameters.context;
+                for layer in &mut drape.layers {
+                    layer.draws.upload(gpu, context, None);
+                }
             }
             // The masks of the tiles of every stack that draws again, which
             // their passes clip to in turn.

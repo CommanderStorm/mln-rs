@@ -156,7 +156,7 @@ impl GlobeDepthPass {
 
     /// Uploads the meshes of the frame's draws.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
-        self.frame.upload(gpu, context);
+        self.frame.upload(gpu, context, None);
     }
 
     /// Draws the frame's draws of the pass into the open pass of `gpu`, the

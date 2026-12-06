@@ -147,7 +147,11 @@ fn main(in: VertexInput) -> VertexOutput {
 
     let antialiasblur = 1.0 / max(DEVICE_PIXEL_RATIO * radius_with_stroke, 1e-6);
 
-    out.position = position;
+    out.position = select(
+        position,
+        applyLayerDepth(position, projection),
+        pitch_with_map || (position.z >= 0.0 && position.z <= position.w),
+    );
     out.extrude = extrude;
     out.antialiasblur = antialiasblur;
 

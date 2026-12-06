@@ -786,6 +786,7 @@ fn leak_program(validated: ValidatedProgram) -> &'static Program {
         buffers: leak_slice(buffers),
         paint_params: validated.paint_params,
         projection: validated.projection,
+        clip_layer_depth: false,
         attributes: leak_slice(attributes),
         instance_attributes: leak_slice(instance_attributes),
         textures: leak_slice(textures),

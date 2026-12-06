@@ -234,15 +234,34 @@ fn projectTileFor3D(pos: vec2<f32>, elevation: f32, projection: ProjectionUBO) -
     return interpolateProjectionFor3D(pos, projectToSphere(pos + projection.translate, pos, projection), elevation, projection);
 }
 
+fn applyLayerDepth(position: vec4<f32>, projection: ProjectionUBO) -> vec4<f32> {
+    return position;
+}
+
 #else
 
+// On non-globe projections, `projection.depth_offset` carries a 2D read-only
+// layer's depth in (0, 1) when the draw uses a fixed [0, 1] viewport instead
+// of a per-layer depth range, and 0.0 when the projection matrix's own Z stays.
+fn applyLayerDepth(position: vec4<f32>, projection: ProjectionUBO) -> vec4<f32> {
+#ifdef CLIP_LAYER_DEPTH
+    var result = position;
+    if (projection.depth_offset > 0.0) {
+        result.z = projection.depth_offset * result.w;
+    }
+    return result;
+#else
+    return position;
+#endif
+}
+
 fn projectTile(pos: vec2<f32>, projection: ProjectionUBO) -> vec4<f32> {
-    return projection.matrix * vec4<f32>(pos, 0.0, 1.0);
+    return applyLayerDepth(projection.matrix * vec4<f32>(pos, 0.0, 1.0), projection);
 }
 
 // Pole vertices only exist on the globe; put them behind the near plane so their triangles are clipped.
 fn projectTileWithPoles(pos: vec2<f32>, rawPos: vec2<f32>, projection: ProjectionUBO) -> vec4<f32> {
-    var result = projection.matrix * vec4<f32>(pos, 0.0, 1.0);
+    var result = applyLayerDepth(projection.matrix * vec4<f32>(pos, 0.0, 1.0), projection);
     if (rawPos.y < GLOBE_POLE_NORTH_Y || rawPos.y > GLOBE_POLE_SOUTH_Y) {
         result.z = -10000000.0;
     }

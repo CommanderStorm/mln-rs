@@ -228,15 +228,31 @@ vec4 projectTileFor3D(vec2 pos, float elevation, ProjectionUBO projection) {
     return interpolateProjectionFor3D(pos, projectToSphere(pos + projection.translate, pos, projection), elevation, projection);
 }
 
+vec4 applyLayerDepth(vec4 position, ProjectionUBO projection) {
+    return position;
+}
+
 #else
 
+// On non-globe projections, `projection.depth_offset` carries a 2D read-only
+// layer's depth in (0, 1) when the draw uses a fixed [0, 1] viewport instead
+// of a per-layer depth range, and 0.0 when the projection matrix's own Z stays.
+vec4 applyLayerDepth(vec4 position, ProjectionUBO projection) {
+#ifdef CLIP_LAYER_DEPTH
+    if (projection.depth_offset > 0.0) {
+        position.z = projection.depth_offset * position.w;
+    }
+#endif
+    return position;
+}
+
 vec4 projectTile(vec2 pos, ProjectionUBO projection) {
-    return projection.matrix * vec4(pos, 0.0, 1.0);
+    return applyLayerDepth(projection.matrix * vec4(pos, 0.0, 1.0), projection);
 }
 
 // Pole vertices only exist on the globe; put them behind the near plane so their triangles are clipped.
 vec4 projectTile(vec2 pos, vec2 rawPos, ProjectionUBO projection) {
-    vec4 result = projection.matrix * vec4(pos, 0.0, 1.0);
+    vec4 result = applyLayerDepth(projection.matrix * vec4(pos, 0.0, 1.0), projection);
     if (rawPos.y < GLOBE_POLE_NORTH_Y || rawPos.y > GLOBE_POLE_SOUTH_Y) {
         result.z = -10000000.0;
     }
@@ -294,6 +310,10 @@ vec4 projectTileWithElevation(vec2 pos, float elevation) {
 
 vec4 projectTileFor3D(vec2 pos, float elevation) {
     return projectTileFor3D(pos, elevation, MLN_PROJECTION);
+}
+
+vec4 applyLayerDepth(vec4 position) {
+    return applyLayerDepth(position, MLN_PROJECTION);
 }
 
 float projectLineThickness(float tileY) {

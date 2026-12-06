@@ -231,15 +231,31 @@ inline float4 projectTileFor3D(float2 pos, float elevation, device const Project
     return interpolateProjectionFor3D(pos, projectToSphere(pos + projection.translate, pos, projection), elevation, projection);
 }
 
+inline float4 applyLayerDepth(float4 position, device const ProjectionUBO&) {
+    return position;
+}
+
 #else
 
+// On non-globe projections, `projection.depth_offset` carries a 2D read-only
+// layer's depth in (0, 1) when the draw uses a fixed [0, 1] viewport instead
+// of a per-layer depth range, and 0.0 when the projection matrix's own Z stays.
+inline float4 applyLayerDepth(float4 position, device const ProjectionUBO& projection) {
+#ifdef CLIP_LAYER_DEPTH
+    if (projection.depth_offset > 0.0) {
+        position.z = projection.depth_offset * position.w;
+    }
+#endif
+    return position;
+}
+
 inline float4 projectTile(float2 pos, device const ProjectionUBO& projection) {
-    return projection.matrix * float4(pos, 0.0, 1.0);
+    return applyLayerDepth(projection.matrix * float4(pos, 0.0, 1.0), projection);
 }
 
 // Pole vertices only exist on the globe; put them behind the near plane so their triangles are clipped.
 inline float4 projectTile(float2 pos, float2 rawPos, device const ProjectionUBO& projection) {
-    float4 result = projection.matrix * float4(pos, 0.0, 1.0);
+    float4 result = applyLayerDepth(projection.matrix * float4(pos, 0.0, 1.0), projection);
     if (rawPos.y < GLOBE_POLE_NORTH_Y || rawPos.y > GLOBE_POLE_SOUTH_Y) {
         result.z = -10000000.0;
     }

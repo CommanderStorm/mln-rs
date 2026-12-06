@@ -204,6 +204,14 @@ impl Default for Draw {
     }
 }
 
+/// Parameters for writing a 2D read-only layer's depth into clip-space Z
+/// (`ProjectionUBO::depth_offset`) during [`Group::upload`].
+#[derive(Clone, Copy, Debug)]
+pub struct ClipLayerDepth {
+    pub(crate) depth_range_size: f32,
+    pub(crate) current_layer: u32,
+}
+
 /// One of a group's draws as the engine draws it. Its uniform values are
 /// the entries at its index in the storage buffers of its group.
 struct GroupDraw {
@@ -213,6 +221,9 @@ struct GroupDraw {
     pass: RenderPass,
     depth: Depth,
     clip: bool,
+    /// Whether this draw's `ProjectionUBO::depth_offset` carries its clip-space
+    /// 2D layer depth, allowing a fixed `(0.0, 1.0)` viewport depth range.
+    clip_layer_depth: bool,
 }
 
 /// Where a program's blocks of each draw are in the bytes a draw was pushed
@@ -374,6 +385,7 @@ impl Pushes {
         order: &[(i64, usize)],
         paint_params: Option<&GlobalPaintParamsUBO>,
         buffers: &mut DrawBuffers,
+        projections: &mut Vec<ProjectionUBO>,
     ) {
         let Pushes { pushed, bytes, programs, shared, shared_bytes, scratch } = self;
         for of in programs.iter_mut() {
@@ -440,12 +452,9 @@ impl Pushes {
                 BufferKind::Vertices(_) => {}
             }
         }
+        projections.clear();
         if per_draw_projection {
-            scratch.clear();
-            for &(_, index) in order {
-                scratch.extend_from_slice(bytemuck::bytes_of(&pushed[index].projection));
-            }
-            buffers.write_storage(gpu, PROJECTION_ID, scratch, context.device());
+            projections.extend(order.iter().map(|&(_, index)| pushed[index].projection));
         }
         if let Some(paint_params) = paint_params.filter(|_| reads_paint_params) {
             buffers.write_pod(gpu, PAINT_PARAMS_ID, paint_params, context.device());
@@ -465,6 +474,9 @@ pub struct Group {
     /// The buffers the draws bind, by id, and the bindings of the meshes
     /// they draw.
     buffers: DrawBuffers,
+    /// The per-draw projections in drawing order, written to `PROJECTION_ID`
+    /// during [`upload`](Self::upload) once the pass's layer depth is known.
+    projections: Vec<ProjectionUBO>,
     /// How the draws composite onto the frame in the translucent pass, as one
     /// surface, after they draw into a texture of their own; `None` where
     /// they draw straight onto the frame.
@@ -487,6 +499,7 @@ impl Default for Group {
             id: SimpleIdentity::new(),
             draws: Vec::new(),
             buffers: DrawBuffers::default(),
+            projections: Vec::new(),
             composite: None,
             stencil_tiles: Vec::new(),
             pending: Vec::new(),
@@ -542,6 +555,7 @@ impl Group {
             pass: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
+            clip_layer_depth: false,
         }));
         self
     }
@@ -634,6 +648,7 @@ impl Group {
             pass: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
+            clip_layer_depth: false,
         }));
         Ok(self)
     }
@@ -655,6 +670,7 @@ impl Group {
     /// that dropped.
     pub(crate) fn clear(&mut self) {
         self.draws.clear();
+        self.projections.clear();
         self.clear_pushed();
         self.buffers.sweep();
     }
@@ -678,8 +694,10 @@ impl Group {
         tiles: impl IntoIterator<Item = UnwrappedTileID>,
     ) {
         self.order.sort_unstable();
-        if !self.order.is_empty() {
-            self.pushes.write(gpu, context, &self.order, paint_params, &mut self.buffers);
+        if self.order.is_empty() {
+            self.projections.clear();
+        } else {
+            self.pushes.write(gpu, context, &self.order, paint_params, &mut self.buffers, &mut self.projections);
         }
         let Group { draws, pending, order, stencil_tiles, .. } = self;
         draws.clear();
@@ -725,8 +743,26 @@ impl Group {
         self.draws.iter().map(|draw| &draw.mesh)
     }
 
-    /// Uploads the meshes of the draws, in drawing order.
-    pub(crate) fn upload(&self, gpu: &mut dyn Gpu, context: &mut Context) {
+    /// Writes the per-draw projections (patching `depth_offset` for draws
+    /// eligible for clip-space 2D layer depth) and uploads the meshes of the
+    /// draws, in drawing order.
+    pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
+        if !self.projections.is_empty() {
+            for (draw, projection) in self.draws.iter_mut().zip(&mut self.projections) {
+                let use_clip = match (clip_depth, draw.depth) {
+                    (Some(depth), Depth::Layer { sub_layer, mask: DepthMaskType::ReadOnly })
+                        if draw.mesh.program().clip_layer_depth =>
+                    {
+                        projection.depth_offset =
+                            PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, sub_layer);
+                        true
+                    }
+                    _ => false,
+                };
+                draw.clip_layer_depth = use_clip;
+            }
+            self.buffers.write_storage(gpu, PROJECTION_ID, bytemuck::cast_slice(&self.projections), context.device());
+        }
         for draw in &self.draws {
             draw.mesh.upload(gpu, context);
         }
@@ -779,7 +815,12 @@ impl Group {
             let (depth, stencil) = match draw.depth {
                 Depth::Off => (DepthMode::disabled(), tile_stencil()),
                 Depth::Layer { sub_layer, mask } => {
-                    (parameters.depth_mode_for_sublayer(sub_layer, mask), tile_stencil())
+                    let depth = if draw.clip_layer_depth {
+                        parameters.depth_mode_for_clip_sublayer(mask)
+                    } else {
+                        parameters.depth_mode_for_sublayer(sub_layer, mask)
+                    };
+                    (depth, tile_stencil())
                 }
                 Depth::Volume { mask } => (
                     parameters.depth_mode_for_3d(mask),
@@ -967,12 +1008,12 @@ impl Draws {
 
     /// Uploads the meshes of the groups' draws: those into the frame's
     /// targets, then the main group's.
-    pub(crate) fn upload(&self, gpu: &mut dyn Gpu, context: &mut Context) {
+    pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
         if self.started {
-            for (_, group) in &self.targets[..self.frame_targets] {
-                group.upload(gpu, context);
+            for (_, group) in &mut self.targets[..self.frame_targets] {
+                group.upload(gpu, context, None);
             }
-            self.main.upload(gpu, context);
+            self.main.upload(gpu, context, clip_depth);
         }
     }
 
@@ -1051,8 +1092,8 @@ impl SingleDraw {
     }
 
     /// Uploads the mesh, if the draw's blocks were written.
-    pub(crate) fn upload(&self, gpu: &mut dyn Gpu, context: &mut Context) {
-        self.group.upload(gpu, context);
+    pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+        self.group.upload(gpu, context, None);
     }
 
     /// Draws the draw, if it draws in the pass, into the open pass of `gpu`,
@@ -1169,6 +1210,7 @@ mod tests {
         ],
         paint_params: None,
         projection: Projection::PerDraw,
+        clip_layer_depth: false,
         attributes: &[POS],
         instance_attributes: &[],
         textures: &[],
@@ -1232,7 +1274,7 @@ mod tests {
             assert!(group.push_raw(&raw_mesh, draw, &[&per_draw]).is_ok());
             assert!(group.push_at_raw(&raw_mesh, tile, &proj, clipped, &[&per_draw]).is_ok());
             group.finish(gpu, context, None, [tile.to_unwrapped()]);
-            group.upload(gpu, context);
+            group.upload(gpu, context, None);
             assert_eq!(group.draws.len(), 2);
             assert_eq!(group.stencil_tiles, vec![tile.to_unwrapped()]);
         });
@@ -1256,6 +1298,92 @@ mod tests {
             mesh.bind_vertices(&mut res, &binding);
             mesh.upload(res.gpu, res.context);
             assert!(res.context.vertices(&extra).is_some_and(|stored| !stored.needs_upload()));
+        });
+    }
+
+    static TEST_CLIP_DEPTH_PROGRAM: Program = Program {
+        name: "TestClipDepthProgram",
+        buffers: &[],
+        paint_params: None,
+        projection: Projection::PerDraw,
+        clip_layer_depth: true,
+        attributes: &[POS],
+        instance_attributes: &[],
+        textures: &[],
+        properties: &[],
+        sources: Sources::NONE,
+    };
+
+    #[test]
+    fn clip_layer_depth_patches_only_eligible_readonly_draws() {
+        with_context(|gpu, context| {
+            let opt_in = test_mesh(context, &TEST_CLIP_DEPTH_PROGRAM);
+            let opt_out = test_mesh(context, &TEST_RAW_PROGRAM);
+            let tile = OverscaledTileID::new(0, 0, mln_style::tile_id::CanonicalTileID::new(0, 0, 0));
+            let proj = ProjectionUBO::default();
+            let depth = ClipLayerDepth { depth_range_size: 0.9, current_layer: 4 };
+
+            let mut group = Group::default();
+            // 0: ReadOnly on opt-in program -> uses clip-space layer depth.
+            group.push_at(
+                &opt_in,
+                tile,
+                &proj,
+                Draw { order: 0, depth: Depth::Layer { sub_layer: 2, mask: DepthMaskType::ReadOnly }, ..Draw::DEFAULT },
+                (),
+            );
+            // 1: ReadWrite on opt-in program -> keeps viewport depth range (avoids self-z-fighting).
+            group.push_at(
+                &opt_in,
+                tile,
+                &proj,
+                Draw {
+                    order: 1,
+                    depth: Depth::Layer { sub_layer: 1, mask: DepthMaskType::ReadWrite },
+                    ..Draw::DEFAULT
+                },
+                (),
+            );
+            // 2: ReadOnly on non-opt-in program -> keeps viewport depth range.
+            let per_draw = vec![0u8; size_of::<LayerCompositeUBO>()];
+            group
+                .push_at_raw(
+                    &opt_out,
+                    tile,
+                    &proj,
+                    Draw {
+                        order: 2,
+                        depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadOnly },
+                        ..Draw::DEFAULT
+                    },
+                    &[&per_draw],
+                )
+                .unwrap();
+            group.block(&SkyPropsUBO::default());
+
+            group.finish(gpu, context, None, []);
+            group.upload(gpu, context, Some(depth));
+
+            let expected_z = PaintParameters::sublayer_depth(depth.depth_range_size, depth.current_layer, 2);
+            assert!(group.draws[0].clip_layer_depth);
+            assert_eq!(group.projections[0].depth_offset, expected_z);
+            assert!(!group.draws[1].clip_layer_depth);
+            assert_eq!(group.projections[1].depth_offset, 0.0);
+            assert!(!group.draws[2].clip_layer_depth);
+            assert_eq!(group.projections[2].depth_offset, 0.0);
+
+            // Without ClipLayerDepth (e.g. globe, horizon, terrain), all draws fall back.
+            group.push_at(
+                &opt_in,
+                tile,
+                &proj,
+                Draw { order: 0, depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadOnly }, ..Draw::DEFAULT },
+                (),
+            );
+            group.finish(gpu, context, None, []);
+            group.upload(gpu, context, None);
+            assert!(!group.draws[0].clip_layer_depth);
+            assert_eq!(group.projections[0].depth_offset, 0.0);
         });
     }
 }

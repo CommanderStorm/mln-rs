@@ -56,6 +56,7 @@ pub static SYMBOL_ICON: Program = Program {
     buffers: &[SYMBOL_BUFFERS[0], ProgramBuffer { stages: Stages::Fragment, ..SYMBOL_BUFFERS[1] }],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         SYMBOL_POS_OFFSET,
         SYMBOL_DATA,
@@ -81,6 +82,7 @@ pub static SYMBOL_SDF: Program = Program {
     buffers: SYMBOL_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         SYMBOL_POS_OFFSET,
         SYMBOL_DATA,
@@ -110,6 +112,7 @@ pub static SYMBOL_TEXT_AND_ICON: Program = Program {
     buffers: SYMBOL_BUFFERS,
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         SYMBOL_POS_OFFSET,
         SYMBOL_DATA,

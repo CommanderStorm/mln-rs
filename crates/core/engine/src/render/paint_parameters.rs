@@ -661,16 +661,33 @@ impl<'a> PaintParameters<'a> {
     }
 
     #[must_use]
+    pub(crate) fn sublayer_depth(depth_range_size: f32, current_layer: u32, n: u8) -> f32 {
+        // Wrapping unsigned arithmetic, then a float product.
+        let steps =
+            (1u32.wrapping_add(current_layer)).wrapping_mul(Self::NUM_SUBLAYERS as u32).wrapping_add(u32::from(n));
+        depth_range_size + steps as f32 * Self::DEPTH_EPSILON
+    }
+
+    #[must_use]
     pub(crate) fn depth_mode_for_sublayer(&self, n: u8, mask: DepthMaskType) -> DepthMode {
         if !self.depth_test_enabled_for_layer() {
             return DepthMode::disabled();
         }
 
-        // Wrapping unsigned arithmetic, then a float product.
-        let steps =
-            (1u32.wrapping_add(self.current_layer)).wrapping_mul(Self::NUM_SUBLAYERS as u32).wrapping_add(u32::from(n));
-        let depth = self.depth_range_size + steps as f32 * Self::DEPTH_EPSILON;
+        let depth = Self::sublayer_depth(self.depth_range_size, self.current_layer, n);
         DepthMode { func: CompareFunction::LessEqual, mask, range: (depth, depth) }
+    }
+
+    /// Depth state for a 2D sub-layer draw whose vertex shader writes its
+    /// layer depth in clip-space Z (`applyLayerDepth`), keeping a fixed
+    /// `[0, 1]` viewport depth range.
+    #[must_use]
+    pub(crate) fn depth_mode_for_clip_sublayer(&self, mask: DepthMaskType) -> DepthMode {
+        if !self.depth_test_enabled_for_layer() {
+            return DepthMode::disabled();
+        }
+
+        DepthMode { func: CompareFunction::LessEqual, mask, range: (0.0, 1.0) }
     }
 
     /// The depth of `depth_mode_for_sublayer(0, ..)` where 2D layers write

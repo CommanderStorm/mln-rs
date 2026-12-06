@@ -141,6 +141,15 @@ void main() {
         float factor = props.scale_with_map != 0 ? paintParams.camera_to_center_distance : gl_Position.w;
         gl_Position.xy += scaled_extrude * (radius + stroke_width) * factor;
     }
+#ifdef MLN_GL
+    if (props.pitch_with_map != 0 || (gl_Position.z >= -gl_Position.w && gl_Position.z <= gl_Position.w)) {
+        gl_Position = applyLayerDepth(gl_Position);
+    }
+#else
+    if (props.pitch_with_map != 0 || (gl_Position.z >= 0.0 && gl_Position.z <= gl_Position.w)) {
+        gl_Position = applyLayerDepth(gl_Position);
+    }
+#endif
 
     // This is a minimum blur distance that serves as a faux-antialiasing for
     // the circle. since blur is a ratio of the circle's size and the intent is

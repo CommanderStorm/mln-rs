@@ -335,7 +335,13 @@ impl ShaderKey {
     /// a define with a value, such as `DEVICE_PIXEL_RATIO=2.0`.
     #[must_use]
     pub fn new(program: &'static Program, defines: impl IntoIterator<Item = String>) -> ShaderKey {
-        let mut defines: Vec<String> = defines.into_iter().collect();
+        let mut defines: Vec<String> = defines
+            .into_iter()
+            .filter(|define| define.split(|c: char| c == '=' || c.is_whitespace()).next() != Some("CLIP_LAYER_DEPTH"))
+            .collect();
+        if program.clip_layer_depth {
+            defines.push("CLIP_LAYER_DEPTH".to_owned());
+        }
         defines.sort_unstable();
         defines.dedup();
         ShaderKey { program, defines: defines.into() }
@@ -916,6 +922,7 @@ mod tests {
             buffers: &[],
             paint_params: None,
             projection: Projection::None,
+            clip_layer_depth: false,
             attributes: &[],
             instance_attributes: &[],
             textures: &[],

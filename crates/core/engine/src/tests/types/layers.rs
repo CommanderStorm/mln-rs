@@ -100,6 +100,7 @@ static TEST: Program = Program {
     buffers: &[ProgramBuffer::uniform::<TestPropsUBO>("props", 0, Stages::Fragment)],
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: false,
     attributes: &[POS],
     instance_attributes: &[],
     textures: &[],

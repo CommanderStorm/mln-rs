@@ -634,6 +634,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
         buffers: leak_slice(leaked_buffers),
         paint_params,
         projection,
+        clip_layer_depth: false,
         attributes: leak_slice(leaked_attrs),
         instance_attributes: leak_slice(leaked_inst_attrs),
         textures: leak_slice(leaked_textures),

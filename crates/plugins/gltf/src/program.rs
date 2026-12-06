@@ -266,6 +266,7 @@ mod tests {
             ],
             paint_params: Some(Stages::Vertex),
             projection: Projection::PerDraw,
+            clip_layer_depth: false,
             attributes: &[
                 Attribute::new("pos", AttributeDataType::Float3),
                 Attribute::new("normal", AttributeDataType::Float3),

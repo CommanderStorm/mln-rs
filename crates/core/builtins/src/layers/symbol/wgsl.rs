@@ -164,7 +164,7 @@ fn main(in: VertexInput) -> VertexOutput {
         position = projectTileWithElevation(position.xy, position.z, projection);
     }
 
-    out.position = position;
+    out.position = applyLayerDepth(position, projection);
     let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));
     out.tex = (a_tex - tex_origin) / drawable.texsize;
     out.tex_origin = tex_origin / drawable.texsize;
@@ -365,7 +365,7 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
         position = projectTileWithElevation(position.xy, position.z, projection);
     }
 
-    out.position = position;
+    out.position = applyLayerDepth(position, projection);
     let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));
     out.tex = (a_tex - tex_origin) / drawable.texsize;
     out.tex_origin = tex_origin / drawable.texsize;
@@ -635,7 +635,7 @@ fn main(in: VertexInput, @builtin(instance_index) instance_index: u32) -> Vertex
     let gamma_scale = position.w;
     let is_icon = select(1.0, 0.0, is_sdf == SDF);
 
-    out.position = position;
+    out.position = applyLayerDepth(position, projection);
 
     let inv_tex = 1.0 / select(drawable.texsize, drawable.texsize_icon, is_icon != 0.0);
     let tex_origin = vec2<f32>(f32(in.tex_origin.x), f32(in.tex_origin.y));

@@ -61,6 +61,7 @@ pub static LINE: Program = Program {
     buffers: &[line_drawable::<LineDrawableUBO>(), LINE_PROPS],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
@@ -90,6 +91,7 @@ pub static LINE_GRADIENT: Program = Program {
     buffers: &[line_drawable::<LineGradientDrawableUBO>(), LINE_PROPS],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
@@ -121,6 +123,7 @@ pub static LINE_PATTERN: Program = Program {
     buffers: &[line_drawable::<LinePatternDrawableUBO>(), line_tile_props::<LinePatternTilePropsUBO>(), LINE_PROPS],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
@@ -156,6 +159,7 @@ pub static LINE_SDF: Program = Program {
     buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,
@@ -189,6 +193,7 @@ pub static LINE_GRADIENT_SDF: Program = Program {
     buffers: &[line_drawable::<LineSDFDrawableUBO>(), line_tile_props::<LineSDFTilePropsUBO>(), LINE_PROPS],
     paint_params: Some(Stages::Vertex),
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[
         LINE_POS_NORMAL,
         LINE_DATA,

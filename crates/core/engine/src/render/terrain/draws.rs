@@ -268,8 +268,8 @@ impl TerrainDraws {
 
     /// Uploads the meshes of the frame's draws.
     pub(crate) fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
-        for StackDraws { frame, .. } in self.stacks.iter().chain(&self.depth).chain(&self.ground) {
-            frame.upload(gpu, context);
+        for StackDraws { frame, .. } in self.stacks.iter_mut().chain(&mut self.depth).chain(&mut self.ground) {
+            frame.upload(gpu, context, None);
         }
     }
 

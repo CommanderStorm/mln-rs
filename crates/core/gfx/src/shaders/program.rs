@@ -48,6 +48,9 @@ pub struct Program {
     pub paint_params: Option<Stages>,
     /// How its vertex stage reads the draw's projection.
     pub projection: Projection,
+    /// Whether the vertex stage applies `projection.depth_offset` as a
+    /// clip-space 2D layer depth on non-globe projections (`applyLayerDepth`).
+    pub clip_layer_depth: bool,
     /// The attributes that step once a vertex.
     pub attributes: &'static [Attribute],
     /// The attributes that step once an instance.
@@ -679,6 +682,7 @@ mod tests {
         buffers: &[ProgramBuffer::uniform::<SampleUBO>("sample", 0, Stages::Fragment)],
         paint_params: Some(Stages::Vertex),
         projection: Projection::PerDraw,
+        clip_layer_depth: false,
         attributes: &[
             Attribute::new("pos", Float2),
             Attribute::new("opacity", Float),

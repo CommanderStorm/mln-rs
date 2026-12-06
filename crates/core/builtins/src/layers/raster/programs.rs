@@ -16,6 +16,7 @@ pub static RASTER: Program = Program {
     ],
     paint_params: None,
     projection: Projection::PerDraw,
+    clip_layer_depth: true,
     attributes: &[POS, TEXTURE_POS],
     instance_attributes: &[],
     textures: &[ProgramTexture::new("image0", Stages::Fragment), ProgramTexture::new("image1", Stages::Fragment)],

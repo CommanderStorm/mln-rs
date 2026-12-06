@@ -117,7 +117,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / drawable.ratio, 0.0, 0.0);
-    let position = drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
 #endif
 
     // Calculate gamma scale
@@ -328,7 +328,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / drawable.ratio, 0.0, 0.0);
-    let position = drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
 #endif
 
     // Calculate gamma scale
@@ -503,7 +503,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / ratio, 0.0, 0.0);
-    let position = drawable.matrix * vec4<f32>(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude;
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
 #endif
 
     let extrude_length_without_perspective = length(dist);
@@ -752,7 +752,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let position = position_globe;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / drawable.ratio, 0.0, 0.0);
-    let position = drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude;
+    let position = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / drawable.ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
 #endif
 
     // Calculate gamma scale
@@ -967,7 +967,7 @@ fn main(in: VertexInput) -> VertexOutput {
     let projected_extrude = base - projected_no_extrude;
 #else
     let projected_extrude = drawable.matrix * vec4<f32>(dist / ratio, 0.0, 0.0);
-    let base = drawable.matrix * vec4<f32>(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude;
+    let base = applyLayerDepth(drawable.matrix * vec4<f32>(pos + offset2 / ratio, 0.0, 1.0) + projected_extrude, projectionVector[globalIndex.value]);
 #endif
     let inv_w = 1.0 / base.w;
 
