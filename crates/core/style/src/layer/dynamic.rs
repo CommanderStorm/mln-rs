@@ -1486,6 +1486,7 @@ impl ErasedStyleLayerType for DynamicStyleLayerType {
         &self,
         style: &mut Arc<dyn ErasedLayerStyle>,
         name: &str,
+        _scope: Option<PropertyScope>,
         value: &Convertible<'_>,
         functions: &Arc<Functions>,
     ) -> Result<(), SetPropertyError> {

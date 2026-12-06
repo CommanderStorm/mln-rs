@@ -3,13 +3,10 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::layer::LayerStyle;
-use crate::layers::Line;
 use crate::property::stage::{
     Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
     Unevaluated,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::types::{LayerBlendType, LineCapType, LineJoinType, TranslateAnchorType};
 /// The layout properties of a line layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -23,7 +20,7 @@ pub struct LineLayout<S: Stage = Unevaluated> {
     pub line_miter_limit: S::Of<f32>,
     #[property(data_driven, default = 1.05_f32)]
     pub line_round_limit: S::Of<f32>,
-    #[property(data_driven, default = 0.0_f32)]
+    #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub line_sort_key: S::Of<f32>,
 }
 /// The set at each of its stages.
@@ -79,101 +76,4 @@ pub mod LinePaintProperties {
     pub type Transitionable = super::LinePaint<super::Transitionable>;
     pub type Unevaluated = super::LinePaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::LinePaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("line-blur").data_driven().interpolated(),
-        PropertyInfo::paint("line-color").data_driven().interpolated(),
-        PropertyInfo::paint("line-dasharray").data_driven().cross_faded(),
-        PropertyInfo::paint("line-gap-width").data_driven().interpolated(),
-        PropertyInfo::paint("line-gradient").interpolated(),
-        PropertyInfo::paint("line-layer-blend"),
-        PropertyInfo::paint("line-layer-opacity").interpolated(),
-        PropertyInfo::paint("line-offset").data_driven().interpolated(),
-        PropertyInfo::paint("line-opacity").data_driven().interpolated(),
-        PropertyInfo::paint("line-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("line-translate").interpolated(),
-        PropertyInfo::paint("line-translate-anchor"),
-        PropertyInfo::paint("line-width").data_driven().interpolated(),
-        PropertyInfo::layout("line-cap").data_driven(),
-        PropertyInfo::layout("line-join").data_driven(),
-        PropertyInfo::layout("line-miter-limit").data_driven().interpolated(),
-        PropertyInfo::layout("line-round-limit").data_driven().interpolated(),
-        PropertyInfo::layout("line-sort-key").data_driven(),
-    ],
-    &[0, 13, 1, 2, 3, 4, 14, 5, 6, 15, 7, 8, 9, 16, 17, 10, 11, 12],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Line>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => visitor.paint(|s| &s.paint.line_blur, |s| &mut s.paint.line_blur),
-            1 => visitor.paint(|s| &s.paint.line_color, |s| &mut s.paint.line_color),
-            2 => {
-                visitor
-                    .paint(|s| &s.paint.line_dasharray, |s| &mut s.paint.line_dasharray)
-            }
-            3 => {
-                visitor
-                    .paint(|s| &s.paint.line_gap_width, |s| &mut s.paint.line_gap_width)
-            }
-            4 => {
-                visitor.paint(|s| &s.paint.line_gradient, |s| &mut s.paint.line_gradient)
-            }
-            5 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.line_layer_blend,
-                        |s| &mut s.paint.line_layer_blend,
-                    )
-            }
-            6 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.line_layer_opacity,
-                        |s| &mut s.paint.line_layer_opacity,
-                    )
-            }
-            7 => visitor.paint(|s| &s.paint.line_offset, |s| &mut s.paint.line_offset),
-            8 => visitor.paint(|s| &s.paint.line_opacity, |s| &mut s.paint.line_opacity),
-            9 => visitor.paint(|s| &s.paint.line_pattern, |s| &mut s.paint.line_pattern),
-            10 => {
-                visitor
-                    .paint(|s| &s.paint.line_translate, |s| &mut s.paint.line_translate)
-            }
-            11 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.line_translate_anchor,
-                        |s| &mut s.paint.line_translate_anchor,
-                    )
-            }
-            12 => visitor.paint(|s| &s.paint.line_width, |s| &mut s.paint.line_width),
-            13 => visitor.layout(|s| &s.layout.line_cap, |s| &mut s.layout.line_cap),
-            14 => visitor.layout(|s| &s.layout.line_join, |s| &mut s.layout.line_join),
-            15 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.line_miter_limit,
-                        |s| &mut s.layout.line_miter_limit,
-                    )
-            }
-            16 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.line_round_limit,
-                        |s| &mut s.layout.line_round_limit,
-                    )
-            }
-            17 => {
-                visitor
-                    .layout(|s| &s.layout.line_sort_key, |s| &mut s.layout.line_sort_key)
-            }
-            _ => return None,
-        },
-    )
 }

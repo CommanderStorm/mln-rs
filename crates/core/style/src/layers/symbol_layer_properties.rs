@@ -3,14 +3,11 @@
 
 use crate::color::Color;
 use crate::expression::{Formatted, Image};
-use crate::layer::LayerStyle;
-use crate::layers::Symbol;
 use crate::padding::Padding;
 use crate::property::stage::{
     Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
     Unevaluated,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::types::{
     AlignmentType, IconOverlapType, IconTextFitType, SymbolAnchorType,
     SymbolHeightAnchorType, SymbolPlacementType, SymbolZOrderType, TextJustifyType,
@@ -28,7 +25,7 @@ pub struct SymbolLayout<S: Stage = Unevaluated> {
     pub icon_anchor: S::Of<SymbolAnchorType>,
     #[property(default = false)]
     pub icon_ignore_placement: S::Of<bool>,
-    #[property(data_driven, default = Image::default())]
+    #[property(data_driven, tokens, default = Image::default())]
     pub icon_image: S::Of<Image>,
     #[property(default = false)]
     pub icon_keep_upright: S::Of<bool>,
@@ -62,7 +59,7 @@ pub struct SymbolLayout<S: Stage = Unevaluated> {
     pub symbol_placement: S::Of<SymbolPlacementType>,
     #[property(default = false)]
     pub symbol_screen_space: S::Of<bool>,
-    #[property(data_driven, default = 0.0_f32)]
+    #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub symbol_sort_key: S::Of<f32>,
     #[property(default = 250.0_f32)]
     pub symbol_spacing: S::Of<f32>,
@@ -72,7 +69,7 @@ pub struct SymbolLayout<S: Stage = Unevaluated> {
     pub text_allow_overlap: S::Of<bool>,
     #[property(data_driven, default = SymbolAnchorType::Center)]
     pub text_anchor: S::Of<SymbolAnchorType>,
-    #[property(data_driven, default = Formatted::default())]
+    #[property(data_driven, tokens, default = Formatted::default())]
     pub text_field: S::Of<Formatted>,
     #[property(
         data_driven,
@@ -149,7 +146,7 @@ pub struct SymbolPaint<S: Stage = Transitionable> {
     pub icon_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub icon_translate_anchor: S::Of<TranslateAnchorType>,
-    #[property(data_driven, default = Color::black())]
+    #[property(data_driven, overridable, default = Color::black())]
     pub text_color: S::Of<Color>,
     #[property(data_driven, default = 0.0_f32)]
     pub text_halo_blur: S::Of<f32>,
@@ -173,399 +170,4 @@ pub mod SymbolPaintProperties {
     pub type Transitionable = super::SymbolPaint<super::Transitionable>;
     pub type Unevaluated = super::SymbolPaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::SymbolPaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("icon-color").data_driven().interpolated(),
-        PropertyInfo::paint("icon-halo-blur").data_driven().interpolated(),
-        PropertyInfo::paint("icon-halo-color").data_driven().interpolated(),
-        PropertyInfo::paint("icon-halo-width").data_driven().interpolated(),
-        PropertyInfo::paint("icon-opacity").data_driven().interpolated(),
-        PropertyInfo::paint("icon-translate").interpolated(),
-        PropertyInfo::paint("icon-translate-anchor"),
-        PropertyInfo::paint("text-color").data_driven().overridable().interpolated(),
-        PropertyInfo::paint("text-halo-blur").data_driven().interpolated(),
-        PropertyInfo::paint("text-halo-color").data_driven().interpolated(),
-        PropertyInfo::paint("text-halo-width").data_driven().interpolated(),
-        PropertyInfo::paint("text-opacity").data_driven().interpolated(),
-        PropertyInfo::paint("text-translate").interpolated(),
-        PropertyInfo::paint("text-translate-anchor"),
-        PropertyInfo::layout("icon-allow-overlap"),
-        PropertyInfo::layout("icon-anchor").data_driven(),
-        PropertyInfo::layout("icon-ignore-placement"),
-        PropertyInfo::layout("icon-image").data_driven().tokens(),
-        PropertyInfo::layout("icon-keep-upright"),
-        PropertyInfo::layout("icon-offset").data_driven().interpolated(),
-        PropertyInfo::layout("icon-optional"),
-        PropertyInfo::layout("icon-overlap"),
-        PropertyInfo::layout("icon-padding").data_driven().interpolated(),
-        PropertyInfo::layout("icon-pitch-alignment"),
-        PropertyInfo::layout("icon-rotate").data_driven().interpolated(),
-        PropertyInfo::layout("icon-rotation-alignment").data_driven(),
-        PropertyInfo::layout("icon-size").data_driven().interpolated(),
-        PropertyInfo::layout("icon-text-fit"),
-        PropertyInfo::layout("icon-text-fit-padding").interpolated(),
-        PropertyInfo::layout("symbol-avoid-edges"),
-        PropertyInfo::layout("symbol-height-anchor"),
-        PropertyInfo::layout("symbol-height-offset").data_driven().interpolated(),
-        PropertyInfo::layout("symbol-placement"),
-        PropertyInfo::layout("symbol-screen-space"),
-        PropertyInfo::layout("symbol-sort-key").data_driven(),
-        PropertyInfo::layout("symbol-spacing").interpolated(),
-        PropertyInfo::layout("symbol-z-order"),
-        PropertyInfo::layout("text-allow-overlap"),
-        PropertyInfo::layout("text-anchor").data_driven(),
-        PropertyInfo::layout("text-field").data_driven().tokens(),
-        PropertyInfo::layout("text-font").data_driven(),
-        PropertyInfo::layout("text-ignore-placement"),
-        PropertyInfo::layout("text-justify").data_driven(),
-        PropertyInfo::layout("text-keep-upright"),
-        PropertyInfo::layout("text-letter-spacing").data_driven().interpolated(),
-        PropertyInfo::layout("text-line-height").interpolated(),
-        PropertyInfo::layout("text-max-angle").interpolated(),
-        PropertyInfo::layout("text-max-width").data_driven().interpolated(),
-        PropertyInfo::layout("text-offset").data_driven().interpolated(),
-        PropertyInfo::layout("text-optional"),
-        PropertyInfo::layout("text-overlap"),
-        PropertyInfo::layout("text-padding").interpolated(),
-        PropertyInfo::layout("text-pitch-alignment"),
-        PropertyInfo::layout("text-radial-offset").data_driven().interpolated(),
-        PropertyInfo::layout("text-rotate").data_driven().interpolated(),
-        PropertyInfo::layout("text-rotation-alignment"),
-        PropertyInfo::layout("text-size").data_driven().interpolated(),
-        PropertyInfo::layout("text-transform").data_driven(),
-        PropertyInfo::layout("text-variable-anchor"),
-        PropertyInfo::layout("text-variable-anchor-offset").data_driven().interpolated(),
-        PropertyInfo::layout("text-writing-mode"),
-    ],
-    &[
-        14, 15, 0, 1, 2, 3, 16, 17, 18, 19, 4, 20, 21, 22, 23, 24, 25, 26, 27, 28, 5, 6,
-        29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 7, 39, 40, 8, 9, 10, 41, 42, 43, 44, 45,
-        46, 47, 48, 11, 49, 50, 51, 52, 53, 54, 55, 56, 57, 12, 13, 58, 59, 60,
-    ],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Symbol>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => visitor.paint(|s| &s.paint.icon_color, |s| &mut s.paint.icon_color),
-            1 => {
-                visitor
-                    .paint(|s| &s.paint.icon_halo_blur, |s| &mut s.paint.icon_halo_blur)
-            }
-            2 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.icon_halo_color,
-                        |s| &mut s.paint.icon_halo_color,
-                    )
-            }
-            3 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.icon_halo_width,
-                        |s| &mut s.paint.icon_halo_width,
-                    )
-            }
-            4 => visitor.paint(|s| &s.paint.icon_opacity, |s| &mut s.paint.icon_opacity),
-            5 => {
-                visitor
-                    .paint(|s| &s.paint.icon_translate, |s| &mut s.paint.icon_translate)
-            }
-            6 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.icon_translate_anchor,
-                        |s| &mut s.paint.icon_translate_anchor,
-                    )
-            }
-            7 => visitor.paint(|s| &s.paint.text_color, |s| &mut s.paint.text_color),
-            8 => {
-                visitor
-                    .paint(|s| &s.paint.text_halo_blur, |s| &mut s.paint.text_halo_blur)
-            }
-            9 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.text_halo_color,
-                        |s| &mut s.paint.text_halo_color,
-                    )
-            }
-            10 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.text_halo_width,
-                        |s| &mut s.paint.text_halo_width,
-                    )
-            }
-            11 => visitor.paint(|s| &s.paint.text_opacity, |s| &mut s.paint.text_opacity),
-            12 => {
-                visitor
-                    .paint(|s| &s.paint.text_translate, |s| &mut s.paint.text_translate)
-            }
-            13 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.text_translate_anchor,
-                        |s| &mut s.paint.text_translate_anchor,
-                    )
-            }
-            14 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.icon_allow_overlap,
-                        |s| &mut s.layout.icon_allow_overlap,
-                    )
-            }
-            15 => {
-                visitor.layout(|s| &s.layout.icon_anchor, |s| &mut s.layout.icon_anchor)
-            }
-            16 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.icon_ignore_placement,
-                        |s| &mut s.layout.icon_ignore_placement,
-                    )
-            }
-            17 => visitor.layout(|s| &s.layout.icon_image, |s| &mut s.layout.icon_image),
-            18 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.icon_keep_upright,
-                        |s| &mut s.layout.icon_keep_upright,
-                    )
-            }
-            19 => {
-                visitor.layout(|s| &s.layout.icon_offset, |s| &mut s.layout.icon_offset)
-            }
-            20 => {
-                visitor
-                    .layout(|s| &s.layout.icon_optional, |s| &mut s.layout.icon_optional)
-            }
-            21 => {
-                visitor
-                    .layout(|s| &s.layout.icon_overlap, |s| &mut s.layout.icon_overlap)
-            }
-            22 => {
-                visitor
-                    .layout(|s| &s.layout.icon_padding, |s| &mut s.layout.icon_padding)
-            }
-            23 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.icon_pitch_alignment,
-                        |s| &mut s.layout.icon_pitch_alignment,
-                    )
-            }
-            24 => {
-                visitor.layout(|s| &s.layout.icon_rotate, |s| &mut s.layout.icon_rotate)
-            }
-            25 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.icon_rotation_alignment,
-                        |s| &mut s.layout.icon_rotation_alignment,
-                    )
-            }
-            26 => visitor.layout(|s| &s.layout.icon_size, |s| &mut s.layout.icon_size),
-            27 => {
-                visitor
-                    .layout(|s| &s.layout.icon_text_fit, |s| &mut s.layout.icon_text_fit)
-            }
-            28 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.icon_text_fit_padding,
-                        |s| &mut s.layout.icon_text_fit_padding,
-                    )
-            }
-            29 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_avoid_edges,
-                        |s| &mut s.layout.symbol_avoid_edges,
-                    )
-            }
-            30 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_height_anchor,
-                        |s| &mut s.layout.symbol_height_anchor,
-                    )
-            }
-            31 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_height_offset,
-                        |s| &mut s.layout.symbol_height_offset,
-                    )
-            }
-            32 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_placement,
-                        |s| &mut s.layout.symbol_placement,
-                    )
-            }
-            33 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_screen_space,
-                        |s| &mut s.layout.symbol_screen_space,
-                    )
-            }
-            34 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_sort_key,
-                        |s| &mut s.layout.symbol_sort_key,
-                    )
-            }
-            35 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_spacing,
-                        |s| &mut s.layout.symbol_spacing,
-                    )
-            }
-            36 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.symbol_z_order,
-                        |s| &mut s.layout.symbol_z_order,
-                    )
-            }
-            37 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_allow_overlap,
-                        |s| &mut s.layout.text_allow_overlap,
-                    )
-            }
-            38 => {
-                visitor.layout(|s| &s.layout.text_anchor, |s| &mut s.layout.text_anchor)
-            }
-            39 => visitor.layout(|s| &s.layout.text_field, |s| &mut s.layout.text_field),
-            40 => visitor.layout(|s| &s.layout.text_font, |s| &mut s.layout.text_font),
-            41 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_ignore_placement,
-                        |s| &mut s.layout.text_ignore_placement,
-                    )
-            }
-            42 => {
-                visitor
-                    .layout(|s| &s.layout.text_justify, |s| &mut s.layout.text_justify)
-            }
-            43 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_keep_upright,
-                        |s| &mut s.layout.text_keep_upright,
-                    )
-            }
-            44 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_letter_spacing,
-                        |s| &mut s.layout.text_letter_spacing,
-                    )
-            }
-            45 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_line_height,
-                        |s| &mut s.layout.text_line_height,
-                    )
-            }
-            46 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_max_angle,
-                        |s| &mut s.layout.text_max_angle,
-                    )
-            }
-            47 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_max_width,
-                        |s| &mut s.layout.text_max_width,
-                    )
-            }
-            48 => {
-                visitor.layout(|s| &s.layout.text_offset, |s| &mut s.layout.text_offset)
-            }
-            49 => {
-                visitor
-                    .layout(|s| &s.layout.text_optional, |s| &mut s.layout.text_optional)
-            }
-            50 => {
-                visitor
-                    .layout(|s| &s.layout.text_overlap, |s| &mut s.layout.text_overlap)
-            }
-            51 => {
-                visitor
-                    .layout(|s| &s.layout.text_padding, |s| &mut s.layout.text_padding)
-            }
-            52 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_pitch_alignment,
-                        |s| &mut s.layout.text_pitch_alignment,
-                    )
-            }
-            53 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_radial_offset,
-                        |s| &mut s.layout.text_radial_offset,
-                    )
-            }
-            54 => {
-                visitor.layout(|s| &s.layout.text_rotate, |s| &mut s.layout.text_rotate)
-            }
-            55 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_rotation_alignment,
-                        |s| &mut s.layout.text_rotation_alignment,
-                    )
-            }
-            56 => visitor.layout(|s| &s.layout.text_size, |s| &mut s.layout.text_size),
-            57 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_transform,
-                        |s| &mut s.layout.text_transform,
-                    )
-            }
-            58 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_variable_anchor,
-                        |s| &mut s.layout.text_variable_anchor,
-                    )
-            }
-            59 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_variable_anchor_offset,
-                        |s| &mut s.layout.text_variable_anchor_offset,
-                    )
-            }
-            60 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.text_writing_mode,
-                        |s| &mut s.layout.text_writing_mode,
-                    )
-            }
-            _ => return None,
-        },
-    )
 }

@@ -21,7 +21,7 @@ use crate::property::transition::PropertyTransition;
 use crate::property::value::StyleValue;
 
 /// One property in a [`PropertyTable`].
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PropertyInfo {
     /// The style-spec name.
     pub(crate) name: &'static str,
@@ -168,37 +168,113 @@ const fn compare(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// The properties of one property set, with their slots in name order.
+#[derive(Clone, Copy, Debug)]
+pub struct SetTable {
+    properties: &'static [PropertyInfo],
+    by_name: &'static [u8],
+}
+
+impl SetTable {
+    pub const EMPTY: SetTable = SetTable { properties: &[], by_name: &[] };
+
+    /// `by_name` lists the slots of `properties` sorted by name.
+    #[must_use]
+    pub const fn new(properties: &'static [PropertyInfo], by_name: &'static [u8]) -> Self {
+        SetTable { properties, by_name }
+    }
+
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.properties.len()
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.properties.is_empty()
+    }
+
+    /// The property in `slot`.
+    fn info(&self, slot: usize) -> &PropertyInfo {
+        &self.properties[slot]
+    }
+
+    fn find(&self, name: &str) -> Option<usize> {
+        let name_of = |slot: u8| self.properties[usize::from(slot)].name;
+        let (&first, &last) = (self.by_name.first()?, self.by_name.last()?);
+        if name < name_of(first) || name > name_of(last) {
+            return None;
+        }
+        let index = self.by_name.binary_search_by(|&slot| name_of(slot).cmp(name)).ok()?;
+        Some(usize::from(self.by_name[index]))
+    }
+}
+
 /// The properties of one layer type, the light or the sky, in the style
 /// spec's order: paint properties, then layout properties.
 #[derive(Debug)]
 pub struct PropertyTable {
-    properties: &'static [PropertyInfo],
-    /// The slots, sorted by property name.
-    by_name: &'static [u8],
+    paint: SetTable,
+    layout: SetTable,
 }
 
 impl PropertyTable {
     /// `by_name` lists the slots of `properties` sorted by name.
     #[must_use]
     pub const fn new(properties: &'static [PropertyInfo], by_name: &'static [u8]) -> Self {
-        PropertyTable { properties, by_name }
+        PropertyTable { paint: SetTable::new(properties, by_name), layout: SetTable::EMPTY }
     }
 
-    /// The slot of the property named `name`.
+    /// Joins a layer type's paint table and layout table into one.
+    ///
+    /// # Panics
+    ///
+    /// If a paint and a layout property have the same name. In a constant
+    /// this fails the build.
     #[must_use]
-    pub(crate) fn find(&self, name: &str) -> Option<usize> {
-        let index = self.by_name.binary_search_by(|&slot| self.properties[usize::from(slot)].name.cmp(name)).ok()?;
-        Some(usize::from(self.by_name[index]))
+    pub const fn joined(paint: &SetTable, layout: &SetTable) -> Self {
+        let mut i = 0;
+        while i < paint.properties.len() {
+            let mut j = 0;
+            while j < layout.properties.len() {
+                let order = compare(paint.properties[i].name, layout.properties[j].name);
+                assert!(!matches!(order, Ordering::Equal), "a paint and a layout property have the same name");
+                j += 1;
+            }
+            i += 1;
+        }
+        PropertyTable { paint: *paint, layout: *layout }
+    }
+
+    /// The property in `slot`.
+    #[must_use]
+    pub(crate) fn info(&self, slot: usize) -> &PropertyInfo {
+        let paint = self.paint.len();
+        if slot < paint { self.paint.info(slot) } else { self.layout.info(slot - paint) }
+    }
+
+    /// Every property, in slot order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &PropertyInfo> + Clone {
+        self.paint.properties.iter().chain(self.layout.properties)
+    }
+
+    /// The slot of the property named `name`. A `scope` says which half to
+    /// search first.
+    pub(crate) fn find(&self, name: &str, scope: Option<PropertyScope>) -> Option<usize> {
+        let paint = self.paint.len();
+        let in_paint = || self.paint.find(name);
+        let in_layout = || self.layout.find(name).map(|slot| slot + paint);
+        if scope == Some(PropertyScope::Layout) { in_layout().or_else(in_paint) } else { in_paint().or_else(in_layout) }
     }
 
     /// The property that `name` sets: a property, or with `transition` true a
     /// paint property's `<name>-transition`.
-    fn resolve(&self, name: &str) -> Option<(usize, bool)> {
-        if let Some(slot) = self.find(name) {
+    fn resolve(&self, name: &str, scope: Option<PropertyScope>) -> Option<(usize, bool)> {
+        if let Some(slot) = self.find(name, scope) {
             return Some((slot, false));
         }
-        let slot = self.find(name.strip_suffix("-transition")?)?;
-        (self.properties[slot].scope == PropertyScope::Paint).then_some((slot, true))
+        let slot = self.paint.find(name.strip_suffix("-transition")?)?;
+        (self.paint.info(slot).scope == PropertyScope::Paint).then_some((slot, true))
     }
 }
 
@@ -237,7 +313,7 @@ pub enum SetPropertyError {
 /// The property `name` (or a paint property's `<name>-transition`) of `owner`,
 /// undefined for a name the table lacks.
 pub(crate) fn property<S: Properties>(owner: &S, name: &str) -> StyleProperty {
-    match S::TABLE.resolve(name) {
+    match S::TABLE.resolve(name, None) {
         Some((slot, transition)) => style_property(owner, slot, transition),
         None => StyleProperty::default(),
     }
@@ -320,6 +396,7 @@ impl<S> OwnerSlot<S> for InPlace<'_, S> {
 pub(crate) fn set_property<S: Properties, O: OwnerSlot<S>>(
     owner: &mut O,
     name: &str,
+    scope: Option<PropertyScope>,
     value: &Convertible<'_>,
     functions: &Arc<Functions>,
 ) -> Result<(), SetPropertyError> {
@@ -372,8 +449,8 @@ pub(crate) fn set_property<S: Properties, O: OwnerSlot<S>>(
         }
     }
 
-    let (slot, transition) = S::TABLE.resolve(name).ok_or(SetPropertyError::Unknown)?;
-    let info = &S::TABLE.properties[slot];
+    let (slot, transition) = S::TABLE.resolve(name, scope).ok_or(SetPropertyError::Unknown)?;
+    let info = S::TABLE.info(slot);
     let mut error = None;
     S::visit(slot, Set { owner, value, functions, info, transition, error: &mut error })
         .ok_or(SetPropertyError::Unknown)?;
@@ -500,7 +577,7 @@ pub(crate) fn layout_properties_differ<S: Properties>(a: &S, b: &S, section_over
             || (checks.constant && a.constant_differs(b))
     }
 
-    S::TABLE.properties.iter().enumerate().any(|(slot, info)| {
+    S::TABLE.iter().enumerate().any(|(slot, info)| {
         let checks = Checks {
             any: info.scope == PropertyScope::Layout || info.cross_faded,
             data_driven: info.data_driven,
@@ -523,7 +600,6 @@ fn defined_properties_in(
     table: &PropertyTable,
     get: &dyn Fn(usize, bool) -> StyleProperty,
 ) -> Vec<(String, PropertyScope, StyleProperty)> {
-    let table = table.properties;
     let mut defined = Vec::new();
     let paint = table.iter().enumerate().filter(|(_, info)| info.scope == PropertyScope::Paint);
     let layout = table.iter().enumerate().filter(|(_, info)| info.scope == PropertyScope::Layout);
@@ -566,7 +642,7 @@ fn insert_properties(defined: Vec<(String, PropertyScope, StyleProperty)>, out: 
 /// The names `S` accepts: each property, followed by its `-transition` for a
 /// paint property.
 pub(crate) fn names<S: Properties>() -> impl Iterator<Item = String> {
-    S::TABLE.properties.iter().flat_map(|info| {
+    S::TABLE.iter().flat_map(|info| {
         let transition = (info.scope == PropertyScope::Paint).then(|| format!("{}-transition", info.name));
         std::iter::once(info.name.to_owned()).chain(transition)
     })
@@ -605,3 +681,7 @@ impl StyleProperty {
         self.kind
     }
 }
+
+#[cfg(test)]
+#[path = "table_test.rs"]
+mod tests;

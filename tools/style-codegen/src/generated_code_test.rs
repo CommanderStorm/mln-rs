@@ -24,19 +24,29 @@ fn generated_code_is_up_to_date() {
 }
 
 #[test]
-fn every_layer_type_is_generated() {
-    let spec_path = spec_path();
-    let spec = std::fs::read_to_string(&spec_path).unwrap();
+fn the_generator_writes_each_layer_type_s_sets_the_light_s_the_sky_s_and_the_table_test() {
+    let spec = std::fs::read_to_string(spec_path()).unwrap();
+
     let files = style_codegen::generate(&spec).unwrap();
-    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    let spec: serde_json::Value = serde_json::from_str(&spec).unwrap();
-    let types = spec["layer"]["type"]["values"].as_object().expect("layer.type.values");
-    assert!(!types.is_empty());
-    for t in types.keys() {
-        let path = format!("layers/{}_layer_properties.rs", t.replace('-', "_"));
-        assert!(paths.contains(&path.as_str()), "{t}");
-    }
-    assert!(paths.contains(&"light_properties.rs"));
-    assert!(paths.contains(&"sky_properties.rs"));
-    assert_eq!(files.len(), types.len() + 2);
+
+    let mut paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        [
+            "layers/background_layer_properties.rs",
+            "layers/circle_layer_properties.rs",
+            "layers/color_relief_layer_properties.rs",
+            "layers/fill_extrusion_layer_properties.rs",
+            "layers/fill_layer_properties.rs",
+            "layers/heatmap_layer_properties.rs",
+            "layers/hillshade_layer_properties.rs",
+            "layers/line_layer_properties.rs",
+            "layers/raster_layer_properties.rs",
+            "layers/spec_table_test.rs",
+            "layers/symbol_layer_properties.rs",
+            "light_properties.rs",
+            "sky_properties.rs",
+        ]
+    );
 }

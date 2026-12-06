@@ -18,11 +18,11 @@ use crate::conversion::Convertible;
 use crate::expression::{Dependency, Expr, Functions};
 use crate::feature::ValueObject;
 use crate::filter::Filter;
-use crate::layer::FontStack;
+use crate::layer::{FontStack, PropertyScope};
 use crate::member::Members;
 use crate::property::evaluation::PropertyEvaluationParameters;
 use crate::property::table::{
-    self, OwnerSlot, Properties, PropertyTable, PropertyVisitor, SetPropertyError, StyleProperty,
+    self, OwnerSlot, Properties, PropertyTable, PropertyVisitor, SetPropertyError, SetTable, StyleProperty,
 };
 use crate::property::transition::TransitionParameters;
 use crate::property::value::PropertyValue;
@@ -57,6 +57,18 @@ pub struct LayerTypeInfo {
 
 /// A set of layout properties as the style sets them, or [`NoProperties`].
 pub trait LayoutSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send + Sync + 'static {
+    /// The set's properties.
+    const TABLE: SetTable = SetTable::EMPTY;
+
+    /// Calls `visitor` with the field of the property in `slot` of
+    /// [`TABLE`](Self::TABLE).
+    fn visit<L: StyleLayerType<LayoutProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
+        _slot: usize,
+        _visitor: V,
+    ) -> Option<V::Output> {
+        None
+    }
+
     /// The combined dependencies of the expressions.
     fn dependencies(&self) -> Dependency;
 
@@ -67,6 +79,18 @@ pub trait LayoutSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send
 
 /// A set of paint properties as the style sets them, or [`NoProperties`].
 pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send + Sync + 'static {
+    /// The set's properties.
+    const TABLE: SetTable = SetTable::EMPTY;
+
+    /// Calls `visitor` with the field of the property in `slot` of
+    /// [`TABLE`](Self::TABLE).
+    fn visit<L: StyleLayerType<PaintProperties = Self>, V: PropertyVisitor<LayerStyle<L>>>(
+        _slot: usize,
+        _visitor: V,
+    ) -> Option<V::Output> {
+        None
+    }
+
     /// The set evaluated for a frame: a value per property, which for a
     /// data-driven one can still differ by feature.
     type Evaluated: Clone + Default + std::fmt::Debug + Wire + Send + Sync + 'static;
@@ -175,12 +199,11 @@ impl PaintSet for NoProperties {
 pub trait StyleLayerType: Sized + Send + Sync + 'static {
     const INFO: LayerTypeInfo;
 
-    /// The type's property table: `PROPERTIES` in
-    /// `<type>_layer_properties.rs` for the spec's types, which
-    /// //tools/style-codegen writes, and the one
-    /// [`layer_properties!`](crate::layer_properties) declares for another
-    /// crate's.
-    const PROPERTIES: &'static PropertyTable;
+    /// The paint properties followed by the layout properties.
+    const PROPERTIES: &'static PropertyTable = &PropertyTable::joined(
+        &<Self::PaintProperties as PaintSet>::TABLE,
+        &<Self::LayoutProperties as LayoutSet>::TABLE,
+    );
 
     type LayoutProperties: LayoutSet;
     type PaintProperties: PaintSet;
@@ -190,7 +213,14 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
 
     /// Calls `visitor` with the field of the property in `slot` of
     /// [`PROPERTIES`](Self::PROPERTIES).
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output>;
+    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output> {
+        let paint = <Self::PaintProperties as PaintSet>::TABLE.len();
+        if slot < paint {
+            <Self::PaintProperties as PaintSet>::visit::<Self, V>(slot, visitor)
+        } else {
+            <Self::LayoutProperties as LayoutSet>::visit::<Self, V>(slot - paint, visitor)
+        }
+    }
 
     fn populate_font_stack(_style: &LayerStyle<Self>, _out: &mut VecSet<FontStack>) {}
 
@@ -541,6 +571,7 @@ pub trait ErasedStyleLayerType: Send + Sync + 'static {
         &self,
         style: &mut Arc<dyn ErasedLayerStyle>,
         name: &str,
+        scope: Option<PropertyScope>,
         value: &Convertible<'_>,
         functions: &Arc<Functions>,
     ) -> Result<(), SetPropertyError>;
@@ -574,6 +605,7 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
         &self,
         style: &mut Arc<dyn ErasedLayerStyle>,
         name: &str,
+        scope: Option<PropertyScope>,
         value: &Convertible<'_>,
         functions: &Arc<Functions>,
     ) -> Result<(), SetPropertyError> {
@@ -581,7 +613,7 @@ impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
         if slot.get().is_none() {
             return Err(SetPropertyError::Unknown);
         }
-        table::set_property(&mut slot, name, value, functions)
+        table::set_property(&mut slot, name, scope, value, functions)
     }
 
     fn mutate_base(&self, style: &mut Arc<dyn ErasedLayerStyle>, f: &mut dyn FnMut(&mut LayerBase)) {

@@ -3,19 +3,16 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::layer::LayerStyle;
-use crate::layers::FillExtrusion;
 use crate::property::stage::{
     Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
     Unevaluated,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::types::TranslateAnchorType;
 /// The layout properties of a fill-extrusion layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
 pub struct FillExtrusionLayout<S: Stage = Unevaluated> {
-    #[property(default = 0.0_f32)]
+    #[property(interpolated = false, default = 0.0_f32)]
     pub fill_extrusion_rounded_corner_distance: S::Of<f32>,
 }
 /// The set at each of its stages.
@@ -34,7 +31,7 @@ pub mod FillExtrusionLayoutProperties {
 pub struct FillExtrusionPaint<S: Stage = Transitionable> {
     #[property(data_driven, default = 0.0_f32)]
     pub fill_extrusion_base: S::Of<f32>,
-    #[property(data_driven, default = Color::black())]
+    #[property(data_driven, elevation, default = Color::black())]
     pub fill_extrusion_color: S::Of<Color>,
     #[property(data_driven, default = 0.0_f32)]
     pub fill_extrusion_height: S::Of<f32>,
@@ -58,96 +55,4 @@ pub mod FillExtrusionPaintProperties {
     pub type Transitionable = super::FillExtrusionPaint<super::Transitionable>;
     pub type Unevaluated = super::FillExtrusionPaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::FillExtrusionPaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("fill-extrusion-base").data_driven().interpolated(),
-        PropertyInfo::paint("fill-extrusion-color")
-            .data_driven()
-            .interpolated()
-            .elevation(),
-        PropertyInfo::paint("fill-extrusion-height").data_driven().interpolated(),
-        PropertyInfo::paint("fill-extrusion-opacity").data_driven().interpolated(),
-        PropertyInfo::paint("fill-extrusion-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("fill-extrusion-translate").interpolated(),
-        PropertyInfo::paint("fill-extrusion-translate-anchor"),
-        PropertyInfo::paint("fill-extrusion-vertical-gradient"),
-        PropertyInfo::layout("fill-extrusion-rounded-corner-distance"),
-    ],
-    &[0, 1, 2, 3, 4, 8, 5, 6, 7],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<FillExtrusion>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_base,
-                        |s| &mut s.paint.fill_extrusion_base,
-                    )
-            }
-            1 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_color,
-                        |s| &mut s.paint.fill_extrusion_color,
-                    )
-            }
-            2 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_height,
-                        |s| &mut s.paint.fill_extrusion_height,
-                    )
-            }
-            3 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_opacity,
-                        |s| &mut s.paint.fill_extrusion_opacity,
-                    )
-            }
-            4 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_pattern,
-                        |s| &mut s.paint.fill_extrusion_pattern,
-                    )
-            }
-            5 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_translate,
-                        |s| &mut s.paint.fill_extrusion_translate,
-                    )
-            }
-            6 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_translate_anchor,
-                        |s| &mut s.paint.fill_extrusion_translate_anchor,
-                    )
-            }
-            7 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_extrusion_vertical_gradient,
-                        |s| &mut s.paint.fill_extrusion_vertical_gradient,
-                    )
-            }
-            8 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.fill_extrusion_rounded_corner_distance,
-                        |s| &mut s.layout.fill_extrusion_rounded_corner_distance,
-                    )
-            }
-            _ => return None,
-        },
-    )
 }

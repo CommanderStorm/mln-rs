@@ -1,6 +1,5 @@
 use crate::layer::{LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
-use crate::layers::fill_layer_properties::{self, FillLayoutProperties, FillPaintProperties};
-use crate::property::table::{PropertyTable, PropertyVisitor};
+use crate::layers::fill_layer_properties::{FillLayoutProperties, FillPaintProperties};
 use crate::property::value::PropertyValue;
 use crate::types::LayerBlendType;
 
@@ -9,15 +8,10 @@ pub struct Fill;
 
 impl StyleLayerType for Fill {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "fill", source: SourceKind::Geometry, from_json: true };
-    const PROPERTIES: &'static PropertyTable = &fill_layer_properties::PROPERTIES;
 
     type LayoutProperties = FillLayoutProperties::Unevaluated;
     type PaintProperties = FillPaintProperties::Transitionable;
     type Extra = ();
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output> {
-        fill_layer_properties::visit(slot, visitor)
-    }
 
     /// Fills round their corners only in tiles laid out to, so turning
     /// `fill-rounded-corner-distance` on lays them out again. Turning it off

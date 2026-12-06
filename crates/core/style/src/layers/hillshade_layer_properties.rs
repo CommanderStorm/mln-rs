@@ -2,12 +2,9 @@
 // (tools/style-codegen/v8.json). Do not edit.
 
 use crate::color::Color;
-use crate::layer::LayerStyle;
-use crate::layers::Hillshade;
 use crate::property::stage::{
     PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::types::{
     ColorArray, HillshadeIlluminationAnchorType, HillshadeMethodType, NumberArray,
     ResamplingType,
@@ -44,87 +41,4 @@ pub mod HillshadePaintProperties {
     pub type Transitionable = super::HillshadePaint<super::Transitionable>;
     pub type Unevaluated = super::HillshadePaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::HillshadePaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("hillshade-accent-color").interpolated(),
-        PropertyInfo::paint("hillshade-exaggeration").interpolated(),
-        PropertyInfo::paint("hillshade-highlight-color").interpolated(),
-        PropertyInfo::paint("hillshade-illumination-altitude").interpolated(),
-        PropertyInfo::paint("hillshade-illumination-anchor"),
-        PropertyInfo::paint("hillshade-illumination-direction").interpolated(),
-        PropertyInfo::paint("hillshade-method"),
-        PropertyInfo::paint("hillshade-shadow-color").interpolated(),
-        PropertyInfo::paint("resampling"),
-    ],
-    &[0, 1, 2, 3, 4, 5, 6, 7, 8],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Hillshade>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_accent_color,
-                        |s| &mut s.paint.hillshade_accent_color,
-                    )
-            }
-            1 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_exaggeration,
-                        |s| &mut s.paint.hillshade_exaggeration,
-                    )
-            }
-            2 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_highlight_color,
-                        |s| &mut s.paint.hillshade_highlight_color,
-                    )
-            }
-            3 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_illumination_altitude,
-                        |s| &mut s.paint.hillshade_illumination_altitude,
-                    )
-            }
-            4 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_illumination_anchor,
-                        |s| &mut s.paint.hillshade_illumination_anchor,
-                    )
-            }
-            5 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_illumination_direction,
-                        |s| &mut s.paint.hillshade_illumination_direction,
-                    )
-            }
-            6 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_method,
-                        |s| &mut s.paint.hillshade_method,
-                    )
-            }
-            7 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.hillshade_shadow_color,
-                        |s| &mut s.paint.hillshade_shadow_color,
-                    )
-            }
-            8 => visitor.paint(|s| &s.paint.resampling, |s| &mut s.paint.resampling),
-            _ => return None,
-        },
-    )
 }

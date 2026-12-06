@@ -2,19 +2,16 @@
 // (tools/style-codegen/v8.json). Do not edit.
 
 use crate::color::Color;
-use crate::layer::LayerStyle;
-use crate::layers::Circle;
 use crate::property::stage::{
     Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
     Unevaluated,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::types::{AlignmentType, CirclePitchScaleType, TranslateAnchorType};
 /// The layout properties of a circle layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
 pub struct CircleLayout<S: Stage = Unevaluated> {
-    #[property(data_driven, default = 0.0_f32)]
+    #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub circle_sort_key: S::Of<f32>,
 }
 /// The set at each of its stages.
@@ -63,98 +60,4 @@ pub mod CirclePaintProperties {
     pub type Transitionable = super::CirclePaint<super::Transitionable>;
     pub type Unevaluated = super::CirclePaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::CirclePaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("circle-blur").data_driven().interpolated(),
-        PropertyInfo::paint("circle-color").data_driven().interpolated(),
-        PropertyInfo::paint("circle-opacity").data_driven().interpolated(),
-        PropertyInfo::paint("circle-pitch-alignment"),
-        PropertyInfo::paint("circle-pitch-scale"),
-        PropertyInfo::paint("circle-radius").data_driven().interpolated(),
-        PropertyInfo::paint("circle-stroke-color").data_driven().interpolated(),
-        PropertyInfo::paint("circle-stroke-opacity").data_driven().interpolated(),
-        PropertyInfo::paint("circle-stroke-width").data_driven().interpolated(),
-        PropertyInfo::paint("circle-translate").interpolated(),
-        PropertyInfo::paint("circle-translate-anchor"),
-        PropertyInfo::layout("circle-sort-key").data_driven(),
-    ],
-    &[0, 1, 2, 3, 4, 5, 11, 6, 7, 8, 9, 10],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Circle>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => visitor.paint(|s| &s.paint.circle_blur, |s| &mut s.paint.circle_blur),
-            1 => visitor.paint(|s| &s.paint.circle_color, |s| &mut s.paint.circle_color),
-            2 => {
-                visitor
-                    .paint(|s| &s.paint.circle_opacity, |s| &mut s.paint.circle_opacity)
-            }
-            3 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.circle_pitch_alignment,
-                        |s| &mut s.paint.circle_pitch_alignment,
-                    )
-            }
-            4 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.circle_pitch_scale,
-                        |s| &mut s.paint.circle_pitch_scale,
-                    )
-            }
-            5 => {
-                visitor.paint(|s| &s.paint.circle_radius, |s| &mut s.paint.circle_radius)
-            }
-            6 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.circle_stroke_color,
-                        |s| &mut s.paint.circle_stroke_color,
-                    )
-            }
-            7 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.circle_stroke_opacity,
-                        |s| &mut s.paint.circle_stroke_opacity,
-                    )
-            }
-            8 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.circle_stroke_width,
-                        |s| &mut s.paint.circle_stroke_width,
-                    )
-            }
-            9 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.circle_translate,
-                        |s| &mut s.paint.circle_translate,
-                    )
-            }
-            10 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.circle_translate_anchor,
-                        |s| &mut s.paint.circle_translate_anchor,
-                    )
-            }
-            11 => {
-                visitor
-                    .layout(
-                        |s| &s.layout.circle_sort_key,
-                        |s| &mut s.layout.circle_sort_key,
-                    )
-            }
-            _ => return None,
-        },
-    )
 }

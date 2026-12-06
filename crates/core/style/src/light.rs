@@ -45,7 +45,7 @@ fn set_property<O: OwnerSlot<Light>>(
     value: &Convertible<'_>,
     functions: &Arc<Functions>,
 ) -> Option<Error> {
-    match table::set_property(owner, name, value, functions) {
+    match table::set_property(owner, name, None, value, functions) {
         Ok(()) => None,
         Err(SetPropertyError::Invalid(error)) => Some(error),
         Err(SetPropertyError::Unknown) => Some(Error::new("light doesn't support this property")),

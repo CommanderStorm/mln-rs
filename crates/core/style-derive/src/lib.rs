@@ -38,7 +38,9 @@
 //! # What the derive writes
 //!
 //! - a `default_<field>()` function for each property
-//! - an implementation of `PaintSet` or `LayoutSet`
+//! - an implementation of `PaintSet` or `LayoutSet`, with the set's half of
+//!   the layer type's property table and a way to reach the field in each
+//!   of its slots
 //! - `Wire` for the first stage and for `PossiblyEvaluated`
 //! - the methods that take the set from one stage to the next
 //!
@@ -63,8 +65,21 @@
 //! - `#[property(derived_from = field)]` names the property that an
 //!   `S::Derived<T>` field copies.
 //!
-//! A set needs at least one property and can have at most 64 data-driven
-//! ones, because `constants_mask` has a bit for each.
+//! These describe the property's entry in the table. A derived value has no
+//! entry, so it takes none of them.
+//!
+//! - `#[property(name = "...")]` gives the property's name in the style
+//!   spec. Without it, the name is the field's with each `_` turned into a
+//!   `-`.
+//! - `#[property(interpolated = false)]` or `true` says whether the property
+//!   interpolates between zoom levels. Without it, the property follows its
+//!   value type.
+//! - `#[property(tokens)]`, `#[property(overridable)]` and
+//!   `#[property(elevation)]` set the table flags of the same names.
+//!
+//! A set needs at least one property. It can have at most 256 properties
+//! that the style sets, no two with the same name, and at most 64
+//! data-driven ones, because `constants_mask` has a bit for each.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
@@ -75,8 +90,8 @@ use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{
-    Data, DeriveInput, Error, Expr, Fields, GenericArgument, GenericParam, Ident, Path, PathArguments, Type,
-    parse_macro_input,
+    Data, DeriveInput, Error, Expr, Fields, GenericArgument, GenericParam, Ident, LitBool, LitStr, Path, PathArguments,
+    Type, parse_macro_input,
 };
 
 #[proc_macro_derive(PropertySet, attributes(property_set, property))]
@@ -143,12 +158,20 @@ enum FieldType {
     Derived(Type),
 }
 
+/// The table flags that `#[property(..)]` sets by name.
+const FLAGS: [&str; 3] = ["tokens", "overridable", "elevation"];
+
 struct Property {
     field: Ident,
+    /// The style-spec name.
+    name: String,
     kind: Kind,
     default: Expr,
     field_type: FieldType,
     source: Option<Ident>,
+    /// `tokens`, `overridable` and `elevation`, as given.
+    flags: Vec<Ident>,
+    interpolated: Option<bool>,
 }
 
 struct PropertySet {
@@ -214,6 +237,16 @@ fn parse(input: &DeriveInput) -> syn::Result<PropertySet> {
     if let Some(property) = properties.iter().filter(|property| property.kind.data_driven()).nth(64) {
         return Err(Error::new_spanned(&property.field, "a property set has at most 64 data-driven properties"));
     }
+    let styled: Vec<&Property> = properties.iter().filter(|property| property.source.is_none()).collect();
+    if let Some(property) = styled.get(256) {
+        return Err(Error::new_spanned(&property.field, "a property set has at most 256 properties"));
+    }
+    for (i, property) in styled.iter().enumerate() {
+        if styled[..i].iter().any(|other| other.name == property.name) {
+            let message = format!("a second property named `{}`", property.name);
+            return Err(Error::new_spanned(&property.field, message));
+        }
+    }
     Ok(PropertySet { name, scope, krate, properties })
 }
 
@@ -233,19 +266,37 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
     let mut kind = None;
     let mut default = None;
     let mut source = None;
+    let mut name = None;
+    let mut interpolated = None;
+    let mut flags: Vec<Ident> = Vec::new();
+    let mut table_attribute = None;
     for attr in input.attrs.iter().filter(|attr| attr.path().is_ident("property")) {
         attr.parse_nested_meta(|meta| {
             let span = meta.path.span();
+            if ["name", "interpolated"].iter().chain(&FLAGS).any(|key| meta.path.is_ident(key)) {
+                table_attribute.get_or_insert(span);
+            }
             if meta.path.is_ident("default") {
                 set_once(&mut default, meta.value()?.parse::<Expr>()?, span, "`default`")
             } else if meta.path.is_ident("derived_from") {
                 set_once(&mut source, meta.value()?.parse::<Ident>()?, span, "`derived_from`")
+            } else if meta.path.is_ident("name") {
+                set_once(&mut name, meta.value()?.parse::<LitStr>()?.value(), span, "`name`")
+            } else if meta.path.is_ident("interpolated") {
+                set_once(&mut interpolated, meta.value()?.parse::<LitBool>()?.value, span, "`interpolated`")
+            } else if let Some(flag) = FLAGS.iter().find(|flag| meta.path.is_ident(flag)) {
+                if flags.iter().any(|given| given == flag) {
+                    return Err(Error::new(span, format!("a second `{flag}`")));
+                }
+                flags.push(format_ident!("{flag}", span = span));
+                Ok(())
             } else if let Some(named) = meta.path.get_ident().and_then(Kind::named) {
                 set_once(&mut kind, (named, span), span, "kind")
             } else {
                 Err(meta.error(
-                    "expected `default`, `derived_from` or a kind: `constant`, `data_driven`, `integer_zoom`, \
-                     `cross_faded`, `cross_faded_data_driven`, `cross_faded_or_data_driven` or `color_ramp`",
+                    "expected `default`, `derived_from`, `name`, `interpolated`, `tokens`, `overridable`, \
+                     `elevation` or a kind: `constant`, `data_driven`, `integer_zoom`, `cross_faded`, \
+                     `cross_faded_data_driven`, `cross_faded_or_data_driven` or `color_ramp`",
                 ))
             }
         })?;
@@ -269,6 +320,14 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         (FieldType::Of(_) | FieldType::ColorRamp, Some(source)) => {
             return Err(Error::new_spanned(source, "only an `S::Derived<T>` field is derived from another"));
         }
+        (FieldType::Derived(_), Some(_)) => {
+            if let Some(span) = table_attribute {
+                return Err(Error::new(
+                    span,
+                    "a derived value isn't a style property: it has no `name`, `interpolated`, `tokens`, `overridable` or `elevation`",
+                ));
+            }
+        }
         _ => {}
     }
     if scope == Scope::Layout {
@@ -282,7 +341,8 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
             FieldType::Of(_) => {}
         }
     }
-    Ok(Property { field, kind, default, field_type, source })
+    let name = name.unwrap_or_else(|| field.to_string().replace('_', "-"));
+    Ok(Property { field, name, kind, default, field_type, source, flags, interpolated })
 }
 
 /// What a field's type, `S::Of<T>`, `S::ColorRamp` or `S::Derived<T>`,
@@ -509,6 +569,67 @@ fn wire(set: &PropertySet, stage: &TokenStream2, properties: &[&Property]) -> To
     }
 }
 
+/// `TABLE` and `visit` of `PaintSet` or `LayoutSet`: the set's style
+/// properties, and the field of each.
+fn table(set: &PropertySet) -> TokenStream2 {
+    let (krate, name) = (&set.krate, &set.name);
+    let table = quote! { #krate::property::table };
+    let (scope, home, associated) = match set.scope {
+        Scope::Paint => (
+            format_ident!("paint"),
+            quote! { #krate::property::stage::Transitionable },
+            format_ident!("PaintProperties"),
+        ),
+        Scope::Layout => (
+            format_ident!("layout"),
+            quote! { #krate::property::stage::Unevaluated },
+            format_ident!("LayoutProperties"),
+        ),
+    };
+    let styled: Vec<&Property> = set.properties.iter().filter(|property| property.source.is_none()).collect();
+    let count = styled.len();
+    let mut by_name: Vec<usize> = (0..count).collect();
+    by_name.sort_by_key(|&slot| styled[slot].name.as_str());
+    let by_name = by_name.iter().map(|&slot| u8::try_from(slot).unwrap_or(u8::MAX));
+    let infos = styled.iter().map(|property| {
+        let name = &property.name;
+        let data_driven = property.kind.data_driven().then(|| quote! { .data_driven() });
+        let cross_faded = matches!(property.kind, Kind::CrossFadedDataDriven | Kind::CrossFadedOrDataDriven)
+            .then(|| quote! { .cross_faded() });
+        let flags = &property.flags;
+        let ty = value_type(krate, property);
+        let interpolated = property.interpolated.map_or_else(
+            || quote! { <#ty as #krate::expression::ValueConverter>::INTERPOLATED },
+            |interpolated| quote! { #interpolated },
+        );
+        quote! {{
+            let info = #table::PropertyInfo::#scope(#name) #data_driven #cross_faded #(.#flags())*;
+            if #interpolated { info.interpolated() } else { info }
+        }}
+    });
+    let arms = styled.iter().enumerate().map(|(slot, property)| {
+        let field = &property.field;
+        quote! { #slot => visitor.#scope(|s| &s.#scope.#field, |s| &mut s.#scope.#field), }
+    });
+    quote! {
+        const TABLE: #table::SetTable = {
+            const PROPERTIES: [#table::PropertyInfo; #count] = [#(#infos),*];
+            #table::SetTable::new(&PROPERTIES, &[#(#by_name),*])
+        };
+
+        fn visit<L, V>(slot: usize, visitor: V) -> ::core::option::Option<V::Output>
+        where
+            L: #krate::layer::StyleLayerType<#associated = #name<#home>>,
+            V: #table::PropertyVisitor<#krate::layer::LayerStyle<L>>,
+        {
+            ::core::option::Option::Some(match slot {
+                #(#arms)*
+                _ => return ::core::option::Option::None,
+            })
+        }
+    }
+}
+
 fn expand_paint(set: &PropertySet) -> TokenStream2 {
     let (krate, name, properties) = (&set.krate, &set.name, set.properties.as_slice());
     let Paths { stage, dependency, refs, parameters } = Paths::new(krate);
@@ -540,6 +661,7 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
     let possibly_evaluated_methods = evaluated_methods(krate, properties, &quote! {});
     let constants_mask = constants_mask(properties);
     let wire_transitionable = wire(set, &quote! { #stage::Transitionable }, &styled);
+    let table = table(set);
     let wire_possibly_evaluated =
         wire(set, &quote! { #stage::PossiblyEvaluated }, &properties.iter().collect::<Vec<_>>());
 
@@ -571,6 +693,7 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
 
         #[automatically_derived]
         impl #krate::layer::PaintSet for #name<#stage::Transitionable> {
+            #table
             type Evaluated = #name<#stage::PossiblyEvaluated>;
             type Unevaluated = #name<#stage::Transitioning>;
 
@@ -662,6 +785,7 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
     let constants_mask = constants_mask(properties);
     let all: Vec<_> = properties.iter().collect();
     let wire_unevaluated = wire(set, &quote! { #stage::Unevaluated }, &all);
+    let table = table(set);
     let wire_possibly_evaluated = wire(set, &quote! { #stage::PossiblyEvaluated }, &all);
 
     quote! {
@@ -679,6 +803,7 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
 
         #[automatically_derived]
         impl #krate::layer::LayoutSet for #name<#stage::Unevaluated> {
+            #table
             fn dependencies(&self) -> #dependency {
                 Self::dependencies(self)
             }

@@ -1,0 +1,5 @@
+error: a derived value isn't a style property: it has no `name`, `interpolated`, `tokens`, `overridable` or `elevation`
+ --> tests/property_set_derive/fail/a_derived_value_in_the_table.rs:8:71
+  |
+8 |     #[property(integer_zoom, default = 1.0_f32, derived_from = width, name = "floor-width")]
+  |                                                                       ^^^^

@@ -3,19 +3,16 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::layer::LayerStyle;
-use crate::layers::Fill;
 use crate::property::stage::{
     Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
     Unevaluated,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::types::{LayerBlendType, TranslateAnchorType};
 /// The layout properties of a fill layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
 pub struct FillLayout<S: Stage = Unevaluated> {
-    #[property(data_driven, default = 0.0_f32)]
+    #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub fill_sort_key: S::Of<f32>,
 }
 /// The set at each of its stages.
@@ -62,82 +59,4 @@ pub mod FillPaintProperties {
     pub type Transitionable = super::FillPaint<super::Transitionable>;
     pub type Unevaluated = super::FillPaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::FillPaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("fill-antialias"),
-        PropertyInfo::paint("fill-color").data_driven().interpolated(),
-        PropertyInfo::paint("fill-layer-blend"),
-        PropertyInfo::paint("fill-layer-opacity").interpolated(),
-        PropertyInfo::paint("fill-opacity").data_driven().interpolated(),
-        PropertyInfo::paint("fill-outline-color").data_driven().interpolated(),
-        PropertyInfo::paint("fill-pattern").data_driven().cross_faded(),
-        PropertyInfo::paint("fill-rounded-corner-distance").interpolated(),
-        PropertyInfo::paint("fill-translate").interpolated(),
-        PropertyInfo::paint("fill-translate-anchor"),
-        PropertyInfo::layout("fill-sort-key").data_driven(),
-    ],
-    &[0, 1, 2, 3, 4, 5, 6, 7, 10, 8, 9],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Fill>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => {
-                visitor
-                    .paint(|s| &s.paint.fill_antialias, |s| &mut s.paint.fill_antialias)
-            }
-            1 => visitor.paint(|s| &s.paint.fill_color, |s| &mut s.paint.fill_color),
-            2 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_layer_blend,
-                        |s| &mut s.paint.fill_layer_blend,
-                    )
-            }
-            3 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_layer_opacity,
-                        |s| &mut s.paint.fill_layer_opacity,
-                    )
-            }
-            4 => visitor.paint(|s| &s.paint.fill_opacity, |s| &mut s.paint.fill_opacity),
-            5 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_outline_color,
-                        |s| &mut s.paint.fill_outline_color,
-                    )
-            }
-            6 => visitor.paint(|s| &s.paint.fill_pattern, |s| &mut s.paint.fill_pattern),
-            7 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_rounded_corner_distance,
-                        |s| &mut s.paint.fill_rounded_corner_distance,
-                    )
-            }
-            8 => {
-                visitor
-                    .paint(|s| &s.paint.fill_translate, |s| &mut s.paint.fill_translate)
-            }
-            9 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.fill_translate_anchor,
-                        |s| &mut s.paint.fill_translate_anchor,
-                    )
-            }
-            10 => {
-                visitor
-                    .layout(|s| &s.layout.fill_sort_key, |s| &mut s.layout.fill_sort_key)
-            }
-            _ => return None,
-        },
-    )
 }

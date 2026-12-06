@@ -61,3 +61,7 @@ pub use raster_layer::Raster;
 pub use raster_layer_properties::{RasterPaint, RasterPaintProperties};
 pub use symbol_layer::Symbol;
 pub use symbol_layer_properties::{SymbolLayout, SymbolLayoutProperties, SymbolPaint, SymbolPaintProperties};
+
+#[cfg(test)]
+#[path = "table_test.rs"]
+mod table_test;

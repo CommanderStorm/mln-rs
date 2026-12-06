@@ -189,14 +189,9 @@ impl Layer {
     /// Sets the property `name` (a property of the layer's type, its
     /// `<name>-transition`, or a member every layer has) from a style JSON
     /// value. Returns why it fails.
-    pub fn set_property(
-        &mut self,
-        name: &str,
-        value: &Convertible<'_>,
-        _scope: Option<PropertyScope>,
-    ) -> Option<Error> {
+    pub fn set_property(&mut self, name: &str, value: &Convertible<'_>, scope: Option<PropertyScope>) -> Option<Error> {
         let layer_type = self.style.layer_type();
-        let mut error = match layer_type.set_property(&mut self.style, name, value, &self.functions) {
+        let mut error = match layer_type.set_property(&mut self.style, name, scope, value, &self.functions) {
             Ok(()) => return None,
             Err(SetPropertyError::Invalid(error)) => error,
             Err(SetPropertyError::Unknown) => {

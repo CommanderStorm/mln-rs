@@ -1,0 +1,5 @@
+error: a property set has at most 256 properties
+   --> tests/property_set_derive/fail/too_many_properties.rs:519:9
+    |
+519 |     pub p256: S::Of<f32>,
+    |         ^^^^

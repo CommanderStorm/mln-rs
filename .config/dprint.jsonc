@@ -48,6 +48,7 @@
     "../ffi/c/src/generated/**",
     "../ffi/plugin-c/src/sys/generated.rs",
     "../crates/core/style/src/layers/*_layer_properties.rs",
+    "../crates/core/style/src/layers/spec_table_test.rs",
     "../crates/core/style/src/light_properties.rs",
     "../crates/core/style/src/sky_properties.rs",
     "../crates/core/engine/src/text/arabic_tables.rs",

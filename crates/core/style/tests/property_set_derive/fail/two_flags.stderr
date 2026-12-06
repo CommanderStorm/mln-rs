@@ -1,0 +1,5 @@
+error: a second `tokens`
+ --> tests/property_set_derive/fail/two_flags.rs:6:37
+  |
+6 |     #[property(tokens, overridable, tokens, default = 1.0_f32)]
+  |                                     ^^^^^^

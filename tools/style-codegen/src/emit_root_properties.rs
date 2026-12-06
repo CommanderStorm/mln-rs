@@ -1,4 +1,4 @@
-use crate::emit_table::{Entry, Visit};
+use crate::emit_table::Entry;
 use crate::rust::file;
 use crate::spec::{Property, Scope};
 use crate::types::snake;
@@ -19,11 +19,11 @@ fn field(object_name: &str, p: &Property) -> String {
 #[must_use]
 pub(crate) fn emit(object_name: &str, properties: &[Property]) -> String {
     let owner = crate::types::camelize(object_name);
-    let mut imports = crate::emit_table::imports(&Visit::Impl);
+    let mut imports = crate::emit_table::imports();
     imports.push(format!("crate::{object_name}::{owner}"));
     let entries: Vec<Entry<'_>> = properties
         .iter()
         .map(|property| Entry { property, scope: Scope::Paint, field: field(object_name, property) })
         .collect();
-    file(imports, &crate::emit_table::emit(&owner, &entries, &Visit::Impl))
+    file(imports, &crate::emit_table::emit(&owner, &entries))
 }

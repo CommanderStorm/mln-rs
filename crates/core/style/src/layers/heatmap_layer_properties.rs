@@ -4,15 +4,12 @@
 use crate::color::Color;
 use crate::conversion::{Convertible, Error};
 use crate::expression::Functions;
-use crate::layer::LayerStyle;
-use crate::layers::Heatmap;
 use crate::property::color_ramp::{
     ColorRampPropertyValue, convert_color_ramp_property_value,
 };
 use crate::property::stage::{
     PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 /// The paint properties of a heatmap layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
@@ -37,53 +34,6 @@ pub mod HeatmapPaintProperties {
     pub type Transitionable = super::HeatmapPaint<super::Transitionable>;
     pub type Unevaluated = super::HeatmapPaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::HeatmapPaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("heatmap-color").interpolated(),
-        PropertyInfo::paint("heatmap-intensity").interpolated(),
-        PropertyInfo::paint("heatmap-opacity").interpolated(),
-        PropertyInfo::paint("heatmap-radius").data_driven().interpolated(),
-        PropertyInfo::paint("heatmap-weight").data_driven().interpolated(),
-    ],
-    &[0, 1, 2, 3, 4],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Heatmap>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => {
-                visitor.paint(|s| &s.paint.heatmap_color, |s| &mut s.paint.heatmap_color)
-            }
-            1 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.heatmap_intensity,
-                        |s| &mut s.paint.heatmap_intensity,
-                    )
-            }
-            2 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.heatmap_opacity,
-                        |s| &mut s.paint.heatmap_opacity,
-                    )
-            }
-            3 => {
-                visitor
-                    .paint(|s| &s.paint.heatmap_radius, |s| &mut s.paint.heatmap_radius)
-            }
-            4 => {
-                visitor
-                    .paint(|s| &s.paint.heatmap_weight, |s| &mut s.paint.heatmap_weight)
-            }
-            _ => return None,
-        },
-    )
 }
 /// The default `heatmap-color`.
 #[must_use]

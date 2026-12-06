@@ -5,11 +5,14 @@ use super::*;
 use crate::conversion::{Converter, Convertible, Error};
 use crate::expression::{EvaluationContext, Functions, GlobalStateMap, Image, ValueConverter};
 use crate::feature::{PropertyMap, Value};
+use crate::layer::{LayoutSet, PaintSet};
 use crate::property::convert::convert_property_value;
 use crate::property::evaluated::Faded;
 use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
+use crate::property::table::{PropertyInfo, PropertyTable, SetTable};
 use crate::property::transition::{TransitionOptions, TransitionParameters};
 use crate::tests::util::{StubGeometryTileFeature, parse_json, start};
+use crate::types::LineCapType;
 
 fn parsed<T: Converter + ValueConverter + Clone>(json: &str) -> PropertyValue<T> {
     let mut error = Error::default();
@@ -273,4 +276,134 @@ fn a_layout_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_featur
     let possibly_evaluated = layout.evaluate(&parameters_at(10.0, 0));
 
     assert_eq!(possibly_evaluated.constants_mask(), 0b10);
+}
+
+fn paint_entries<P: PaintSet>() -> Vec<PropertyInfo> {
+    PropertyTable::joined(&P::TABLE, &SetTable::EMPTY).iter().copied().collect()
+}
+
+fn layout_entries<L: LayoutSet>() -> Vec<PropertyInfo> {
+    PropertyTable::joined(&SetTable::EMPTY, &L::TABLE).iter().copied().collect()
+}
+
+#[test]
+fn a_property_s_name_is_its_field_s_with_each_underscore_a_dash() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(constant, default = 1.0_f32)]
+        line_gap_width: S::Of<f32>,
+    }
+
+    assert_eq!(paint_entries::<Paint>(), [PropertyInfo::paint("line-gap-width").interpolated()]);
+}
+
+#[test]
+fn the_name_attribute_gives_a_property_s_name() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(name = "intensity", constant, default = 0.5_f32)]
+        light_intensity: S::Of<f32>,
+    }
+
+    assert_eq!(paint_entries::<Paint>(), [PropertyInfo::paint("intensity").interpolated()]);
+}
+
+#[test]
+fn a_property_is_interpolated_as_its_value_type_is() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(constant, default = 2.0_f32)]
+        line_miter_limit: S::Of<f32>,
+        #[property(constant, default = LineCapType::Butt)]
+        line_cap: S::Of<LineCapType>,
+    }
+
+    assert_eq!(
+        layout_entries::<Layout>(),
+        [PropertyInfo::layout("line-miter-limit").interpolated(), PropertyInfo::layout("line-cap")]
+    );
+}
+
+#[test]
+fn interpolated_false_overrides_the_value_type() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(layout, crate = crate)]
+    struct Layout<S: Stage = Unevaluated> {
+        #[property(data_driven, interpolated = false, default = 0.0_f32)]
+        line_sort_key: S::Of<f32>,
+    }
+
+    assert_eq!(layout_entries::<Layout>(), [PropertyInfo::layout("line-sort-key").data_driven()]);
+}
+
+#[test]
+fn the_tokens_overridable_and_elevation_attributes_set_their_flags() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(tokens, overridable, elevation, interpolated = false, default = 1.0_f32)]
+        text_opacity: S::Of<f32>,
+    }
+
+    assert_eq!(paint_entries::<Paint>(), [PropertyInfo::paint("text-opacity").tokens().overridable().elevation()]);
+}
+
+#[test]
+fn a_cross_faded_property_that_can_read_the_feature_is_cross_faded_in_the_table() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(cross_faded, default = Image::default())]
+        background_pattern: S::Of<Image>,
+        #[property(cross_faded_data_driven, default = Image::default())]
+        fill_pattern: S::Of<Image>,
+        #[property(cross_faded_or_data_driven, default = Vec::new())]
+        line_dasharray: S::Of<Vec<f32>>,
+    }
+
+    assert_eq!(
+        paint_entries::<Paint>(),
+        [
+            PropertyInfo::paint("background-pattern"),
+            PropertyInfo::paint("fill-pattern").data_driven().cross_faded(),
+            PropertyInfo::paint("line-dasharray").data_driven().cross_faded(),
+        ]
+    );
+}
+
+#[test]
+fn a_derived_value_has_no_entry_in_the_table() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(data_driven, default = 1.0_f32)]
+        line_width: S::Of<f32>,
+        #[property(integer_zoom, default = 1.0_f32, derived_from = line_width)]
+        line_floor_width: S::Derived<f32>,
+    }
+
+    assert_eq!(paint_entries::<Paint>(), [PropertyInfo::paint("line-width").data_driven().interpolated()]);
+}
+
+#[test]
+fn a_set_s_table_finds_each_property_by_name_in_its_field_s_slot() {
+    #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+    #[property_set(paint, crate = crate)]
+    struct Paint<S: Stage = Transitionable> {
+        #[property(default = 1.0_f32)]
+        line_width: S::Of<f32>,
+        #[property(default = 0.0_f32)]
+        line_blur: S::Of<f32>,
+        #[property(default = 1.0_f32)]
+        line_opacity: S::Of<f32>,
+    }
+
+    let table = PropertyTable::joined(&<Paint as PaintSet>::TABLE, &SetTable::EMPTY);
+
+    assert_eq!(table.find("line-width", None), Some(0));
+    assert_eq!(table.find("line-blur", None), Some(1));
+    assert_eq!(table.find("line-opacity", None), Some(2));
 }

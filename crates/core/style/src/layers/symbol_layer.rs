@@ -12,12 +12,11 @@ use crate::expression::forms::format_section_override::{FormatSectionOverride, O
 use crate::expression::value::from_expression_value;
 use crate::expression::{Dependency, Expr, Formatted, FormattedSection, GlobalStateMap, Type};
 use crate::layer::{FontStack, LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
-use crate::layers::symbol_layer_properties::{self, SymbolLayoutProperties, SymbolPaintProperties};
+use crate::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
 use crate::log_target;
 use crate::property::evaluated::Evaluated;
 use crate::property::expression::PropertyExpression;
 use crate::property::set::OverridableSection;
-use crate::property::table::{PropertyTable, PropertyVisitor};
 use crate::property::value::{PropertyValue, StyleValue as _};
 
 /// The `symbol` layer type.
@@ -25,15 +24,10 @@ pub struct Symbol;
 
 impl StyleLayerType for Symbol {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "symbol", source: SourceKind::Geometry, from_json: true };
-    const PROPERTIES: &'static PropertyTable = &symbol_layer_properties::PROPERTIES;
 
     type LayoutProperties = SymbolLayoutProperties::Unevaluated;
     type PaintProperties = SymbolPaintProperties::Transitionable;
     type Extra = ();
-
-    fn visit_property<V: PropertyVisitor<LayerStyle<Self>>>(slot: usize, visitor: V) -> Option<V::Output> {
-        symbol_layer_properties::visit(slot, visitor)
-    }
 
     fn has_section_overrides(style: &LayerStyle<Self>) -> bool {
         SymbolLayerPaintPropertyOverrides::has_overrides(&style.layout.text_field)

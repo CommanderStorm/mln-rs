@@ -2,18 +2,15 @@
 // (tools/style-codegen/v8.json). Do not edit.
 
 use crate::color::Color;
-use crate::layer::LayerStyle;
-use crate::layers::ColorRelief;
 use crate::property::stage::{
     PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 use crate::types::ResamplingType;
 /// The paint properties of a color-relief layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
 pub struct ColorReliefPaint<S: Stage = Transitionable> {
-    #[property(color_ramp, default = Color::default())]
+    #[property(color_ramp, elevation, default = Color::default())]
     pub color_relief_color: S::ColorRamp,
     #[property(default = 1.0_f32)]
     pub color_relief_opacity: S::Of<f32>,
@@ -29,39 +26,4 @@ pub mod ColorReliefPaintProperties {
     pub type Transitionable = super::ColorReliefPaint<super::Transitionable>;
     pub type Unevaluated = super::ColorReliefPaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::ColorReliefPaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("color-relief-color").interpolated().elevation(),
-        PropertyInfo::paint("color-relief-opacity").interpolated(),
-        PropertyInfo::paint("resampling"),
-    ],
-    &[0, 1, 2],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<ColorRelief>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.color_relief_color,
-                        |s| &mut s.paint.color_relief_color,
-                    )
-            }
-            1 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.color_relief_opacity,
-                        |s| &mut s.paint.color_relief_opacity,
-                    )
-            }
-            2 => visitor.paint(|s| &s.paint.resampling, |s| &mut s.paint.resampling),
-            _ => return None,
-        },
-    )
 }

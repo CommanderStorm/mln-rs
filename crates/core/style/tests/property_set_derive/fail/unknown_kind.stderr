@@ -1,4 +1,4 @@
-error: expected `default`, `derived_from` or a kind: `constant`, `data_driven`, `integer_zoom`, `cross_faded`, `cross_faded_data_driven`, `cross_faded_or_data_driven` or `color_ramp`
+error: expected `default`, `derived_from`, `name`, `interpolated`, `tokens`, `overridable`, `elevation` or a kind: `constant`, `data_driven`, `integer_zoom`, `cross_faded`, `cross_faded_data_driven`, `cross_faded_or_data_driven` or `color_ramp`
  --> tests/property_set_derive/fail/unknown_kind.rs:6:16
   |
 6 |     #[property(data_drivn, default = 1.0_f32)]

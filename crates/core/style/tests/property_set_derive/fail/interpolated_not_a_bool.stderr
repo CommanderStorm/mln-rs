@@ -1,0 +1,5 @@
+error: expected boolean literal
+ --> tests/property_set_derive/fail/interpolated_not_a_bool.rs:6:31
+  |
+6 |     #[property(interpolated = "no", default = 1.0_f32)]
+  |                               ^^^^

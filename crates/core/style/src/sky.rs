@@ -34,7 +34,7 @@ impl Sky {
     /// Sets a property (or `<name>-transition`) from a style JSON value,
     /// whose expressions parse against `functions`.
     pub fn set_property(&mut self, name: &str, value: &Convertible<'_>, functions: &Arc<Functions>) -> Option<Error> {
-        match table::set_property(&mut InPlace(self), name, value, functions) {
+        match table::set_property(&mut InPlace(self), name, None, value, functions) {
             Ok(()) => None,
             Err(SetPropertyError::Invalid(error)) => Some(error),
             Err(SetPropertyError::Unknown) => Some(Error::new("sky doesn't support this property")),

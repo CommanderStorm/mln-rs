@@ -3,12 +3,9 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::layer::LayerStyle;
-use crate::layers::Background;
 use crate::property::stage::{
     PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
 };
-use crate::property::table::{PropertyInfo, PropertyTable, PropertyVisitor};
 /// The paint properties of a background layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
@@ -29,45 +26,4 @@ pub mod BackgroundPaintProperties {
     pub type Transitionable = super::BackgroundPaint<super::Transitionable>;
     pub type Unevaluated = super::BackgroundPaint<super::Transitioning>;
     pub type PossiblyEvaluated = super::BackgroundPaint<super::PossiblyEvaluated>;
-}
-/// The properties, by slot.
-pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(
-    &[
-        PropertyInfo::paint("background-color").interpolated(),
-        PropertyInfo::paint("background-opacity").interpolated(),
-        PropertyInfo::paint("background-pattern"),
-    ],
-    &[0, 1, 2],
-);
-/// Calls `visitor` with the field of the property in `slot`.
-pub(crate) fn visit<V: PropertyVisitor<LayerStyle<Background>>>(
-    slot: usize,
-    visitor: V,
-) -> Option<V::Output> {
-    Some(
-        match slot {
-            0 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.background_color,
-                        |s| &mut s.paint.background_color,
-                    )
-            }
-            1 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.background_opacity,
-                        |s| &mut s.paint.background_opacity,
-                    )
-            }
-            2 => {
-                visitor
-                    .paint(
-                        |s| &s.paint.background_pattern,
-                        |s| &mut s.paint.background_pattern,
-                    )
-            }
-            _ => return None,
-        },
-    )
 }

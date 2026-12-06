@@ -1,0 +1,5 @@
+error: a second property named `opacity`
+ --> tests/property_set_derive/fail/two_properties_named_alike.rs:9:9
+  |
+9 |     pub other_opacity: S::Of<f32>,
+  |         ^^^^^^^^^^^^^

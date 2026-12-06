@@ -1,8 +1,3 @@
-// The property table of a layer type, the light or the sky, and the
-// function that maps its slots to fields: a layer type's `visit`, which its
-// `StyleLayerType` impl forwards to, or the light's or sky's `Properties`
-// impl.
-
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 
@@ -19,7 +14,7 @@ pub(crate) struct Entry<'a> {
 }
 
 impl Entry<'_> {
-    fn info(&self) -> TokenStream {
+    pub(crate) fn info(&self) -> TokenStream {
         let (scope, name) = (format_ident!("{}", self.scope.name()), &self.property.name);
         let flags = [
             ("data_driven", is_data_driven(self.property)),
@@ -46,28 +41,16 @@ pub(crate) fn layer_entries<'a>(paint: &'a [Property], layout: &'a [Property]) -
     paint.chain(layout).collect()
 }
 
-/// How the table's slots map to fields.
-pub(crate) enum Visit {
-    /// A free `visit` function over the layer type's style data.
-    Function,
-    /// `impl Properties` for the owner.
-    Impl,
-}
-
-/// The `use` paths the table needs.
-pub(crate) fn imports(visit: &Visit) -> Vec<String> {
-    let mut paths: Vec<String> = ["PropertyInfo", "PropertyTable", "PropertyVisitor"]
+/// The `use` paths of the table.
+pub(crate) fn imports() -> Vec<String> {
+    ["Properties", "PropertyInfo", "PropertyTable", "PropertyVisitor"]
         .iter()
         .map(|item| format!("crate::property::table::{item}"))
-        .collect();
-    if matches!(visit, Visit::Impl) {
-        paths.push("crate::property::table::Properties".into());
-    }
-    paths
+        .collect()
 }
 
-/// `PROPERTIES`, and `visit` or `impl Properties for {owner}`.
-pub(crate) fn emit(owner: &str, entries: &[Entry<'_>], visit: &Visit) -> TokenStream {
+/// `PROPERTIES`, and `impl Properties for {owner}`.
+pub(crate) fn emit(owner: &str, entries: &[Entry<'_>]) -> TokenStream {
     let infos = entries.iter().map(Entry::info);
     let mut by_name: Vec<usize> = (0..entries.len()).collect();
     by_name.sort_by_key(|&slot| entries[slot].property.name.as_str());
@@ -78,34 +61,20 @@ pub(crate) fn emit(owner: &str, entries: &[Entry<'_>], visit: &Visit) -> TokenSt
         let slot = Literal::usize_unsuffixed(slot);
         quote! { #slot => visitor.#scope(|s| &s.#field, |s| &mut s.#field), }
     });
-    let body = quote! {
-        Some(match slot {
-            #(#arms)*
-            _ => return None,
-        })
-    };
     let owner = tokens(owner);
-    let visit = match visit {
-        Visit::Function => quote! {
-            /// Calls `visitor` with the field of the property in `slot`.
-            pub(crate) fn visit<V: PropertyVisitor<#owner>>(slot: usize, visitor: V) -> Option<V::Output> {
-                #body
-            }
-        },
-        Visit::Impl => quote! {
-            impl Properties for #owner {
-                const TABLE: &'static PropertyTable = &PROPERTIES;
-
-                fn visit<V: PropertyVisitor<Self>>(slot: usize, visitor: V) -> Option<V::Output> {
-                    #body
-                }
-            }
-        },
-    };
     quote! {
         /// The properties, by slot.
         pub(crate) static PROPERTIES: PropertyTable = PropertyTable::new(&[#(#infos),*], &[#(#by_name),*]);
 
-        #visit
+        impl Properties for #owner {
+            const TABLE: &'static PropertyTable = &PROPERTIES;
+
+            fn visit<V: PropertyVisitor<Self>>(slot: usize, visitor: V) -> Option<V::Output> {
+                Some(match slot {
+                    #(#arms)*
+                    _ => return None,
+                })
+            }
+        }
     }
 }
