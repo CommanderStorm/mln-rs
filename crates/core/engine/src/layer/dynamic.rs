@@ -1365,18 +1365,17 @@ impl ErasedLayerType for DynamicLayerType {
             &filter_context,
             |feature| filter.evaluate(&EvaluationContext { feature: Some(feature), ..filter_context }),
         );
-        let mut selected_features = Vec::new();
-        for i in 0..tile_layer.len() {
-            let selects = match &selected_mask {
-                Some(mask) => mask.get(i).copied().unwrap_or(false),
-                None => {
-                    filter.evaluate(&EvaluationContext { feature: Some(&tile_layer.feature(i)?), ..filter_context })
+        let selected_features = if let Some(mask) = selected_mask {
+            mask.candidates(tile_layer.len()).collect()
+        } else {
+            let mut selected_features = Vec::new();
+            for i in 0..tile_layer.len() {
+                if filter.evaluate(&EvaluationContext { feature: Some(&tile_layer.feature(i)?), ..filter_context }) {
+                    selected_features.push(i);
                 }
-            };
-            if selects {
-                selected_features.push(i);
             }
-        }
+            selected_features
+        };
         if self.config.style.lays_out_resources() {
             let mut eval_params = PropertyEvaluationParameters::new(zoom);
             eval_params.global_state = bp.global_state.clone();

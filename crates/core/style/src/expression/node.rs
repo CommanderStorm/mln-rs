@@ -477,6 +477,19 @@ impl Expr {
         }
     }
 
+    /// The property key if this expression is `["get", key]` with a literal
+    /// string key.
+    #[must_use]
+    pub fn as_property_get(&self) -> Option<&str> {
+        let compound = self.as_compound()?;
+        let overload = compound.overload();
+        if overload.role == crate::expression::functions::Role::FeatureProperty && overload.result == Type::Value {
+            compound.args()[0].literal_value()?.as_str()
+        } else {
+            None
+        }
+    }
+
     /// The node as an `interpolate` expression, if it is one.
     #[must_use]
     pub fn as_interpolate(&self) -> Option<&Interpolate> {

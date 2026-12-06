@@ -23,7 +23,7 @@ use mln_style::tile_id::CanonicalTileID;
 use crate::image::image_store::{ImageDependencies, ImageType};
 use crate::layer::bucket::Bucket;
 use crate::layer::bucket_parameters::BucketParameters;
-use crate::layer::filter_groups::FilterGroups;
+use crate::layer::filter_groups::{FilterGroups, Selected, SelectedIter};
 use crate::layer::layer_resource::LayoutResourceKey;
 use crate::layer::layer_type::EvaluatedLayer;
 use crate::layer::paint_property_binder::{LayerBinders, PaintBinders, PatternLayerMap};
@@ -220,24 +220,46 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
 /// The features of a tile's source layer that a filter selects
 /// ([`LayoutCx::select`]).
 pub struct Selection<'a> {
-    /// Whether the filter selects each feature, where feature groups
-    /// answered it; `None` where it evaluates each feature.
-    selected: Option<Vec<bool>>,
+    /// Which features matched where feature groups or an equality index
+    /// answered the filter; `None` where it evaluates each feature.
+    selected: Option<Selected>,
     filter: &'a Filter,
     context: EvaluationContext<'a>,
 }
 
+/// Iterates candidate feature indices of a [`Selection`] in ascending order.
+pub struct Candidates<'a>(SelectedIter<'a>);
+
+impl Iterator for Candidates<'_> {
+    type Item = usize;
+
+    #[inline]
+    fn next(&mut self) -> Option<usize> {
+        self.0.next()
+    }
+}
+
 impl Selection<'_> {
+    /// Iterates the candidate feature indices of a layer of length `len` in
+    /// ascending order, skipping features already rejected by feature groups
+    /// or an equality index.
+    #[inline]
+    pub fn candidates(&self, len: usize) -> Candidates<'_> {
+        Candidates(match &self.selected {
+            Some(selected) => selected.candidates(len),
+            None => SelectedIter::Range(0..len),
+        })
+    }
+
     /// The indexes of the selected features of `layer`, in feature order,
     /// decoding only those that the filter evaluates.
     pub fn indexes(&self, layer: &TileLayer<'_>) -> Result<Vec<usize>, Error> {
+        if let Some(selected) = &self.selected {
+            return Ok(selected.candidates(layer.len()).collect());
+        }
         let mut indexes = Vec::new();
         for i in 0..layer.len() {
-            let selects = match &self.selected {
-                Some(selected) => selected[i],
-                None => self.filter.evaluate(&EvaluationContext { feature: Some(&layer.feature(i)?), ..self.context }),
-            };
-            if selects {
+            if self.filter.evaluate(&EvaluationContext { feature: Some(&layer.feature(i)?), ..self.context }) {
                 indexes.push(i);
             }
         }
@@ -249,7 +271,7 @@ impl Selection<'_> {
     #[inline]
     #[must_use]
     pub fn may_select(&self, index: usize) -> bool {
-        self.selected.as_ref().is_none_or(|selected| selected[index])
+        self.selected.as_ref().is_none_or(|selected| selected.contains(index))
     }
 
     /// Whether the filter selects `feature`, a feature that it

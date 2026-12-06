@@ -54,7 +54,7 @@ impl TileData {
     pub(crate) fn has_layer(&self, name: &str) -> Result<bool, TileError> {
         match self {
             TileData::Mvt(tile) => tile.has_layer(name),
-            TileData::Mlt(tile) => Ok(tile.layer(name).is_some()),
+            TileData::Mlt(tile) => Ok(tile.has_layer(name)),
             TileData::Features(_) => Ok(true),
             TileData::Cut(data) => data.has_layer(name),
         }
@@ -210,10 +210,46 @@ impl TileLayer<'_> {
 /// `TileLayer::group_features`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FeatureGroups {
-    /// Each feature's group.
-    pub(crate) of_feature: Vec<u32>,
     /// Each group's first feature; groups are numbered in feature order.
     pub(crate) first: Vec<usize>,
+    /// Start index in `members` for each group, plus `members.len()` at the
+    /// end: group `g`'s features are `members[offsets[g]..offsets[g + 1]]`,
+    /// in ascending feature order.
+    pub(crate) offsets: Vec<u32>,
+    pub(crate) members: Arc<[u32]>,
+    /// Total feature count in the layer.
+    pub(crate) len: usize,
+}
+
+impl FeatureGroups {
+    /// Packs per-feature group assignments into CSR-style per-group member
+    /// slices, preserving ascending feature order within each group.
+    pub(crate) fn from_assignments(of_feature: &[u32], first: Vec<usize>) -> Self {
+        let group_count = first.len();
+        let mut offsets = vec![0u32; group_count + 1];
+        for &g in of_feature {
+            offsets[g as usize + 1] += 1;
+        }
+        for g in 1..=group_count {
+            offsets[g] += offsets[g - 1];
+        }
+        let mut members = vec![0u32; of_feature.len()];
+        let mut stack_cursors = [0u32; 64];
+        let mut heap_cursors;
+        let cursors: &mut [u32] = if group_count <= stack_cursors.len() {
+            stack_cursors[..group_count].copy_from_slice(&offsets[..group_count]);
+            &mut stack_cursors[..group_count]
+        } else {
+            heap_cursors = offsets[..group_count].to_vec();
+            &mut heap_cursors
+        };
+        for (i, &g) in of_feature.iter().enumerate() {
+            let slot = &mut cursors[g as usize];
+            members[*slot as usize] = i as u32;
+            *slot += 1;
+        }
+        FeatureGroups { first, offsets, members: Arc::from(members), len: of_feature.len() }
+    }
 }
 
 /// A feature of a [`TileLayer`]. Expressions and buckets read it as a

@@ -334,7 +334,7 @@ impl SymbolLayout {
                 ft.set_geometry(feature.geometries().map_or_else(|_| GeometryCollection::default(), Cow::into_owned));
                 (ft, true)
             });
-        let in_tile = (0..geometry_layer.len()).filter(|&i| selection.may_select(i)).filter_map(|i| {
+        let in_tile = selection.candidates(geometry_layer.len()).filter_map(|i| {
             let feature = match geometry_layer.feature(i) {
                 Ok(feature) => feature,
                 Err(error) => return Some(Err(error)),

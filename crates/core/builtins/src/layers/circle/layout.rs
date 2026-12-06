@@ -43,10 +43,7 @@ impl Layout<Circle> for CircleLayout {
         let tile_layer = cx.source_layer()?;
         let context = cx.filter_context();
         let selection = cx.select(&tile_layer, context);
-        for i in 0..tile_layer.len() {
-            if !selection.may_select(i) {
-                continue;
-            }
+        for i in selection.candidates(tile_layer.len()) {
             let feature = tile_layer.feature(i)?;
             if !selection.selects(&feature) {
                 continue;

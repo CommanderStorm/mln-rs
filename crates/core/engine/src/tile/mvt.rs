@@ -188,6 +188,19 @@ impl<'a> Deref for Decoded<'a> {
     }
 }
 
+/// Extracted per-feature geometry type and MVT value-table indices for a
+/// subset of property keys in one MVT layer, shared across all filters on
+/// that source layer so features are scanned once rather than per key subset.
+pub(crate) struct MvtKeyCodes {
+    /// Raw MVT geometry type value per feature (`0` when absent).
+    pub(crate) geom_types: Box<[u8]>,
+    /// For each extracted key: `Some(codes)` when the key exists in the
+    /// layer's key table (each entry is the first tag's value-table index, or
+    /// `u32::MAX` when absent), or `None` when the layer does not contain the
+    /// key at all.
+    pub(crate) columns: HashMap<String, Option<Box<[u32]>>>,
+}
+
 impl MvtLayer<'_> {
     pub(crate) fn name(&self) -> &str {
         self.layer.name()
@@ -199,6 +212,15 @@ impl MvtLayer<'_> {
 
     pub(crate) fn len(&self) -> usize {
         self.layer.feature_count()
+    }
+
+    /// The decoded value-table entry at `index`; `None` for out-of-range or
+    /// null.
+    pub(crate) fn value_at(&self, index: u32) -> Option<ValueRef<'_>> {
+        match to_value_ref(*self.layer.values().get(index as usize)?) {
+            ValueRef::Null => None,
+            value => Some(value),
+        }
     }
 
     /// The feature at `i`, with its tags checked. Fails with
@@ -215,12 +237,66 @@ impl MvtLayer<'_> {
         Ok(MvtFeature { layer: &self.layer, feature })
     }
 
+    /// Extracts raw geometry types and value-table indices for every key in
+    /// `keys` not yet present in `target`, scanning the layer's features at
+    /// most once. Returns `false` if any feature or tag is malformed.
+    pub(crate) fn extract_key_codes(&self, keys: &[String], target: &mut MvtKeyCodes) -> bool {
+        const ABSENT: u32 = u32::MAX;
+        let need_geom = target.geom_types.is_empty() && self.layer.feature_count() > 0;
+        let mut missing_present: Vec<String> = Vec::new();
+        let layer_keys = self.layer.keys();
+        for key in keys {
+            if target.columns.contains_key(key) {
+                continue;
+            }
+            if layer_keys.iter().any(|k| k == key) {
+                missing_present.push(key.clone());
+            } else {
+                target.columns.insert(key.clone(), None);
+            }
+        }
+        if !need_geom && missing_present.is_empty() {
+            return true;
+        }
+        let count = self.layer.feature_count();
+        let value_count = self.layer.values().len();
+        let slots: Vec<Option<usize>> =
+            layer_keys.iter().map(|key| missing_present.iter().position(|k| k == key)).collect();
+        let mut geom_types = if need_geom { vec![0u8; count] } else { Vec::new() };
+        let mut cols: Vec<Vec<u32>> = (0..missing_present.len()).map(|_| vec![ABSENT; count]).collect();
+        for (i, feature) in self.layer.features().enumerate() {
+            let Ok(feature) = feature else { return false };
+            if need_geom {
+                geom_types[i] = feature.geom_type_value().unwrap_or(0) as u8;
+            }
+            let mut tags = feature.tags();
+            while let Some(key) = tags.next() {
+                let Some(value) = tags.next() else { return false };
+                let Some(&slot) = slots.get(key as usize) else { return false };
+                if value as usize >= value_count {
+                    return false;
+                }
+                if let Some(slot) = slot
+                    && cols[slot][i] == ABSENT
+                {
+                    cols[slot][i] = value;
+                }
+            }
+        }
+        if need_geom {
+            target.geom_types = geom_types.into_boxed_slice();
+        }
+        for (key, col) in missing_present.into_iter().zip(cols) {
+            target.columns.insert(key, Some(col.into_boxed_slice()));
+        }
+        true
+    }
+
     /// Groups by geometry type and by the value-table index of each key's
     /// first tag, as `value` reads it: equal indices are equal values.
     /// Equal values at distinct indices only split a group. `None` for a
     /// malformed feature, leaving its error to `feature`.
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
-        /// A key the feature has no tag for.
         const ABSENT: u32 = u32::MAX;
         let count = self.layer.feature_count();
         // Grouping costs about as much as evaluating each feature once.
@@ -230,7 +306,8 @@ impl MvtLayer<'_> {
             (self.layer.keys().iter()).map(|key| keys.iter().position(|k| k == key)).collect();
         let mut index: HashMap<Box<[u32]>, u32> = HashMap::default();
         let mut codes = vec![ABSENT; keys.len() + 1];
-        let mut groups = FeatureGroups { of_feature: Vec::with_capacity(count), first: Vec::new() };
+        let mut of_feature = Vec::with_capacity(count);
+        let mut first = Vec::new();
         for (i, feature) in self.layer.features().enumerate() {
             let feature = feature.ok()?;
             codes.fill(ABSENT);
@@ -251,18 +328,54 @@ impl MvtLayer<'_> {
             let group = if let Some(&group) = index.get(codes.as_slice()) {
                 group
             } else {
-                if groups.first.len() == limit {
+                if first.len() == limit {
                     return None;
                 }
-                let group = groups.first.len() as u32;
+                let group = first.len() as u32;
                 index.insert(codes.as_slice().into(), group);
-                groups.first.push(i);
+                first.push(i);
                 group
             };
-            groups.of_feature.push(group);
+            of_feature.push(group);
         }
-        Some(groups)
+        Some(FeatureGroups::from_assignments(&of_feature, first))
     }
+}
+
+/// Groups features using previously extracted MVT geometry types and value
+/// indices (`MvtKeyCodes`), without re-decoding any MVT protobufs.
+pub(crate) fn group_from_mvt_codes(codes: &MvtKeyCodes, keys: &[String], count: usize) -> Option<FeatureGroups> {
+    let limit = count / 4 + 8;
+    let active_cols: Vec<&[u32]> = keys
+        .iter()
+        .filter_map(|key| {
+            let col = codes.columns.get(key)?;
+            col.as_deref()
+        })
+        .collect();
+    let mut index: HashMap<Box<[u32]>, u32> = HashMap::default();
+    let mut tuple = vec![0u32; active_cols.len() + 1];
+    let mut of_feature = Vec::with_capacity(count);
+    let mut first = Vec::new();
+    for i in 0..count {
+        tuple[active_cols.len()] = u32::from(codes.geom_types[i]);
+        for (slot, col) in tuple.iter_mut().zip(&active_cols) {
+            *slot = col[i];
+        }
+        let group = if let Some(&group) = index.get(tuple.as_slice()) {
+            group
+        } else {
+            if first.len() == limit {
+                return None;
+            }
+            let group = first.len() as u32;
+            index.insert(tuple.as_slice().into(), group);
+            first.push(i);
+            group
+        };
+        of_feature.push(group);
+    }
+    Some(FeatureGroups::from_assignments(&of_feature, first))
 }
 
 /// A feature of an [`MvtLayer`], whose tags are known to be well formed.

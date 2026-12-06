@@ -1,13 +1,13 @@
-// MapLibre Tiles are decoded by the mlt-core crate. A tile's layers decode on
-// the first read, all at once, into columns the layer owns: mlt-core's
-// decoded layer borrows the tile's bytes, so it can't be kept beside them.
-// The geometry columns are mlt-core's own; the property columns are copied
-// out with one value or absence per feature. A feature is an index into the
-// columns, and reads its geometry from them when asked.
+// MapLibre Tiles are decoded by the mlt-core crate. Layer headers are indexed
+// on the first read so `has_layer` and `layer` only decode layers the style
+// actually uses. Each decoded layer owns its geometry and compact property
+// columns; string dictionaries and shared-dictionary corpora are preserved
+// without copying strings per feature. A feature is an index into the columns,
+// and reads its geometry (and lazily rebased triangles) from them when asked.
 //
-// A tile mlt-core can't decode is logged and reads as a tile without
-// layers.
+// A tile mlt-core can't decode is logged and reads as a tile without layers.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -24,11 +24,22 @@ use crate::log_target;
 use crate::tile::TileError;
 use crate::tile::tile_data::FeatureGroups;
 
+/// A single layer's framed byte range in an MLT tile and its lazily decoded
+/// columns.
+struct LayerSlot {
+    name: String,
+    /// Framed byte range (`varint(size) + tag + body`) in `MltData::bytes`.
+    bytes: Range<usize>,
+    /// Decoded on first [`MltTile::layer`] call; `None` if decoding failed.
+    decoded: OnceLock<Option<Layer>>,
+}
+
 struct MltData {
     bytes: Arc<Vec<u8>>,
     promote_id: Option<Arc<PromoteId>>,
-    /// The decoded layers, in tile order.
-    layers: OnceLock<Vec<Layer>>,
+    /// The tile's Tag01 layers, indexed from headers on first read without
+    /// decompressing any layer streams.
+    slots: OnceLock<Vec<LayerSlot>>,
 }
 
 /// MapLibre Tile data. Cloning shares the bytes and the decoded layers.
@@ -46,7 +57,7 @@ impl MltTile {
     /// `promote_id` names.
     #[must_use]
     pub fn with_promote_id(bytes: Arc<Vec<u8>>, promote_id: Option<Arc<PromoteId>>) -> Self {
-        MltTile(Arc::new(MltData { bytes, promote_id, layers: OnceLock::new() }))
+        MltTile(Arc::new(MltData { bytes, promote_id, slots: OnceLock::new() }))
     }
 
     /// The source's `promoteId` that the features take their ids from.
@@ -61,93 +72,272 @@ impl MltTile {
         &self.0.bytes
     }
 
-    fn layers(&self) -> &[Layer] {
-        self.0.layers.get_or_init(|| {
-            decode(&self.0.bytes).unwrap_or_else(|e| {
+    fn slots(&self) -> &[LayerSlot] {
+        self.0.slots.get_or_init(|| {
+            index_layers(&self.0.bytes).unwrap_or_else(|e| {
                 tracing::warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
                 Vec::new()
             })
         })
     }
 
-    /// The first layer named `name`.
+    /// Whether the tile has a layer named `name`, checked from headers without
+    /// decompressing layer streams.
+    pub(crate) fn has_layer(&self, name: &str) -> bool {
+        self.slots().iter().any(|slot| slot.name == name)
+    }
+
+    /// The first layer named `name`, decoded on first access.
     pub(crate) fn layer(&self, name: &str) -> Option<MltLayer<'_>> {
-        self.layers().iter().find(|layer| layer.name == name).map(MltLayer)
+        let slot = self.slots().iter().find(|slot| slot.name == name)?;
+        let layer = slot
+            .decoded
+            .get_or_init(|| match decode_layer(&self.0.bytes[slot.bytes.clone()]) {
+                Ok(layer) => Some(layer),
+                Err(e) => {
+                    tracing::warn!(target: log_target::PARSE_TILE, error = %e, "MLT parse failed");
+                    None
+                }
+            })
+            .as_ref()?;
+        Some(MltLayer(layer))
     }
 
     /// The names of the tile's layers, in tile order, duplicates included.
     #[cfg(test)]
     pub(crate) fn layer_names(&self) -> Vec<String> {
-        self.layers().iter().map(|layer| layer.name.clone()).collect()
+        self.slots().iter().map(|slot| slot.name.clone()).collect()
     }
 }
 
-/// Decodes the tile's layers; a layer of a version mlt-core reads but this
-/// doesn't is skipped.
-fn decode(data: &[u8]) -> Result<Vec<Layer>, String> {
+/// Reads an unsigned LEB128 varint (at most 5 bytes for `u32`).
+fn read_varint_u32(bytes: &[u8]) -> Option<(u32, usize)> {
+    let mut result = 0u32;
+    let mut shift = 0u32;
+    for (i, &byte) in bytes.iter().take(5).enumerate() {
+        result |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Some((result, i + 1));
+        }
+        shift += 7;
+    }
+    None
+}
+
+/// Scans layer framing headers and records each Tag01 layer's name and byte
+/// range without parsing column headers or decompressing any streams.
+fn index_layers(data: &[u8]) -> Result<Vec<LayerSlot>, String> {
+    let mut slots = Vec::new();
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let start = pos;
+        let (size, varint_len) =
+            read_varint_u32(&data[pos..]).ok_or_else(|| "truncated MLT layer header".to_owned())?;
+        let body_len = size.checked_sub(1).ok_or_else(|| "zero MLT layer size".to_owned())? as usize;
+        let tag_pos = pos.checked_add(varint_len).ok_or_else(|| "MLT layer size overflow".to_owned())?;
+        let body_start = tag_pos.checked_add(1).ok_or_else(|| "MLT layer size overflow".to_owned())?;
+        let end = body_start
+            .checked_add(body_len)
+            .filter(|&end| end <= data.len())
+            .ok_or_else(|| "MLT layer size out of bounds".to_owned())?;
+        let tag = data[tag_pos];
+        if tag >= 0x80 {
+            return Err("invalid MLT layer tag".to_owned());
+        }
+        if tag == 1 {
+            let body = &data[body_start..end];
+            let (name_len, name_varint_len) =
+                read_varint_u32(body).ok_or_else(|| "truncated MLT layer name".to_owned())?;
+            let name_end = name_varint_len
+                .checked_add(name_len as usize)
+                .filter(|&end| end <= body.len())
+                .ok_or_else(|| "truncated MLT layer name".to_owned())?;
+            let name = std::str::from_utf8(&body[name_varint_len..name_end]).map_err(|e| e.to_string())?;
+            if name.is_empty() {
+                return Err("missing MLT layer name".to_owned());
+            }
+            slots.push(LayerSlot { name: name.to_owned(), bytes: start..end, decoded: OnceLock::new() });
+        }
+        pos = end;
+    }
+    Ok(slots)
+}
+
+thread_local! {
+    /// Per-thread `mlt_core::Decoder` whose scratch buffers are reused across
+    /// layer decodes while resetting the memory budget each call.
+    static MLT_DECODER: Cell<mlt_core::Decoder> = Cell::new(mlt_core::Decoder::default());
+}
+
+/// Decodes a single framed Tag01 layer slice.
+fn decode_layer(bytes: &[u8]) -> Result<Layer, String> {
     let error = |e: mlt_core::MltError| e.to_string();
     let mut parser = mlt_core::Parser::default();
-    let mut decoder = mlt_core::Decoder::default();
-    let mut layers = Vec::new();
-    for layer in parser.parse_layers(data).map_err(error)? {
-        let mlt_core::Layer::Tag01(layer) = layer else {
-            continue;
-        };
-        layers.push(Layer::new(&layer.decode_all(&mut decoder).map_err(error)?)?);
-    }
-    Ok(layers)
+    let mut layers = parser.parse_layers(bytes).map_err(error)?;
+    let Some(mlt_core::Layer::Tag01(layer)) = layers.pop() else {
+        return Err("missing MLT layer".to_owned());
+    };
+    MLT_DECODER.with(|cell| {
+        let mut decoder = cell.take();
+        decoder.reset_budget();
+        let result = layer.decode_all(&mut decoder).map_err(error).and_then(|parsed| Layer::new(&parsed));
+        cell.set(decoder);
+        result
+    })
 }
+
+/// Compact per-feature storage for a scalar column: avoids `Option<T>` padding
+/// and preserves native element widths (`i8`/`u8`/`i32`/`u32`/`f32`) instead
+/// of widening to 16-byte `Option<i64/u64/f64>`.
+enum PresentVec<T: Copy> {
+    All(Box<[T]>),
+    Optional {
+        values: Box<[T]>,
+        /// Bit `i` is set iff feature `i` has a value.
+        present: Box<[u64]>,
+    },
+}
+
+impl<T: Copy + Default> PresentVec<T> {
+    fn from_present(dense: &[T], feature_count: usize, iter: impl Iterator<Item = Option<T>>) -> Self {
+        if dense.len() == feature_count {
+            return PresentVec::All(dense.into());
+        }
+        let mut values = vec![T::default(); feature_count];
+        let mut present = vec![0u64; feature_count.div_ceil(64)];
+        for (i, value) in iter.enumerate() {
+            if let Some(value) = value {
+                values[i] = value;
+                present[i / 64] |= 1u64 << (i % 64);
+            }
+        }
+        PresentVec::Optional { values: values.into_boxed_slice(), present: present.into_boxed_slice() }
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> Option<T> {
+        match self {
+            PresentVec::All(values) => values.get(i).copied(),
+            PresentVec::Optional { values, present } => {
+                let value = *values.get(i)?;
+                ((present[i / 64] >> (i % 64)) & 1 != 0).then_some(value)
+            }
+        }
+    }
+}
+
+/// Sentinel span start marking an absent string value.
+const ABSENT_SPAN: u32 = u32::MAX;
 
 /// A property column: each feature's value, `None` for an absent one.
 enum Values {
-    Bool(Vec<Option<bool>>),
-    Int(Vec<Option<i64>>),
-    Uint(Vec<Option<u64>>),
-    Double(Vec<Option<f64>>),
-    /// The strings back to back, and each feature's byte range in them.
+    /// 0 = absent, 1 = false, 2 = true.
+    Bool(Box<[u8]>),
+    I8(PresentVec<i8>),
+    U8(PresentVec<u8>),
+    I32(PresentVec<i32>),
+    U32(PresentVec<u32>),
+    I64(PresentVec<i64>),
+    U64(PresentVec<u64>),
+    F32(PresentVec<f32>),
+    F64(PresentVec<f64>),
+    /// Strings back to back (possibly shared across `SharedDict` children),
+    /// and each feature's byte range (`(ABSENT_SPAN, 0)` for absent).
     Str {
+        data: Arc<str>,
+        spans: Box<[(u32, u32)]>,
+        /// True when `spans` point into a deduplicated `SharedDict` corpus,
+        /// so `(start, end)` already acts as a direct value code.
+        shared_dict: bool,
+    },
+    /// Dictionary-coded string column: unique entries back to back, entry
+    /// spans, and each feature's dictionary index (`u32::MAX` for absent).
+    Dict {
         data: String,
-        spans: Vec<Option<(u32, u32)>>,
+        entries: Box<[(u32, u32)]>,
+        codes: Box<[u32]>,
     },
 }
 
 impl Values {
-    fn strings<'a>(len: usize, get: impl Fn(usize) -> Option<&'a str>) -> Values {
+    fn from_bools(dense: &[bool], feature_count: usize, iter: impl Iterator<Item = Option<bool>>) -> Values {
+        let packed: Box<[u8]> = if dense.len() == feature_count {
+            dense.iter().map(|&b| if b { 2 } else { 1 }).collect()
+        } else {
+            iter.map(|v| match v {
+                None => 0,
+                Some(false) => 1,
+                Some(true) => 2,
+            })
+            .collect()
+        };
+        Values::Bool(packed)
+    }
+
+    fn plain_strings<'a>(len: usize, get: impl Fn(usize) -> Option<&'a str>) -> Values {
         let mut data = String::new();
-        let spans = (0..len)
-            .map(|i| {
-                get(i).map(|s| {
+        let spans: Box<[(u32, u32)]> = (0..len)
+            .map(|i| match get(i) {
+                Some(s) => {
                     let start = data.len() as u32;
                     data.push_str(s);
                     (start, data.len() as u32)
-                })
+                }
+                None => (ABSENT_SPAN, 0),
             })
             .collect();
-        Values::Str { data, spans }
+        Values::Str { data: Arc::from(data), spans, shared_dict: false }
+    }
+
+    fn dict_strings<'a>(entries_iter: impl ExactSizeIterator<Item = &'a str>, codes: &[u32]) -> Values {
+        let mut data = String::new();
+        let mut entries = Vec::with_capacity(entries_iter.len());
+        for entry in entries_iter {
+            let start = data.len() as u32;
+            data.push_str(entry);
+            entries.push((start, data.len() as u32));
+        }
+        Values::Dict { data, entries: entries.into_boxed_slice(), codes: codes.into() }
     }
 
     /// The value of feature `i`; `None` for an absent value, also past the
     /// end of the column.
     fn get(&self, i: usize) -> Option<ValueRef<'_>> {
         match self {
-            Values::Bool(v) => v.get(i).copied().flatten().map(ValueRef::Bool),
-            Values::Int(v) => v.get(i).copied().flatten().map(ValueRef::Int),
-            Values::Uint(v) => v.get(i).copied().flatten().map(ValueRef::Uint),
-            Values::Double(v) => v.get(i).copied().flatten().map(ValueRef::Double),
-            Values::Str { data, spans } => spans
-                .get(i)
-                .copied()
-                .flatten()
-                .map(|(start, end)| ValueRef::String(&data[start as usize..end as usize])),
+            Values::Bool(v) => match v.get(i).copied().unwrap_or(0) {
+                1 => Some(ValueRef::Bool(false)),
+                2 => Some(ValueRef::Bool(true)),
+                _ => None,
+            },
+            Values::I8(v) => v.get(i).map(|x| ValueRef::Int(i64::from(x))),
+            Values::U8(v) => v.get(i).map(|x| ValueRef::Uint(u64::from(x))),
+            Values::I32(v) => v.get(i).map(|x| ValueRef::Int(i64::from(x))),
+            Values::U32(v) => v.get(i).map(|x| ValueRef::Uint(u64::from(x))),
+            Values::I64(v) => v.get(i).map(ValueRef::Int),
+            Values::U64(v) => v.get(i).map(ValueRef::Uint),
+            Values::F32(v) => v.get(i).map(|x| ValueRef::Double(f64::from(x))),
+            Values::F64(v) => v.get(i).map(ValueRef::Double),
+            Values::Str { data, spans, .. } => {
+                let &(start, end) = spans.get(i)?;
+                (start != ABSENT_SPAN).then(|| ValueRef::String(&data[start as usize..end as usize]))
+            }
+            Values::Dict { data, entries, codes } => {
+                let &code = codes.get(i)?;
+                if code == u32::MAX {
+                    return None;
+                }
+                let &(start, end) = entries.get(code as usize)?;
+                Some(ValueRef::String(&data[start as usize..end as usize]))
+            }
         }
     }
 }
 
 struct Column {
     values: Values,
-    /// Each string's code, numbered by first use, made by the first
-    /// [`Column::codes`]; `None` if the strings are too varied to be worth
-    /// coding.
+    /// Each string's code for plain (non-dictionary) string columns, numbered
+    /// by first use on the first [`Column::codes`]; `None` if the strings are
+    /// too varied to be worth coding.
     string_codes: OnceLock<Option<Box<[u32]>>>,
 }
 
@@ -161,11 +351,27 @@ impl ValueCodes<'_> {
     /// The code of feature `i`'s value, `None` for an absent value.
     fn get(&self, i: usize) -> Option<u64> {
         match self.values {
-            Values::Bool(v) => v.get(i).copied().flatten().map(u64::from),
-            Values::Int(v) => v.get(i).copied().flatten().map(|x| x as u64),
-            Values::Uint(v) => v.get(i).copied().flatten(),
-            Values::Double(v) => v.get(i).copied().flatten().map(f64::to_bits),
-            Values::Str { .. } => self.strings.get(i).copied().filter(|&code| code != u32::MAX).map(u64::from),
+            Values::Bool(v) => match v.get(i).copied().unwrap_or(0) {
+                1 => Some(0),
+                2 => Some(1),
+                _ => None,
+            },
+            Values::I8(v) => v.get(i).map(|x| i64::from(x) as u64),
+            Values::U8(v) => v.get(i).map(u64::from),
+            Values::I32(v) => v.get(i).map(|x| i64::from(x) as u64),
+            Values::U32(v) => v.get(i).map(u64::from),
+            Values::I64(v) => v.get(i).map(|x| x as u64),
+            Values::U64(v) => v.get(i),
+            Values::F32(v) => v.get(i).map(|x| f64::from(x).to_bits()),
+            Values::F64(v) => v.get(i).map(f64::to_bits),
+            Values::Dict { codes, .. } => codes.get(i).copied().filter(|&code| code != u32::MAX).map(u64::from),
+            Values::Str { spans, shared_dict: true, .. } => {
+                let &(start, end) = spans.get(i)?;
+                (start != ABSENT_SPAN).then_some((u64::from(start) << 32) | u64::from(end))
+            }
+            Values::Str { shared_dict: false, .. } => {
+                self.strings.get(i).copied().filter(|&code| code != u32::MAX).map(u64::from)
+            }
         }
     }
 }
@@ -176,12 +382,19 @@ impl Column {
     }
 
     /// A code for each value, equal codes for equal values (equal values may
-    /// differ in code). Numbers and booleans are their bits; strings are
-    /// numbered, on the first call. `None` for a string column with more
+    /// differ in code). Numbers, booleans, dictionary-coded strings, and
+    /// shared-dictionary strings yield codes directly; plain strings are
+    /// numbered on the first call. `None` for a string column with more
     /// distinct strings than about a quarter of its values.
     fn codes(&self) -> Option<ValueCodes<'_>> {
         let strings = match &self.values {
-            Values::Str { data, spans } => self
+            Values::Dict { entries, codes, .. } => {
+                if entries.len() > codes.len() / 4 + 8 {
+                    return None;
+                }
+                &[]
+            }
+            Values::Str { data, spans, shared_dict: false } => self
                 .string_codes
                 .get_or_init(|| {
                     // Past about a quarter as many strings as values, the codes
@@ -190,17 +403,16 @@ impl Column {
                     let limit = spans.len() / 4 + 8;
                     let mut index: HashMap<&str, u32> = HashMap::default();
                     let mut codes = Vec::with_capacity(spans.len());
-                    for span in spans {
-                        codes.push(match *span {
-                            Some((start, end)) => {
-                                let next = index.len() as u32;
-                                let code = *index.entry(&data[start as usize..end as usize]).or_insert(next);
-                                if index.len() > limit {
-                                    return None;
-                                }
-                                code
+                    for &(start, end) in spans {
+                        codes.push(if start == ABSENT_SPAN {
+                            u32::MAX
+                        } else {
+                            let next = index.len() as u32;
+                            let code = *index.entry(&data[start as usize..end as usize]).or_insert(next);
+                            if index.len() > limit {
+                                return None;
                             }
-                            None => u32::MAX,
+                            code
                         });
                     }
                     Some(codes.into_boxed_slice())
@@ -235,12 +447,13 @@ struct Layer {
     name: String,
     extent: u32,
     geometry: GeometryValues,
-    ids: Option<Vec<Option<u64>>>,
+    ids: Option<PresentVec<u64>>,
     /// The property columns in wire order; of two with the same name, the
     /// first.
     columns: Vec<(String, Column)>,
     column_index: HashMap<String, usize>,
-    triangles: Option<Triangles>,
+    /// Pre-tessellated polygon triangles, rebased lazily on first geometry read.
+    triangles: OnceLock<Option<Triangles>>,
 }
 
 impl Layer {
@@ -249,30 +462,66 @@ impl Layer {
             name: parsed.name().to_owned(),
             extent: parsed.extent().get(),
             geometry: parsed.geometry_values().clone(),
-            ids: parsed.id().map(|id| id.iter_optional().collect()),
+            ids: parsed
+                .id()
+                .map(|id| PresentVec::from_present(id.dense_values(), id.feature_count(), id.iter_optional())),
             columns: Vec::new(),
             column_index: HashMap::default(),
-            triangles: None,
+            triangles: OnceLock::new(),
         };
         let mut names = parsed.iterate_prop_names().map(|name| name.to_string());
         let mut next_name = || names.next().ok_or_else(|| "property column count mismatch".to_owned());
         for column in parsed.properties() {
             let values = match column {
-                ParsedProperty::Bool(s) => Values::Bool(s.iter_optional().collect()),
-                ParsedProperty::I8(s) => Values::Int(s.iter_optional().map(|v| v.map(i64::from)).collect()),
-                ParsedProperty::U8(s) => Values::Uint(s.iter_optional().map(|v| v.map(u64::from)).collect()),
-                ParsedProperty::I32(s) => Values::Int(s.iter_optional().map(|v| v.map(i64::from)).collect()),
-                ParsedProperty::U32(s) => Values::Uint(s.iter_optional().map(|v| v.map(u64::from)).collect()),
-                ParsedProperty::I64(s) => Values::Int(s.iter_optional().collect()),
-                ParsedProperty::U64(s) => Values::Uint(s.iter_optional().collect()),
-                ParsedProperty::F32(s) => Values::Double(s.iter_optional().map(|v| v.map(f64::from)).collect()),
-                ParsedProperty::F64(s) => Values::Double(s.iter_optional().collect()),
-                ParsedProperty::Str(s) => Values::strings(s.feature_count(), |i| s.get(i as u32)),
+                ParsedProperty::Bool(s) => Values::from_bools(s.dense_values(), s.feature_count(), s.iter_optional()),
+                ParsedProperty::I8(s) => {
+                    Values::I8(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::U8(s) => {
+                    Values::U8(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::I32(s) => {
+                    Values::I32(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::U32(s) => {
+                    Values::U32(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::I64(s) => {
+                    Values::I64(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::U64(s) => {
+                    Values::U64(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::F32(s) => {
+                    Values::F32(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::F64(s) => {
+                    Values::F64(PresentVec::from_present(s.dense_values(), s.feature_count(), s.iter_optional()))
+                }
+                ParsedProperty::Str(s) => match s.dictionary() {
+                    Some((entries, codes)) => Values::dict_strings(entries, codes),
+                    None => Values::plain_strings(s.feature_count(), |i| s.get(i as u32)),
+                },
                 ParsedProperty::SharedDict(dict) => {
-                    // One column per child, named prefix + suffix.
+                    // Share one owned corpus across all child columns instead
+                    // of copying string bytes per feature per child column.
+                    let raw_corpus = dict.corpus();
+                    let corpus: Arc<str> = Arc::from(raw_corpus);
+                    let corpus_base = raw_corpus.as_ptr() as usize;
                     for item in dict.items() {
-                        let values = Values::strings(item.feature_count(), |i| item.get(dict, i));
-                        layer.insert_column(next_name()?, values);
+                        let spans: Box<[(u32, u32)]> = (0..item.feature_count())
+                            .map(|i| match item.get(dict, i) {
+                                Some(s) => {
+                                    let start = (s.as_ptr() as usize - corpus_base) as u32;
+                                    (start, start + s.len() as u32)
+                                }
+                                None => (ABSENT_SPAN, 0),
+                            })
+                            .collect();
+                        layer.insert_column(
+                            next_name()?,
+                            Values::Str { data: Arc::clone(&corpus), spans, shared_dict: true },
+                        );
                     }
                     continue;
                 }
@@ -280,7 +529,6 @@ impl Layer {
             };
             layer.insert_column(next_name()?, values);
         }
-        layer.triangles = layer.triangles();
         Ok(layer)
     }
 
@@ -424,7 +672,8 @@ impl Layer {
                 GeometryCollection::from(rings.into_iter().map(|r| line(r, true)).collect::<Result<Vec<_>, _>>()?)
             }
         };
-        if let Some(triangles) = &self.triangles
+        if self.geometry.index_buffer().is_some()
+            && let Some(triangles) = self.triangles.get_or_init(|| self.triangles())
             && let Some(Some(range)) = triangles.of_feature.get(index)
         {
             geometry.set_triangles(Arc::clone(&triangles.indices), range.clone());
@@ -477,7 +726,8 @@ impl Layer {
             keys.iter().filter_map(|key| self.column(key)).map(Column::codes).collect::<Option<_>>()?;
         let mut index: HashMap<Box<[Option<u64>]>, u32> = HashMap::default();
         let mut codes = vec![None; columns.len() + 1];
-        let mut groups = FeatureGroups { of_feature: Vec::with_capacity(count), first: Vec::new() };
+        let mut of_feature = Vec::with_capacity(count);
+        let mut first = Vec::new();
         for i in 0..count {
             codes[columns.len()] = Some(self.feature_type(i) as u64);
             for (code, column) in codes.iter_mut().zip(&columns) {
@@ -486,17 +736,17 @@ impl Layer {
             let group = if let Some(&group) = index.get(codes.as_slice()) {
                 group
             } else {
-                if groups.first.len() == limit {
+                if first.len() == limit {
                     return None;
                 }
-                let group = groups.first.len() as u32;
+                let group = first.len() as u32;
                 index.insert(codes.as_slice().into(), group);
-                groups.first.push(i);
+                first.push(i);
                 group
             };
-            groups.of_feature.push(group);
+            of_feature.push(group);
         }
-        Some(groups)
+        Some(FeatureGroups::from_assignments(&of_feature, first))
     }
 }
 
@@ -545,7 +795,7 @@ impl MltFeature<'_> {
     }
 
     pub(crate) fn id(&self) -> Identifier {
-        let id = self.layer.ids.as_ref().and_then(|ids| ids.get(self.index).copied().flatten());
+        let id = self.layer.ids.as_ref().and_then(|ids| ids.get(self.index));
         id.map_or(Identifier::Null, Identifier::Uint)
     }
 
@@ -717,5 +967,54 @@ mod tests {
         // Before its first.
         assert_eq!(rebase(&[5, 6, 4], 5, &rings), None);
         assert_eq!(rebase(&[0, 1, 2], 0, &[]), None);
+    }
+
+    #[test]
+    fn has_layer_and_layer_decode_lazily_per_layer() {
+        let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+            .join("testdata/test/fixtures/map/issue12432/0-0-0.mlt");
+        let tile = MltTile::new(Arc::new(std::fs::read(path).unwrap()));
+        assert!(tile.has_layer("admin"));
+        assert!(tile.has_layer("water"));
+        assert!(!tile.has_layer("nonexistent"));
+        assert!(tile.slots().iter().all(|slot| slot.decoded.get().is_none()));
+
+        let admin = tile.layer("admin").unwrap();
+        assert!(admin.len() > 0);
+        let decoded_names: Vec<&str> =
+            tile.slots().iter().filter(|slot| slot.decoded.get().is_some()).map(|slot| slot.name.as_str()).collect();
+        assert_eq!(decoded_names, ["admin"]);
+    }
+
+    #[test]
+    fn shared_dict_children_share_one_corpus_and_group() {
+        let mut layer = LayerWriter::new("places", 4096).unwrap();
+        let name_en = layer.add_property("name:en", PropKind::Str).unwrap();
+        let name_fr = layer.add_property("name:fr", PropKind::Str).unwrap();
+        let names = [("London", "Londres"), ("Paris", "Paris"), ("London", "Londres"), ("Rome", "Rome")];
+        for (i, &(en, fr)) in names.iter().enumerate() {
+            let mut f = layer.feature(GeometryType::Point);
+            f.points([Coord { x: i as i32 * 10, y: 0 }]).unwrap();
+            f.property(name_en, en).unwrap();
+            if i != 1 {
+                f.property(name_fr, fr).unwrap();
+            }
+            f.finish().unwrap();
+        }
+        let bytes = layer.encode(EncoderConfig::from_profile(Profile::Native(Network::Cellular4G))).unwrap();
+        let tile = MltTile::new(Arc::new(bytes));
+        let decoded = tile.layer("places").unwrap();
+        assert_eq!(decoded.feature(0).unwrap().value_ref("name:en"), Some(ValueRef::String("London")));
+        assert_eq!(decoded.feature(0).unwrap().value_ref("name:fr"), Some(ValueRef::String("Londres")));
+        assert_eq!(decoded.feature(1).unwrap().value_ref("name:fr"), None);
+        if let (
+            Some(Column { values: Values::Str { data: a, shared_dict: true, .. }, .. }),
+            Some(Column { values: Values::Str { data: b, shared_dict: true, .. }, .. }),
+        ) = (decoded.0.column("name:en"), decoded.0.column("name:fr"))
+        {
+            assert!(Arc::ptr_eq(a, b));
+        }
+        let groups = decoded.group_features(&["name:en".to_owned(), "name:fr".to_owned()]).unwrap();
+        assert_eq!(groups.first.len(), 3);
     }
 }

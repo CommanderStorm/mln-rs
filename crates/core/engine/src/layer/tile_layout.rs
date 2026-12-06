@@ -10,6 +10,7 @@ use mln_style::collections::{VecMap, VecSet};
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
 use mln_style::expression::{GlobalStateMap, UnavailableImages};
+use mln_style::hash::HashMap;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_wire::sorted;
 
@@ -26,7 +27,7 @@ use crate::text::atlas::ImagePositions;
 use crate::text::glyph::{FontFaces, GlyphDependencies, GlyphPositions};
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
-use crate::tile::{OverscaledTileID, TileLayers};
+use crate::tile::{OverscaledTileID, TileData, TileLayers};
 use crate::tile_store::contents::LayoutBuckets;
 
 /// How a tile is laid out, apart from its style and data.
@@ -191,6 +192,12 @@ pub struct Built {
     pub(crate) unavailable_images: UnavailableImages,
 }
 
+#[derive(PartialEq, Eq)]
+enum FilterKeys<'a> {
+    Equality(&'a str),
+    Group(&'a [String]),
+}
+
 /// Builds the layouts of the groups that can need glyphs
 /// or images ([`Layout::needs_resources`](crate::layer::layout::Layout::needs_resources)),
 /// and records what they need. It builds no bucket.
@@ -208,12 +215,65 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
     let bucket_parameters = input.bucket_parameters();
 
     let zoom = f64::from(input.id.overscaled_z);
+    let mut active_groups: Vec<&LayerGroup> = Vec::with_capacity(input.groups.len());
+    // Per source layer: (first filter's key set, whether >= 2 distinct key sets
+    // appear on this source layer). Only source layers with multiple distinct
+    // key sets benefit from extracting a shared MVT key-code table once.
+    let mut seen: Vec<(&str, FilterKeys<'_>, bool)> = Vec::new();
+    let collect_planned = matches!(data, TileData::Mvt(_));
     for layers in input.groups {
         let base = layers[0].style().base();
         let in_zoom = zoom >= base.min_zoom.floor() && zoom < base.max_zoom.ceil();
         if !in_zoom || !data.has_layer(&base.source_layer)? {
             continue;
         }
+        if collect_planned {
+            let fk = if let Some(equality) = base.filter.equality() {
+                equality.operand.as_property_get().map(FilterKeys::Equality)
+            } else {
+                base.filter.property_keys().map(FilterKeys::Group)
+            };
+            if let Some(fk) = fk {
+                if let Some((_, first, multi)) = seen.iter_mut().find(|(n, _, _)| *n == base.source_layer.as_str()) {
+                    if *first != fk {
+                        *multi = true;
+                    }
+                } else {
+                    seen.push((base.source_layer.as_str(), fk, false));
+                }
+            }
+        }
+        active_groups.push(layers);
+    }
+    if collect_planned && seen.iter().any(|(_, _, multi)| *multi) {
+        let mut planned: HashMap<String, Vec<String>> = HashMap::default();
+        for layers in &active_groups {
+            let base = layers[0].style().base();
+            if !seen.iter().any(|(n, _, multi)| *multi && *n == base.source_layer.as_str()) {
+                continue;
+            }
+            if let Some(equality) = base.filter.equality() {
+                if let Some(prop) = equality.operand.as_property_get() {
+                    let entry = planned.entry(base.source_layer.clone()).or_default();
+                    if !entry.iter().any(|k| k == prop) {
+                        entry.push(prop.to_owned());
+                    }
+                }
+            } else if let Some(keys) = base.filter.property_keys() {
+                let entry = planned.entry(base.source_layer.clone()).or_default();
+                for key in keys {
+                    if !entry.iter().any(|k| k == key) {
+                        entry.push(key.clone());
+                    }
+                }
+            }
+        }
+        if !planned.is_empty() {
+            discovered.filter_groups = FilterGroups::with_planned_keys(planned);
+        }
+    }
+
+    for layers in active_groups {
         let layer_type = layers[0].entry();
         let layout = if layer_type.needs_resources(layers) {
             let layout = layer_type.create_layout(

@@ -134,10 +134,7 @@ impl<S: PatternLayoutSpec> Layout<S::Type> for PatternLayout<S> {
         let mut features: Vec<PatternFeature> = Vec::new();
         let context = cx.filter_context();
         let selection = cx.select(&tile_layer, context);
-        for i in 0..tile_layer.len() {
-            if !selection.may_select(i) {
-                continue;
-            }
+        for i in selection.candidates(tile_layer.len()) {
             let feature = tile_layer.feature(i)?;
             if !S::draws(&feature) || !selection.selects(&feature) {
                 continue;
