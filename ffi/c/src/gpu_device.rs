@@ -232,7 +232,12 @@ unsafe fn request(options: *const mln_gpu_device_options) -> Result<Request, Err
     let single_context = fields.get(MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT, options.open_gl_single_context);
     Ok(Request {
         backend,
-        options: DeviceOptions { adapter: adapters.pop(), gl_api, gl_single_context: single_context.unwrap_or(false) },
+        options: DeviceOptions {
+            adapter: adapters.pop(),
+            gl_api,
+            gl_single_context: single_context.unwrap_or(false),
+            ..DeviceOptions::default()
+        },
         client_api,
         single_context,
         queue_lock: HostQueueLock::new(&options.queue_lock)?,

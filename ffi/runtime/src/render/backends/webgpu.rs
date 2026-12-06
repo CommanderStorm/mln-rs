@@ -7,14 +7,14 @@ use mln_style::error::Error;
 use super::adapter_index;
 use crate::render::gfx_error;
 use crate::render::local::{BackendRef, Borrowed, FramesInit, Gfx, LocalBackend, Target, gfx, overlay_of};
-#[cfg(has_wasm_webgpu)]
-use crate::render::target::CanvasFormat;
 #[cfg(has_native_webgpu)]
 use crate::render::target::{Adapter, BackendType};
 use crate::render::target::{
-    BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture, RingKind,
-    Surface, SurfaceKind, SurfaceOverlay,
+    BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
+    PowerPreference, RingKind, Surface, SurfaceKind, SurfaceOverlay,
 };
+#[cfg(has_wasm_webgpu)]
+use crate::render::target::{CanvasFormat, DeviceOptions};
 
 impl BorrowedRing {
     /// A ring of the host's WebGPU textures, of the WebGPU device that
@@ -49,14 +49,31 @@ impl Device {
         Device::WebGpu(mln_webgpu::Device::from_wgpu(Some(instance), device, queue, Some(format)))
     }
 
-    /// In the browser, the library's device on the browser's WebGPU, which
-    /// arrives asynchronously. A surface session on a canvas without a
-    /// device asks for one itself, and attaches once it has it.
+    /// In the browser, the library's device on the browser's WebGPU and the
+    /// adapter it picks, which arrive asynchronously. A surface session on a
+    /// canvas without a device asks for one itself, and attaches once it
+    /// has it.
     ///
     /// Fails as [`mln_webgpu::Device::request`] does.
     #[cfg(has_wasm_webgpu)]
     pub async fn request_web_gpu() -> Result<Device, Error> {
-        mln_webgpu::Device::request().await.map(Device::WebGpu).map_err(gfx_error)
+        Self::request_web_gpu_with_options(DeviceOptions::default()).await
+    }
+
+    /// In the browser, the library's device on the browser's WebGPU and the
+    /// adapter that `options.power_preference` prefers, which arrive
+    /// asynchronously.
+    ///
+    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind)
+    /// for an `options.adapter`, as the browser picks the adapter, and as
+    /// [`mln_webgpu::Device::request_with_options`] does.
+    #[cfg(has_wasm_webgpu)]
+    pub async fn request_web_gpu_with_options(options: DeviceOptions) -> Result<Device, Error> {
+        if options.adapter.is_some() {
+            return Err(Error::unsupported("the browser picks the WebGPU adapter"));
+        }
+        let options = mln_webgpu::DeviceOptions { power_preference: wgpu_power_preference(options.power_preference) };
+        mln_webgpu::Device::request_with_options(options).await.map(Device::WebGpu).map_err(gfx_error)
     }
 }
 
@@ -87,8 +104,23 @@ pub(in super::super) fn ring_texture(textures: &mln_webgpu::BorrowedTextures, sl
 }
 
 #[cfg(has_native_webgpu)]
-pub(in super::super) fn create_device(adapter: Option<Adapter>) -> Result<Device, Error> {
-    mln_webgpu::Device::new(adapter_index(BackendType::WebGPU, adapter)?).map(Device::WebGpu).map_err(gfx_error)
+pub(in super::super) fn create_device(
+    adapter: Option<Adapter>,
+    power_preference: PowerPreference,
+) -> Result<Device, Error> {
+    let options = mln_webgpu::DeviceOptions {
+        adapter_index: adapter_index(BackendType::WebGPU, adapter)?,
+        power_preference: wgpu_power_preference(power_preference),
+    };
+    mln_webgpu::Device::with_options(options).map(Device::WebGpu).map_err(gfx_error)
+}
+
+fn wgpu_power_preference(preference: PowerPreference) -> wgpu::PowerPreference {
+    match preference {
+        PowerPreference::Default => wgpu::PowerPreference::None,
+        PowerPreference::LowPower => wgpu::PowerPreference::LowPower,
+        PowerPreference::HighPerformance => wgpu::PowerPreference::HighPerformance,
+    }
 }
 
 pub(in super::super) fn borrowed_sync_kinds(

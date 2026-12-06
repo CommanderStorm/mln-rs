@@ -56,9 +56,207 @@ struct Buffer {
     /// its writes and bindings stay in.
     size: u64,
     /// Of a buffer in a page, the end of the bytes written so far: those
-    /// after it still hold the zeros it was made with. `None` for a buffer
-    /// of its own.
+    /// after it hold nothing yet, so a write may pad its copy with zeros
+    /// over them. `None` for a buffer of its own.
     written: Option<u64>,
+    /// Of a buffer in a page, the page's kind and the slot it takes there.
+    slot: Option<(PageKind, Slot)>,
+}
+
+/// The kinds of pages that small buffers share.
+#[derive(Clone, Copy)]
+enum PageKind {
+    /// Uniform and storage buffers.
+    Uniform,
+    /// Vertex and index buffers.
+    Geometry,
+}
+
+/// The bytes of a page that a small buffer takes.
+struct Slot {
+    page: usize,
+    range: Range<u64>,
+}
+
+/// A buffer that small buffers share, and which of its bytes are free: those
+/// from `tail` on, and the holes before it that given-back slots left. The
+/// bytes that aligning a slot skips are free again once the page empties.
+struct Page {
+    buffer: wgpu::Buffer,
+    /// The holes, in order, neither overlapping nor touching nor reaching
+    /// `tail`.
+    holes: Vec<Range<u64>>,
+    tail: u64,
+    /// How many slots are taken, retired ones included.
+    taken: usize,
+    /// Whether the page was empty at the last release.
+    idle: bool,
+}
+
+impl Page {
+    fn new(buffer: wgpu::Buffer) -> Page {
+        Page { buffer, holes: Vec::new(), tail: 0, taken: 0, idle: false }
+    }
+
+    /// `size` bytes at a multiple of `alignment` after `tail`, if they fit.
+    fn take_tail(&mut self, size: u64, alignment: u64) -> Option<u64> {
+        let start = self.tail.next_multiple_of(alignment);
+        if start + size > PAGE {
+            return None;
+        }
+        self.tail = start + size;
+        Some(self.took(start))
+    }
+
+    /// `size` bytes at a multiple of `alignment` in the first hole they fit
+    /// in, if there is one.
+    fn take_hole(&mut self, size: u64, alignment: u64) -> Option<u64> {
+        let (i, start) = self.holes.iter().enumerate().find_map(|(i, range)| {
+            let start = range.start.next_multiple_of(alignment);
+            (start + size <= range.end).then_some((i, start))
+        })?;
+        let Range { start: before, end: after } = self.holes[i].clone();
+        let end = start + size;
+        match (before < start, end < after) {
+            (false, false) => drop(self.holes.remove(i)),
+            (true, false) => self.holes[i] = before..start,
+            (false, true) => self.holes[i] = end..after,
+            (true, true) => {
+                self.holes[i] = before..start;
+                self.holes.insert(i + 1, end..after);
+            }
+        }
+        Some(self.took(start))
+    }
+
+    fn took(&mut self, start: u64) -> u64 {
+        self.taken += 1;
+        self.idle = false;
+        start
+    }
+
+    /// Frees `range`, which a slot took.
+    fn give_back(&mut self, range: Range<u64>) {
+        self.taken = self.taken.saturating_sub(1);
+        if self.taken == 0 {
+            self.holes.clear();
+            self.tail = 0;
+            return;
+        }
+        if range.end == self.tail {
+            self.tail = range.start;
+            if let Some(last) = self.holes.last()
+                && last.end == self.tail
+            {
+                self.tail = last.start;
+                self.holes.pop();
+            }
+            return;
+        }
+        let i = self.holes.partition_point(|hole| hole.start < range.start);
+        let joins_before = i > 0 && self.holes[i - 1].end == range.start;
+        let joins_after = self.holes.get(i).is_some_and(|hole| hole.start == range.end);
+        match (joins_before, joins_after) {
+            (true, true) => {
+                self.holes[i - 1].end = self.holes[i].end;
+                self.holes.remove(i);
+            }
+            (true, false) => self.holes[i - 1].end = range.end,
+            (false, true) => self.holes[i].start = range.start,
+            (false, false) => self.holes.insert(i, range),
+        }
+    }
+}
+
+/// The pages that small buffers of one kind share. A destroyed buffer's
+/// slot is taken again once the work recorded before the destroy is
+/// submitted, and a page whose slots stay free from one release to the next
+/// is dropped: one that a frame's buffers free and the next frame's take
+/// again stays.
+struct Pages {
+    label: &'static str,
+    usage: wgpu::BufferUsages,
+    /// By number; `None` where a page was dropped.
+    pages: Vec<Option<Page>>,
+    /// The page the last slot came from, which the next tries first, so
+    /// that buffers made together sit together and their writes join.
+    current: usize,
+    /// The slots of destroyed buffers. Until the work recorded before the
+    /// destroy is submitted, that work may still read them, and a write to
+    /// them would land ahead of it.
+    retired: Vec<Slot>,
+}
+
+impl Pages {
+    fn new(label: &'static str, usage: wgpu::BufferUsages) -> Pages {
+        Pages { label, usage, pages: Vec::new(), current: 0, retired: Vec::new() }
+    }
+
+    /// `size` bytes at a multiple of `alignment` in a page, a new one where
+    /// none has room: the page and the slot. An empty buffer takes a slot of
+    /// a word, so that every slot holds bytes of its own to give back.
+    fn allocate(&mut self, device: &wgpu::Device, size: u64, alignment: u64) -> Result<(wgpu::Buffer, Slot), GpuError> {
+        let size = size.max(wgpu::COPY_BUFFER_ALIGNMENT);
+        let slot = |page: usize, offset: u64| Slot { page, range: offset..offset + size };
+        // A tail first, where slots taken one after another sit together and
+        // their writes join one copy; then the holes, before a new page.
+        let tails = std::iter::once(self.current).chain(0..self.pages.len()).map(|n| (n, false));
+        let holes = (0..self.pages.len()).map(|n| (n, true));
+        for (n, hole) in tails.chain(holes) {
+            let Some(Some(page)) = self.pages.get_mut(n) else {
+                continue;
+            };
+            let taken = if hole { page.take_hole(size, alignment) } else { page.take_tail(size, alignment) };
+            if let Some(offset) = taken {
+                self.current = n;
+                return Ok((page.buffer.clone(), slot(n, offset)));
+            }
+        }
+        let buffer = validated(device, || {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(self.label),
+                size: PAGE,
+                usage: self.usage,
+                mapped_at_creation: false,
+            })
+        })
+        .map_err(|error| GpuError::Invalid(format!("{}: {error}", self.label)))?;
+        let mut page = Page::new(buffer.clone());
+        let offset =
+            page.take_tail(size, alignment).ok_or_else(|| GpuError::Invalid(format!("{size} bytes in a page")))?;
+        let n = self.pages.iter().position(Option::is_none).unwrap_or(self.pages.len());
+        match self.pages.get_mut(n) {
+            Some(empty) => *empty = Some(page),
+            None => self.pages.push(Some(page)),
+        }
+        self.current = n;
+        Ok((buffer, slot(n, offset)))
+    }
+
+    /// Frees the retired slots, once the work that may read them is
+    /// submitted, and drops the pages that were empty at the last release
+    /// and still are.
+    fn release(&mut self) {
+        for Slot { page, range } in self.retired.drain(..) {
+            if let Some(Some(page)) = self.pages.get_mut(page) {
+                page.give_back(range);
+            }
+        }
+        for slot in &mut self.pages {
+            if let Some(page) = slot
+                && page.taken == 0
+            {
+                if page.idle {
+                    *slot = None;
+                } else {
+                    page.idle = true;
+                }
+            }
+        }
+        while matches!(self.pages.last(), Some(None)) {
+            self.pages.pop();
+        }
+    }
 }
 
 struct Texture {
@@ -185,12 +383,10 @@ pub struct WebGpu {
     caps: Caps,
     index_table: IndexTable,
     buffers: SlotMap<BufferId, Buffer>,
-    /// The page that small uniform and storage buffers are taken from, and
-    /// how many of its bytes are taken.
-    uniform_page: Option<(wgpu::Buffer, u64)>,
-    /// The page that small vertex and index buffers are taken from, and how
-    /// many of its bytes are taken.
-    geometry_page: Option<(wgpu::Buffer, u64)>,
+    /// The pages that small uniform and storage buffers take slots of.
+    uniform_pages: Pages,
+    /// The pages that small vertex and index buffers take slots of.
+    geometry_pages: Pages,
     /// The alignment of the offset a storage buffer binds at, which a small
     /// vertex buffer starts at in its page.
     storage_alignment: u64,
@@ -225,6 +421,12 @@ impl WebGpu {
         self.textures.len()
     }
 
+    /// How many pages small buffers share.
+    #[cfg(test)]
+    pub(crate) fn page_count(&self) -> usize {
+        [&self.uniform_pages, &self.geometry_pages].iter().map(|pages| pages.pages.iter().flatten().count()).sum()
+    }
+
     #[must_use]
     pub fn new(device: &Device) -> WebGpu {
         let limits = device.device().limits();
@@ -246,8 +448,14 @@ impl WebGpu {
             device: device.clone(),
             caps,
             buffers: SlotMap::with_key(),
-            uniform_page: None,
-            geometry_page: None,
+            uniform_pages: Pages::new(
+                "uniform page",
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            ),
+            geometry_pages: Pages::new(
+                "geometry page",
+                VERTEX_USAGES | wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            ),
             storage_alignment: u64::from(limits.min_storage_buffer_offset_alignment).max(wgpu::COPY_BUFFER_ALIGNMENT),
             writes: Writes::default(),
             textures: SlotMap::with_key(),
@@ -309,6 +517,8 @@ impl WebGpu {
         let writes = self.writes.encode(self.device.device(), self.device.queue());
         let submission = self.device.queue().submit(writes.into_iter().chain([command_buffer]));
         self.writes.submitted();
+        self.uniform_pages.release();
+        self.geometry_pages.release();
         #[cfg(feature = "bench")]
         if let Some(measured) = measured {
             crate::bench::Queries::read_back(measured);
@@ -413,35 +623,17 @@ impl WebGpu {
         waited.map(drop).map_err(|error| GpuError::Invalid(format!("waiting for the GPU: {error}")))
     }
 
-    /// `size` bytes of a page that small uniform and storage buffers share,
-    /// zero filled: the page and their offset in it.
-    fn allocate_uniform(&mut self, size: u64) -> Result<(wgpu::Buffer, u64), GpuError> {
-        let mut page = self.uniform_page.take();
-        let allocated =
-            allocate_in_page(&mut page, size.next_multiple_of(UNIFORM_ALIGNMENT), UNIFORM_ALIGNMENT, || {
-                self.create_uniform_buffer("uniform page", PAGE)
-            });
-        self.uniform_page = page;
-        allocated
+    /// `size` bytes of a page that small uniform and storage buffers share:
+    /// the page, and the slot, at a multiple of [`UNIFORM_ALIGNMENT`].
+    fn allocate_uniform(&mut self, size: u64) -> Result<(wgpu::Buffer, Slot), GpuError> {
+        let size = size.next_multiple_of(UNIFORM_ALIGNMENT);
+        self.uniform_pages.allocate(self.device.device(), size, UNIFORM_ALIGNMENT)
     }
 
-    /// `size` bytes of a page that small vertex and index buffers share,
-    /// zero filled: the page and their offset in it, a multiple of
-    /// `alignment`.
-    fn allocate_geometry(&mut self, size: u64, alignment: u64) -> Result<(wgpu::Buffer, u64), GpuError> {
-        let mut page = self.geometry_page.take();
-        let allocated = allocate_in_page(&mut page, size, alignment, || {
-            self.validated("geometry page", |device| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("geometry page"),
-                    size: PAGE,
-                    usage: VERTEX_USAGES | wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })
-        });
-        self.geometry_page = page;
-        allocated
+    /// `size` bytes of a page that small vertex and index buffers share:
+    /// the page, and the slot, at a multiple of `alignment`.
+    fn allocate_geometry(&mut self, size: u64, alignment: u64) -> Result<(wgpu::Buffer, Slot), GpuError> {
+        self.geometry_pages.allocate(self.device.device(), size, alignment)
     }
 
     /// A buffer that binds as a uniform or a storage buffer.
@@ -462,26 +654,6 @@ impl WebGpu {
         let device = self.device.device();
         validated(device, || create(device)).map_err(|error| GpuError::Invalid(format!("{what}: {error}")))
     }
-}
-
-/// `size` bytes of `page`, or of a new page that `create` makes when it has
-/// too few left: the page and the offset in it, a multiple of `alignment`.
-fn allocate_in_page(
-    page: &mut Option<(wgpu::Buffer, u64)>,
-    size: u64,
-    alignment: u64,
-    create: impl FnOnce() -> Result<wgpu::Buffer, GpuError>,
-) -> Result<(wgpu::Buffer, u64), GpuError> {
-    let (buffer, taken) = match page {
-        Some((buffer, taken)) if taken.next_multiple_of(alignment) + size <= PAGE => (buffer, taken),
-        _ => {
-            let (buffer, taken) = page.insert((create()?, 0));
-            (buffer, taken)
-        }
-    };
-    let offset = taken.next_multiple_of(alignment);
-    *taken = offset + size;
-    Ok((buffer.clone(), offset))
 }
 
 /// What the checks read of `texture`.
@@ -588,20 +760,20 @@ impl Gpu for WebGpu {
                     BufferUsage::Vertex => self.storage_alignment,
                     _ => wgpu::COPY_BUFFER_ALIGNMENT,
                 };
-                let (buffer, offset) = self.allocate_geometry(size, alignment)?;
-                let written = Some(0);
-                return Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, offset, size, written }));
+                let (buffer, slot) = self.allocate_geometry(size, alignment)?;
+                let (offset, written, slot) = (slot.range.start, Some(0), Some((PageKind::Geometry, slot)));
+                return Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, offset, size, written, slot }));
             }
             BufferUsage::Vertex => VERTEX_USAGES,
             BufferUsage::Index => wgpu::BufferUsages::INDEX,
             BufferUsage::Uniform | BufferUsage::Storage => {
-                let (buffer, offset, written) = if size <= PAGE / 4 {
-                    let (page, offset) = self.allocate_uniform(size)?;
-                    (page, offset, Some(0))
+                let (buffer, offset, written, slot) = if size <= PAGE / 4 {
+                    let (page, slot) = self.allocate_uniform(size)?;
+                    (page, slot.range.start, Some(0), Some((PageKind::Uniform, slot)))
                 } else {
-                    (self.create_uniform_buffer(desc.label, size)?, 0, None)
+                    (self.create_uniform_buffer(desc.label, size)?, 0, None, None)
                 };
-                return Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, offset, size, written }));
+                return Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, offset, size, written, slot }));
             }
         };
         let buffer = self.validated(desc.label, |device| {
@@ -612,7 +784,7 @@ impl Gpu for WebGpu {
                 mapped_at_creation: false,
             })
         })?;
-        Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, offset: 0, size, written: None }))
+        Ok(self.buffers.insert(Buffer { buffer, usage: desc.usage, offset: 0, size, written: None, slot: None }))
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
@@ -945,7 +1117,14 @@ impl Gpu for WebGpu {
     fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
         self.dependents.destroy(resource)?;
         match resource {
-            ResourceId::Buffer(id) => drop(self.buffers.remove(id)),
+            ResourceId::Buffer(id) => {
+                if let Some(Buffer { slot: Some((kind, slot)), .. }) = self.buffers.remove(id) {
+                    match kind {
+                        PageKind::Uniform => self.uniform_pages.retired.push(slot),
+                        PageKind::Geometry => self.geometry_pages.retired.push(slot),
+                    }
+                }
+            }
             ResourceId::Texture(id) => drop(self.textures.remove(id)),
             ResourceId::Sampler(id) => drop(self.samplers.remove(id)),
             ResourceId::Shader(id) => drop(self.shaders.remove(id)),
@@ -1116,6 +1295,9 @@ impl Gpu for WebGpu {
             return Err(open_pass("a flush"));
         }
         if !wait && self.encoder.is_none() && self.writes.is_empty() {
+            // The work that read the retired slots is all submitted.
+            self.uniform_pages.release();
+            self.geometry_pages.release();
             return Ok(());
         }
         let submission = self.submit(|_| {})?;

@@ -719,6 +719,22 @@ pub struct DeviceOptions {
     /// Whether the sessions of an OpenGL device take turns in one context
     /// instead of having one each. Other backends ignore it.
     pub gl_single_context: bool,
+    /// Which GPU a WebGPU device asks for when `adapter` names none. Other
+    /// backends ignore it.
+    pub power_preference: PowerPreference,
+}
+
+/// Which of several GPUs a device prefers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PowerPreference {
+    /// The platform's choice.
+    #[default]
+    Default,
+    /// The GPU that draws the least power, such as an integrated one: for a
+    /// host on a battery, or one that would rather not run hot.
+    LowPower,
+    /// The fastest GPU, such as a discrete one.
+    HighPerformance,
 }
 
 /// The OpenGL API that an OpenGL device renders with. By default the
@@ -956,7 +972,7 @@ impl Device {
     pub fn with_backend(backend: BackendType, options: DeviceOptions) -> Result<Device, Error> {
         match backend {
             #[cfg(has_native_webgpu)]
-            BackendType::WebGPU => backends::webgpu::create_device(options.adapter),
+            BackendType::WebGPU => backends::webgpu::create_device(options.adapter, options.power_preference),
             #[cfg(has_metal)]
             BackendType::Metal => backends::metal::create_device(options.adapter),
             #[cfg(has_vulkan)]

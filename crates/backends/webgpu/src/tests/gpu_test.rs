@@ -3,7 +3,7 @@ use mln_builtins::conformance::{
     mipmapped_writes, wall_quads,
 };
 use mln_gfx::Size;
-use mln_gfx::gpu::{Gpu, TextureDesc, TextureFormat, TextureRegion, TextureUsage};
+use mln_gfx::gpu::{BufferDesc, BufferUsage, Gpu, TextureDesc, TextureFormat, TextureRegion, TextureUsage};
 
 use crate::{CustomLayerEncoder, CustomLayerPass, Device, WebGpu};
 
@@ -22,6 +22,29 @@ fn the_backend_passes_the_conformance_checks() {
         return;
     };
     assert_checks_pass(&CHECKS, || Some(WebGpu::new(&device)));
+}
+
+/// Each round makes small buffers that fill more than a page, keeps one and
+/// destroys the rest: the next rounds take the destroyed ones' bytes, so
+/// the survivors don't each keep a page of their own.
+#[test]
+fn small_buffers_take_the_bytes_of_destroyed_ones() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    for usage in [BufferUsage::Uniform, BufferUsage::Vertex, BufferUsage::Index] {
+        let mut gpu = WebGpu::new(&device);
+        for _ in 0..16 {
+            let desc = BufferDesc { label: "small", usage, size: 256 };
+            let buffers: Vec<_> = (0..100).map(|_| gpu.create_buffer(&desc).expect("a buffer")).collect();
+            for buffer in &buffers[1..] {
+                gpu.destroy((*buffer).into()).expect("destroyed");
+            }
+            gpu.flush(false).expect("flushed");
+        }
+        // 115 buffers live at most, of 256 bytes, which 2 pages hold.
+        assert!(gpu.page_count() <= 2, "{usage:?}: {} pages", gpu.page_count());
+    }
 }
 
 #[test]

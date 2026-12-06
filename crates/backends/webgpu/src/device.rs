@@ -38,6 +38,23 @@ pub struct Device {
     lost: Arc<OnceLock<String>>,
 }
 
+/// How to make the library's device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DeviceOptions {
+    /// The adapter at this index in [`wgpu::Instance::enumerate_adapters`]
+    /// order, or `None` for the one that `power_preference` picks. The
+    /// browser picks its own adapter.
+    #[cfg(not(target_family = "wasm"))]
+    pub adapter_index: Option<usize>,
+    /// Which adapter to ask for where several could render: by default
+    /// none, which leaves the choice to wgpu or the browser.
+    /// [`HighPerformance`](wgpu::PowerPreference::HighPerformance) asks for
+    /// a discrete GPU, which can draw more but runs hotter and drains a
+    /// battery faster, and [`LowPower`](wgpu::PowerPreference::LowPower)
+    /// for an integrated one.
+    pub power_preference: wgpu::PowerPreference,
+}
+
 /// Records in `lost` why `device` is lost, once it is.
 fn watch_for_loss(device: &wgpu::Device) -> Arc<OnceLock<String>> {
     let lost = Arc::new(OnceLock::new());
@@ -123,20 +140,26 @@ pub(crate) fn backend_type_to_string(backend: wgpu::Backend) -> &'static str {
 
 impl Device {
     /// The library's device, on the adapter at `adapter_index` in
-    /// [`wgpu::Instance::enumerate_adapters`] order, or on the
-    /// high-performance adapter when `None`. It logs the adapter it is on,
-    /// and its uncaptured errors.
+    /// [`wgpu::Instance::enumerate_adapters`] order, or on the one wgpu
+    /// picks when `None` (see [`with_options`](Self::with_options)).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
+        Self::with_options(DeviceOptions { adapter_index, ..DeviceOptions::default() })
+    }
+
+    /// The library's device, on the adapter that `options` names or
+    /// prefers. It logs the adapter it is on, and its uncaptured errors.
     ///
     /// Fails with [`ErrorKind::NotFound`](mln_gfx::ErrorKind) when there is
-    /// no adapter at `adapter_index`, with
+    /// no adapter at `options.adapter_index`, with
     /// [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when there is no
     /// adapter at all, and with [`ErrorKind::Failed`](mln_gfx::ErrorKind)
     /// when the adapter can't create the device.
     #[cfg(not(target_family = "wasm"))]
-    pub fn new(adapter_index: Option<usize>) -> Result<Device, Error> {
+    pub fn with_options(options: DeviceOptions) -> Result<Device, Error> {
         let backends = instance_backends();
         let instance = shared_instance(backends);
-        let adapter = match adapter_index {
+        let adapter = match options.adapter_index {
             Some(index) => {
                 let mut adapters = pollster::block_on(instance.enumerate_adapters(backends));
                 let count = adapters.len();
@@ -146,7 +169,7 @@ impl Device {
                 adapters.swap_remove(index)
             }
             None => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
+                power_preference: options.power_preference,
                 ..Default::default()
             }))
             .map_err(|e| Error::unsupported(format!("No adapter found: {e}")))?,
@@ -164,23 +187,30 @@ impl Device {
         Ok(Device::library(instance, adapter, device, queue))
     }
 
-    /// The library's device in the browser, on the browser's WebGPU and its
-    /// high-performance adapter, which arrive asynchronously. Its uncaptured
-    /// errors are logged.
+    /// The library's device in the browser, on the browser's WebGPU and the
+    /// adapter it picks (see [`request_with_options`](Self::request_with_options)).
+    #[cfg(target_family = "wasm")]
+    pub async fn request() -> Result<Device, Error> {
+        Self::request_with_options(DeviceOptions::default()).await
+    }
+
+    /// The library's device in the browser, on the browser's WebGPU and the
+    /// adapter that `options` prefers, which arrive asynchronously. Its
+    /// uncaptured errors are logged.
     ///
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
     /// browser has no WebGPU adapter, and with
     /// [`ErrorKind::Failed`](mln_gfx::ErrorKind) when the adapter can't
     /// create the device.
     #[cfg(target_family = "wasm")]
-    pub async fn request() -> Result<Device, Error> {
+    pub async fn request_with_options(options: DeviceOptions) -> Result<Device, Error> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
+                power_preference: options.power_preference,
                 ..Default::default()
             })
             .await
