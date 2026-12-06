@@ -168,6 +168,7 @@ impl OfflineDatabase {
     fn cleanup(&mut self) {
         self.flush_accessed();
         self.discard_pending_accessed();
+        self.current_ambient_cache_size = None;
         self.db = None;
     }
 
@@ -247,6 +248,7 @@ impl OfflineDatabase {
         tracing::warn!(target: log_target::DATABASE, "Removing existing incompatible offline database");
 
         self.discard_pending_accessed();
+        self.current_ambient_cache_size = None;
         let filename = match &self.db {
             Some(db) => db.path().unwrap_or("").to_owned(),
             None => self.path.clone(),
@@ -422,6 +424,57 @@ impl Table {
         }
     }
 }
+
+macro_rules! tiles_size_expr {
+    () => {
+        "IFNULL(LENGTH(data), 0) + LENGTH(url_template)"
+    };
+}
+
+macro_rules! resources_size_expr {
+    () => {
+        "IFNULL(LENGTH(data), 0) + LENGTH(url)"
+    };
+}
+
+/// Name of the expression index that [`AMBIENT_CACHE_SIZE_SQL`] sums for
+/// `tiles`. Bump the version suffix whenever the expression changes so
+/// `ensure_size_indexes` drops earlier versions and creates the new one.
+pub(super) const TILES_SIZE_INDEX: &str = "tiles_size_1";
+/// Name of the expression index that [`AMBIENT_CACHE_SIZE_SQL`] sums for
+/// `resources`.
+pub(super) const RESOURCES_SIZE_INDEX: &str = "resources_size_1";
+
+pub(super) const CREATE_TILES_SIZE_INDEX_SQL: &str =
+    concat!("CREATE INDEX IF NOT EXISTS tiles_size_1 ON tiles (", tiles_size_expr!(), ")");
+pub(super) const CREATE_RESOURCES_SIZE_INDEX_SQL: &str =
+    concat!("CREATE INDEX IF NOT EXISTS resources_size_1 ON resources (", resources_size_expr!(), ")");
+
+/// Approximate size of the ambient cache's copies: each row's stored payload
+/// and key length plus 32 bytes for the remaining metadata columns.
+///
+/// The indexed expressions exclude mutable caching-metadata columns
+/// (`accessed`, `expires`, `must_revalidate`), so cache hits, 304 renewals, and
+/// invalidations do not write to the size indexes. The 32-byte per-row
+/// allowance stays below SQLite's minimum on-disk footprint per row so the sum
+/// never exceeds the database's in-use page bytes.
+pub(crate) const AMBIENT_CACHE_SIZE_SQL: &str = concat!(
+    "SELECT SUM(size) FROM ( \
+         SELECT SUM(",
+    tiles_size_expr!(),
+    " + 32) AS size \
+         FROM tiles \
+         LEFT JOIN region_tiles ON tile_id = tiles.id \
+         WHERE tile_id IS NULL \
+       UNION ALL \
+         SELECT SUM(",
+    resources_size_expr!(),
+    " + 32) AS size \
+         FROM resources \
+         LEFT JOIN region_resources ON resource_id = resources.id \
+         WHERE resource_id IS NULL \
+     )"
+);
 
 /// Where the database stores a resource's copy: a tile by its tileset and
 /// coordinates in `tiles`, another resource by its cache key in `resources`.

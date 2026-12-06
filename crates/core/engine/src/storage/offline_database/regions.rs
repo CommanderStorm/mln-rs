@@ -196,6 +196,11 @@ impl OfflineDatabase {
 
             self.execute("DELETE FROM regions WHERE id = ?", params![region.id])?;
 
+            // Unshared copies of the deleted region now belong to the ambient
+            // cache, so recompute its size before snapshotting page counts.
+            self.current_ambient_cache_size = None;
+            self.ambient_cache_size()?;
+
             let stats = DatabaseSizeChangeStats::new(self)?;
             self.evict(0, &stats, false)?;
             if self.autopack {

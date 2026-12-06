@@ -16,7 +16,7 @@ use crate::storage::offline::{
     OfflineGeometryRegionDefinition, OfflineRegion, OfflineRegionDefinition, OfflineRegionExpiry,
     OfflineRegionMetadata, OfflineRegionStatus, OfflineTilePyramidRegionDefinition,
 };
-use crate::storage::offline_database::OfflineDatabase;
+use crate::storage::offline_database::{AMBIENT_CACHE_SIZE_SQL, OfflineDatabase};
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileData, TileFormat};
 use crate::storage::response::{Caching, Data, Reason, ResourceError, Response};
 
@@ -110,6 +110,17 @@ fn assert_current_schema(path: &str, case: &str) {
     assert_eq!(tiles.split(' ').collect::<Vec<_>>(), columns(path, "tiles"), "{case}");
     let resources = "id url kind expires modified etag data compressed accessed must_revalidate";
     assert_eq!(resources.split(' ').collect::<Vec<_>>(), columns(path, "resources"), "{case}");
+    assert_eq!("resources_size_1 tiles_size_1", size_indexes(path), "{case}");
+}
+
+/// The names of the indexes that the ambient cache's size is read from, in
+/// the database at `path`.
+fn size_indexes(path: &str) -> String {
+    query(
+        path,
+        "SELECT IFNULL(GROUP_CONCAT(name, ' '), '') FROM \
+         (SELECT name FROM sqlite_master WHERE type = 'index' AND name GLOB '*_size*' ORDER BY name)",
+    )
 }
 
 /// Checks that `db` stores and returns a style and a tile.
@@ -141,8 +152,8 @@ fn a_new_database_has_the_current_schema() {
 
 #[test]
 fn an_older_schema_migrates_and_keeps_working() {
-    // v4 used `journal_mode = WAL`; no_auto_vacuum has the current version
-    // without incremental vacuum.
+    // v4 used `journal_mode = WAL`; no_auto_vacuum has version 6 without
+    // incremental vacuum.
     for name in ["v2.db", "v3.db", "v4.db", "v5.db", "no_auto_vacuum.db"] {
         let path = copy_of(name);
         {
@@ -179,11 +190,20 @@ fn a_database_it_cannot_use_is_replaced() {
 
 #[test]
 fn a_database_found_corrupt_by_a_query_is_replaced() {
-    // It opens, and fails its first read.
+    // It opens without scanning tables, and fails its first read.
     let path = copy_of("corrupt-delayed.db");
     let mut db = OfflineDatabase::new(&*path);
+    // Opening a v6 database must not have scanned or replaced the corrupt file yet.
+    assert!(
+        Connection::open_with_flags(&*path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|conn| conn.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0)))
+            .is_err(),
+        "corrupt-delayed.db was replaced during open instead of on first query"
+    );
     assert_eq!(None, db.get(&tile("https://example.com/{z}/{x}/{y}", 0, 0, 0)));
     assert_usable(&mut db);
+    drop(db);
+    assert_current_schema(&path, "replaced");
 }
 
 #[test]
@@ -371,6 +391,179 @@ fn the_ambient_cache_evicts_the_least_recently_used() {
         assert!(db.get(&resource).is_some(), "{i}");
     }
     assert_eq!(None, db.get(&style("http://example.com/1")));
+}
+
+/// SQLite VDBE instructions (`opcode`, `p1`, `p2`) from `EXPLAIN <sql>`.
+fn explain_ops(path: &str, sql: &str) -> Vec<(String, i64, i64)> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let mut statement = connection.prepare(&format!("EXPLAIN {sql}")).unwrap();
+    statement
+        .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
+fn rootpage(path: &str, name: &str) -> i64 {
+    query(path, &format!("SELECT rootpage FROM sqlite_master WHERE name = '{name}'"))
+}
+
+#[test]
+fn the_ambient_caches_size_is_read_from_indexes_not_from_every_copy() {
+    let path = temp_path("offline.db");
+    let mut expected_bytes = 0i64;
+    {
+        let mut db = OfflineDatabase::new(&*path);
+        let region = region(&mut db, &world());
+        for i in 0..20 {
+            let response = with_data(incompressible(1024 + i));
+            let resource_url = format!("https://example.com/style/{i}");
+            let tile_url = "https://example.com/{z}/{x}/{y}";
+            db.put(&style(&resource_url), &response);
+            db.put(&tile(tile_url, i as i32, 0, 10), &response);
+            expected_bytes += (1024 + i) as i64 + resource_url.len() as i64 + 32;
+            expected_bytes += (1024 + i) as i64 + tile_url.len() as i64 + 32;
+        }
+        let mut expiring = with_data(bytes("expiring"));
+        expiring.caching.expires = Some(now());
+        expiring.etag = Some("etag".to_owned());
+        db.put(&tile("https://example.com/{z}/{x}/{y}", 0, 1, 10), &expiring);
+        expected_bytes += "expiring".len() as i64 + "https://example.com/{z}/{x}/{y}".len() as i64 + 32;
+        db.put(&style("https://example.com/no-content"), &no_content());
+        expected_bytes += "https://example.com/no-content".len() as i64 + 32;
+        db.put_region_resource(region.id, &style("https://example.com/region"), &with_data(incompressible(4096)));
+        db.put_region_resource(region.id, &tile("https://example.com/{z}/{x}/{y}", 0, 2, 10), &expiring);
+    }
+
+    assert_eq!(expected_bytes, query::<i64>(&path, AMBIENT_CACHE_SIZE_SQL));
+
+    // SQLite 3.41+ (macOS 14+, iOS 17+, bundled) reads the precomputed size
+    // from the expression index cursors and never executes a `Column` read on
+    // the underlying `tiles` or `resources` table cursors (even when SQLite
+    // emits a `DeferredSeek` cursor, and across both 3.41-3.47 `USING INDEX`
+    // and 3.48+ `USING COVERING INDEX` plan text).
+    if rusqlite::version_number() >= 3_041_000 {
+        let ops = explain_ops(&path, AMBIENT_CACHE_SIZE_SQL);
+        let cursors_for = |opcode: &str, name: &str| -> Vec<i64> {
+            let page = rootpage(&path, name);
+            ops.iter().filter_map(|(op, cursor, p2)| (op == opcode && *p2 == page).then_some(*cursor)).collect()
+        };
+        let column_cursors: Vec<i64> =
+            ops.iter().filter_map(|(op, cursor, _)| (op == "Column").then_some(*cursor)).collect();
+
+        for table in ["tiles", "resources"] {
+            let table_cursors = cursors_for("OpenRead", table);
+            assert!(
+                !table_cursors.iter().any(|c| column_cursors.contains(c)),
+                "{table} table columns were read directly: {ops:#?}"
+            );
+        }
+        for index in ["tiles_size_1", "resources_size_1"] {
+            let index_cursors = cursors_for("OpenRead", index);
+            assert!(
+                index_cursors.iter().any(|c| column_cursors.contains(c)),
+                "{index} was not read as a covering index: {ops:#?}"
+            );
+        }
+    }
+
+    // Cache-hit touches, 304 renewals, and invalidations must not write to the
+    // size indexes.
+    let tiles_size_page = rootpage(&path, "tiles_size_1");
+    for sql in [
+        "UPDATE tiles SET accessed = MAX(accessed, 1) WHERE id = 1",
+        "UPDATE tiles SET accessed = 1, expires = 2, must_revalidate = 0 \
+         WHERE url_template = 'u' AND pixel_ratio = 1 AND x = 0 AND y = 0 AND z = 0",
+        "UPDATE tiles SET expires = MIN(IFNULL(expires, 1), 1) WHERE id NOT IN (SELECT tile_id FROM region_tiles)",
+    ] {
+        let write_pages: Vec<i64> = explain_ops(&path, sql)
+            .into_iter()
+            .filter_map(|(op, _, page)| (op == "OpenWrite").then_some(page))
+            .collect();
+        assert!(!write_pages.contains(&tiles_size_page), "wrote tiles_size_1 for: {sql}");
+    }
+}
+
+#[test]
+fn stale_size_indexes_are_replaced_and_high_limit_skips_scanning() {
+    let path = temp_path("offline.db");
+    {
+        let mut db = OfflineDatabase::new(&*path);
+        db.put(&style("https://example.com/a"), &with_data(incompressible(4096)));
+    }
+    // Simulate an earlier release's v6 database with an obsolete size index
+    // and no current size indexes.
+    sql(
+        &path,
+        "DROP INDEX tiles_size_1; \
+         DROP INDEX resources_size_1; \
+         CREATE INDEX tiles_size_0 ON tiles (IFNULL(LENGTH(data), 0));",
+    );
+
+    // Raising the limit above the database's total used pages skips the
+    // ambient-size query and index creation entirely.
+    {
+        let mut db = OfflineDatabase::new(&*path);
+        db.set_maximum_ambient_cache_size(100 * 1024 * 1024).unwrap();
+    }
+    assert_eq!("tiles_size_0", size_indexes(&path));
+
+    // A write or shrinking limit computes the ambient size, dropping the stale
+    // index and creating the current ones.
+    {
+        let mut db = OfflineDatabase::new(&*path);
+        db.put(&style("https://example.com/b"), &with_data(incompressible(4096)));
+    }
+    assert_current_schema(&path, "upgraded size indexes");
+}
+
+#[test]
+fn a_renewal_succeeds_without_evicting_when_the_cache_is_full() {
+    let mut db = OfflineDatabase::new(":memory:");
+    let resource = style("https://example.com/style");
+    let at = |secs: i64| Some(Timestamp::from_secs(secs));
+    let mut initial = with_data(incompressible(64 * 1024));
+    initial.caching.expires = at(100);
+    db.put(&resource, &initial);
+    // Tight limit: the stored copy fills the cache, leaving less than a page.
+    db.set_maximum_ambient_cache_size(64 * 1024 + 512).unwrap();
+
+    let mut renewal = Response::new();
+    renewal.not_modified = true;
+    renewal.caching.expires = at(2000);
+    db.put(&resource, &renewal);
+
+    let stored = db.get(&resource).expect("the renewed copy stays stored");
+    assert_eq!(at(2000), stored.caching.expires);
+}
+
+#[test]
+fn deleting_a_large_region_evicts_all_orphaned_copies_and_clear_resets_tracked_size() {
+    let mut db = OfflineDatabase::new(":memory:");
+    db.set_maximum_ambient_cache_size(0).unwrap();
+    let region = region(&mut db, &world());
+    let batch: Vec<_> =
+        (0..70).map(|i| (style(&format!("https://example.com/region/{i}")), with_data(incompressible(2048)))).collect();
+    db.put_region_resources(region.id, &batch, &mut OfflineRegionStatus::default());
+
+    db.delete_region(&region).unwrap();
+    for i in [0, 49, 50, 69] {
+        assert_eq!(None, db.get(&style(&format!("https://example.com/region/{i}"))), "entry {i}");
+    }
+
+    // After clearing the ambient cache, tracked size resets to 0 so new entries
+    // fit without evicting against a stale pre-clear size.
+    db.set_maximum_ambient_cache_size(40 * 1024).unwrap();
+    for i in 0..8 {
+        db.put(&style(&format!("https://example.com/pre/{i}")), &with_data(incompressible(4096)));
+    }
+    db.clear_ambient_cache().unwrap();
+    for i in 0..4 {
+        db.put(&style(&format!("https://example.com/post/{i}")), &with_data(incompressible(4096)));
+    }
+    for i in 0..4 {
+        assert!(db.get(&style(&format!("https://example.com/post/{i}"))).is_some(), "post {i}");
+    }
 }
 
 #[test]
@@ -650,6 +843,8 @@ fn merging_adds_the_regions_of_another_database_with_their_resources() {
     let mut db = OfflineDatabase::new(&*main);
     let existing = region(&mut db, &pyramid(1.0, 2.0, false));
     let side = side_database(&main, &[("one", pyramid(5.0, 6.0, true)), ("two", pyramid(7.0, 8.0, true))]);
+    // A v6 side database produced without the size indexes still merges cleanly.
+    sql(&side, "DROP INDEX tiles_size_1; DROP INDEX resources_size_1;");
 
     let merged = db.merge_database(&side).unwrap();
     let names: Vec<&[u8]> = merged.iter().map(|region| region.metadata.as_slice()).collect();
