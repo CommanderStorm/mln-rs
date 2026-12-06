@@ -36,7 +36,7 @@
 
 extern crate self as mln_wire;
 
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", feature = "js"))]
 pub mod host_bytes;
 pub mod payload;
 pub mod shared;

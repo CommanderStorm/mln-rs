@@ -12,13 +12,12 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::CMapHost;
+use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     DrawRange, Draws, EvaluateCx, EvaluatedLayer, Evaluation, FeatureId, LayerDesc, LayerInput, LayerInstance,
     LayerPlugin, PrepareCx, RenderPasses, Result, StyleImageInfo, TILE_EXTENT, TerrainMode, TileBuildCx,
     TileGeometryBuilder, TileOrder,
 };
-use mln_plugin_c::RegistryBuilder;
 
 #[derive(Default)]
 struct Probe {
@@ -118,16 +117,20 @@ impl LayerInstance for Phase2Instance {
 #[test]
 fn phase2_c_plugin_abi_surface() {
     assert_eq!(TILE_EXTENT, 8192);
-    assert_eq!(mln_plugin_c::sys::MLN_PLUGIN_TILE_EXTENT as i32, TILE_EXTENT);
-
-    let t0 = mln_plugin_c::clock_now_ns();
-    let t1 = mln_plugin_c::clock_now_ns();
-    assert!(t1 >= t0, "clock_now_ns() must be monotonic ({t0} -> {t1})");
+    assert_eq!(mln_plugin_c::abi::TILE_EXTENT, TILE_EXTENT);
 
     let probe = Arc::new(Mutex::new(Probe::default()));
     let mut builder = RegistryBuilder::new().expect("registry builder");
     builder.register_builtins().expect("register builtins");
-    builder.register_layer(Phase2Plugin { probe: Arc::clone(&probe) }).expect("register phase2 plugin");
+    builder
+        .load_plugin(|reg| {
+            let t0 = reg.clock_now_ns()?;
+            let t1 = mln_plugin_c::clock_now_ns();
+            assert!(t1 >= t0, "clock_now_ns() must be monotonic ({t0} -> {t1})");
+            reg.register_layer(Phase2Plugin { probe: Arc::clone(&probe) })?;
+            Ok(())
+        })
+        .expect("register phase2 plugin");
     let registry = builder.build().expect("build registry");
 
     let host = CMapHost::new(&registry, 64, 64);

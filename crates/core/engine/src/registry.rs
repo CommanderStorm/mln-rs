@@ -77,6 +77,11 @@ impl RegistryBuilder {
         RegistryBuilder::default()
     }
 
+    #[must_use]
+    pub fn functions(&self) -> &Functions {
+        &self.functions
+    }
+
     pub fn functions_mut(&mut self) -> &mut Functions {
         &mut self.functions
     }
@@ -126,6 +131,12 @@ impl RegistryBuilder {
     #[must_use]
     pub fn has_function(&self, name: &str) -> bool {
         self.functions.contains(name)
+    }
+
+    /// Whether a projection named `name` has already been registered.
+    #[must_use]
+    pub fn has_projection(&self, name: &str) -> bool {
+        self.projections.contains_key(name)
     }
 
     /// Adds a runtime-defined layer type under its style half's name. Fails

@@ -179,10 +179,12 @@ impl TerrainElevation {
     /// that has it.
     fn finest_height(&self, world: DVec2) -> Option<f64> {
         self.clearance_zooms.iter().find_map(|&z| {
-            let tiles = 1u32 << z;
-            let x = world_copy(world.x).1 * f64::from(tiles);
-            let y = world.y.clamp(0.0, 1.0) * f64::from(tiles);
-            let (column, row) = (x.floor().min(f64::from(tiles - 1)), y.floor().min(f64::from(tiles - 1)));
+            let tiles = 1u64 << z;
+            let tiles_f = tiles as f64;
+            let x = world_copy(world.x).1 * tiles_f;
+            let y = world.y.clamp(0.0, 1.0) * tiles_f;
+            let max_coord = (tiles - 1) as f64;
+            let (column, row) = (x.floor().min(max_coord), y.floor().min(max_coord));
             let id = CanonicalTileID::new(z, column as u32, row as u32);
             let (image, dim) = self.clearance.get(&id)?;
             let uv = [(x - column) as f32, (y - row) as f32];
@@ -228,7 +230,7 @@ impl TerrainElevation {
         // No tile is in a copy past the range of the wraps.
         let wrap = if in_copy { Some(i16::try_from(copy as i64).ok()?) } else { None };
         self.zooms.iter().find_map(|&z| {
-            let tiles = f64::from(1u32 << z);
+            let tiles = (1u64 << z) as f64;
             let (u, v) = (x * tiles, world.y * tiles);
             // The world's bottom edge is in the last row's tiles.
             let (column, row) = (u.floor(), v.floor().min(tiles - 1.0));
@@ -345,7 +347,7 @@ impl<'a> TileGround<'a> {
     /// point past the tile's edges reads the ground there.
     #[must_use]
     pub fn height(&self, point: Vec2) -> f32 {
-        let tiles = f64::from(1u32 << self.tile.canonical.z);
+        let tiles = (1u64 << self.tile.canonical.z) as f64;
         let extent = f64::from(mln_style::constants::EXTENT);
         let tile = DVec2::new(f64::from(self.tile.canonical.x), f64::from(self.tile.canonical.y));
         let world = (tile + point.as_dvec2() / extent) / tiles + DVec2::new(f64::from(self.tile.wrap), 0.0);
@@ -386,7 +388,7 @@ impl<'a> TileGround<'a> {
         // through the globe's unit-sphere space; and its point at `t`, from 0
         // at the point to 1, as a point of the tile and a height.
         let extent = f64::from(mln_style::constants::EXTENT);
-        let tiles = f64::from(1u32 << tile.canonical.z);
+        let tiles = (1u64 << tile.canonical.z) as f64;
         let to_tile = |x: f64, y: f64| {
             [
                 ((x - f64::from(tile.wrap)) * tiles - f64::from(tile.canonical.x)) * extent,
@@ -603,5 +605,30 @@ mod tests {
         let location = LatLng::new(70.0, -150.0).unwrap();
         assert_eq!(Some(2000.0), ground.ground_at(location));
         assert_eq!(Some(0.0), ground.at(location));
+    }
+
+    /// `TileGround::height` and `TileGround::visibility` handle maximum
+    /// canonical zoom 32 without overflowing 32-bit tile-count shifts.
+    #[test]
+    fn tile_ground_at_zoom_32_does_not_overflow() {
+        let tile = TerrainTile { id: OverscaledTileID::new(0, 0, CanonicalTileID::new(0, 0, 0)), dem: None };
+        let cover = TerrainCover {
+            source_id: "dem".to_owned(),
+            tile_size: 512,
+            tiles: vec![tile],
+            center: None,
+            dem_tiles: Vec::new(),
+            ranges: ElevationRanges::default(),
+            world: WorldMapping::default(),
+        };
+        let ground = TerrainElevation::new(&cover, None, DemUnpack::of(RasterEncoding::Terrarium), 1.0);
+        let z32_center = UnwrappedTileID::with_wrap(0, CanonicalTileID::new(32, 1u32 << 31, 1u32 << 31));
+        let tile_ground = TileGround::new(&ground, z32_center);
+        assert_eq!(0.0, tile_ground.height(Vec2::new(0.0, 0.0)));
+
+        let mut state = crate::camera::TransformState::default();
+        state.set_size(mln_style::size::Size::new(256, 256));
+        let vis = tile_ground.visibility(state.view(), Point::new(0.0, 0.0), 0.0);
+        assert!(vis.is_finite() && (0.0..=1.0).contains(&vis), "unexpected visibility {vis}");
     }
 }

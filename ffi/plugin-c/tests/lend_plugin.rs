@@ -7,13 +7,12 @@ mod common;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
-use common::CMapHost;
+use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     AfterGpu, Draws, EvaluateCx, EvaluatedLayer, Evaluation, GpuEnd, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
     LendAt, LendEncoder, LendParameters, LendPass, LendStage, PrepareCx, RenderBackend, RenderPasses, Result,
     TerrainMode, TileOrder,
 };
-use mln_plugin_c::RegistryBuilder;
 
 #[derive(Debug)]
 struct LendEvent {

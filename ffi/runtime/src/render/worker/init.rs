@@ -27,6 +27,9 @@ pub(crate) struct Init {
     pub(crate) font_face_engine: Arc<dyn FontFaceEngine>,
     /// What the renderer's tile workers lay out with.
     pub(crate) registry: Arc<Registry>,
+    /// The standalone WebAssembly plugins forwarded to tile worker Web Workers.
+    #[cfg(target_family = "wasm")]
+    pub(crate) web_plugins: crate::web::tile_workers::WebPluginsHandle,
     /// Whether the renderer keeps tiles that left the view.
     pub(crate) tile_cache_enabled: bool,
     /// How many worker instances behind the worker codec the renderer's
@@ -158,6 +161,9 @@ pub(super) struct Gfx {
     font_face_engine: Arc<dyn FontFaceEngine>,
     /// What the renderer's tile workers lay out with (`Init`).
     registry: Arc<Registry>,
+    /// The standalone WebAssembly plugins forwarded to tile worker Web Workers (`Init`).
+    #[cfg(target_family = "wasm")]
+    web_plugins: crate::web::tile_workers::WebPluginsHandle,
     /// How the renderer draws glyphs from local fonts (`Init`).
     local_glyphs: LocalGlyphs,
     /// Where the renderer's background work runs (`Init`).
@@ -181,6 +187,8 @@ impl Gfx {
             glyph_cache,
             font_face_engine,
             registry,
+            #[cfg(target_family = "wasm")]
+            web_plugins,
             tile_cache_enabled,
             tile_worker_instances,
             local_glyphs,
@@ -200,8 +208,17 @@ impl Gfx {
                 LocalTarget::exported(device, &ring, kind, size, producer)?
             }
         };
-        let mut gfx =
-            Gfx { target, glyph_cache, font_face_engine, registry, local_glyphs, pool, tile_worker_instances };
+        let mut gfx = Gfx {
+            target,
+            glyph_cache,
+            font_face_engine,
+            registry,
+            #[cfg(target_family = "wasm")]
+            web_plugins,
+            local_glyphs,
+            pool,
+            tile_worker_instances,
+        };
         gfx.make_renderer(events, pixel_ratio, tile_cache_enabled);
         Ok(gfx)
     }
@@ -210,7 +227,17 @@ impl Gfx {
     /// `events`, draws at `pixel_ratio` and keeps tiles that left the view
     /// when `tile_cache_enabled` says so.
     pub(super) fn make_renderer(&mut self, events: &RendererEvents, pixel_ratio: f32, tile_cache_enabled: bool) {
-        let Gfx { target, glyph_cache, font_face_engine, registry, local_glyphs, pool, tile_worker_instances } = self;
+        let Gfx {
+            target,
+            glyph_cache,
+            font_face_engine,
+            registry,
+            #[cfg(target_family = "wasm")]
+            web_plugins,
+            local_glyphs,
+            pool,
+            tile_worker_instances,
+        } = self;
         target.renderer_or(|gpu| {
             let mut renderer = Renderer::with_fonts(
                 gpu,
@@ -224,7 +251,13 @@ impl Gfx {
             );
             renderer.set_tile_cache_enabled(tile_cache_enabled);
             renderer.set_event_queue(Some(events.clone()));
-            set_tile_workers(&mut renderer, registry, *tile_worker_instances);
+            set_tile_workers(
+                &mut renderer,
+                registry,
+                #[cfg(target_family = "wasm")]
+                web_plugins,
+                *tile_worker_instances,
+            );
             renderer
         });
     }
@@ -241,11 +274,16 @@ fn invalidate(events: &RendererEvents) -> Waker {
 /// Workers, which lay out with `registry`. Elsewhere they stay on the
 /// background threads, unless `instances` puts them in that many worker
 /// instances behind the worker codec, as the browser's are.
-fn set_tile_workers(renderer: &mut Renderer, registry: &Arc<Registry>, instances: usize) {
+fn set_tile_workers(
+    renderer: &mut Renderer,
+    registry: &Arc<Registry>,
+    #[cfg(target_family = "wasm")] web_plugins: &crate::web::tile_workers::WebPluginsHandle,
+    instances: usize,
+) {
     #[cfg(target_family = "wasm")]
     {
         let _ = instances;
-        if let Some(workers) = crate::web::tile_workers(registry) {
+        if let Some(workers) = crate::web::tile_workers(registry, web_plugins) {
             renderer.set_tile_workers(workers);
         }
     }

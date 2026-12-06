@@ -6,7 +6,7 @@ mod common;
 
 use std::path::Path;
 
-use mln_plugin_c::RegistryBuilder;
+use common::RegistryBuilder;
 
 #[test]
 #[cfg_attr(
@@ -16,7 +16,7 @@ use mln_plugin_c::RegistryBuilder;
 fn image_process_render_tests_via_c_plugin_abi() {
     let mut builder = RegistryBuilder::new().expect("registry builder");
     builder.register_builtins().expect("register builtins");
-    mln_image_process::register(&mut builder).expect("register image-process plugin");
+    builder.load_plugin(|reg| mln_image_process::register(reg)).expect("register image-process plugin");
     let registry = builder.build().expect("build registry");
     let extracted = maplibre_native_c::extract_registry(registry.raw()).expect("resolve registry handle");
     let engine_registry = extracted.registry();

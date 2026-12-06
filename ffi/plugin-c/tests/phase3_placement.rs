@@ -12,13 +12,12 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::CMapHost;
+use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     CollisionItem, Draws, EvaluateCx, EvaluatedLayer, Evaluation, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
     OverlapMode, PlacementItemState, PlacementParams, PrepareCx, RenderPasses, Result, TerrainMode, TileBuildCx,
     TileGeometryBuilder, TileOrder,
 };
-use mln_plugin_c::RegistryBuilder;
 
 #[derive(Default)]
 struct Probe {

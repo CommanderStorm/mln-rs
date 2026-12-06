@@ -1,5 +1,5 @@
-//! End-to-end validation of `mln_plugin::ProjectionPlugin` over the C Plugin
-//! ABI (`mln_plugin_c::RegistryBuilder::register_projection`), including
+//! End-to-end validation of `mln_plugin::ProjectionPlugin` over the Plugin ABI
+//! (`mln_plugin_c::PluginRegistrar::register_projection`), including
 //! lifecycle/drop, panic isolation, and `SourcePlugin` tile-fetch projection
 //! metadata (`TileFetchInfo.projection_name` and `tile_bounds`).
 
@@ -9,11 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use approx::assert_relative_eq;
+use common::RegistryBuilder;
 use mln_plugin::{
     CrsBounds, CrsPoint, GeometrySourceOptions, LatLng, ProjectionDesc, ProjectionPlugin, SourceKindOptions,
     SourcePlugin, SourceTypeOptions, Status, TileFetchInfo, TileMatrixSet, TileRequest, TileResponse, TileTimes,
 };
-use mln_plugin_c::RegistryBuilder;
 use mln_projections::{EPSG_3413_NAME, EPSG_4326_NAME, Epsg3413Plugin, Epsg4326Plugin, PLANAR_NAME, PlanarPlugin};
 use mln_style::crs::CrsLatLng;
 use mln_style::geo::LatLng as StyleLatLng;

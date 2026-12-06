@@ -61,12 +61,8 @@ mod logging;
 mod map;
 mod offline;
 mod parse_thread;
-mod plugin_expression;
-mod plugin_layer;
-mod plugin_projection;
+mod plugin_host;
 mod plugin_source;
-#[cfg(test)]
-mod plugin_tests;
 mod process_exit;
 mod projection;
 mod query;
@@ -110,17 +106,6 @@ impl ExtractedRegistry {
 #[must_use]
 pub fn extract_registry(handle: u64) -> Option<ExtractedRegistry> {
     registry::resolve(handle).ok().map(ExtractedRegistry)
-}
-
-/// Registers only the MapLibre Style Spec built-ins (`mln_builtins`) on an
-/// `mln_registry_builder` handle, omitting `libmaplibre_native_c`'s bundled
-/// layer plugins (`org.maplibre.location-puck`).
-///
-/// Exposed for in-repo validation suites (`ffi/plugin-c`) that test
-/// registering a bundled plugin through the C Plugin ABI (`plugin_layer.h`).
-#[doc(hidden)]
-pub fn register_style_spec_builtins(builder: u64) -> Result<(), String> {
-    registry::register_style_spec_builtins(builder).map_err(|err| err.to_string())
 }
 
 /// The `tracing` targets of this crate's events. Each names the event that

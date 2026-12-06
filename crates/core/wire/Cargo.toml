@@ -13,6 +13,13 @@ include.workspace = true
 [lib]
 name = "mln_wire"
 
+[features]
+default = ["js"]
+# Keeps large wasm payloads in JS `Uint8Array`s (`host_bytes`, `Payload::Host`).
+# Standalone wasm plugin modules disable this feature so they don't pull
+# `wasm-bindgen` / `js-sys` imports into their `.wasm`.
+js = ["dep:js-sys"]
+
 [dependencies]
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 foldhash.workspace = true
@@ -23,7 +30,7 @@ parking_lot = { workspace = true, optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # host_bytes: tile workers' vertex and index arrays, kept in JS until upload.
-js-sys.workspace = true
+js-sys = { workspace = true, optional = true }
 
 [lints]
 workspace = true

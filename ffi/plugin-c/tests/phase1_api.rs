@@ -15,14 +15,13 @@ mod common;
 
 use std::sync::{Arc, Mutex};
 
-use common::CMapHost;
+use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     Alignment, Color, DrawRange, Draws, EvaluateCx, EvaluatedLayer, Evaluation, Hit, HitCx, LayerDesc, LayerInput,
     LayerInstance, LayerPlugin, LightAnchor, LightInfo, PrepareCx, PropertyDefault, PropertyDesc, RenderPasses, Result,
     SamplerState, Target, TerrainMode, Texture, TextureChannelType, TextureFormat, TileBuildCx, TileGeometryBuilder,
     TileOrder, TileTransform, Vec2,
 };
-use mln_plugin_c::RegistryBuilder;
 
 const PROPS: &[PropertyDesc<'static>] = &[
     // Paint slots: 0..4

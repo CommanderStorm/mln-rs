@@ -13,7 +13,7 @@
 //! in (`Payload::Host`). Each field copies its array into wasm memory, but
 //! for `pod::read_payload`, whose caller can keep it in JS.
 
-#[cfg(target_family = "wasm")]
+#[cfg(all(target_family = "wasm", feature = "js"))]
 use crate::host_bytes::HostBytes;
 
 /// A payload as a message is read with it.
@@ -21,7 +21,7 @@ use crate::host_bytes::HostBytes;
 pub enum Payload {
     Bytes(Vec<u8>),
     /// A JS array, outside wasm memory.
-    #[cfg(target_family = "wasm")]
+    #[cfg(all(target_family = "wasm", feature = "js"))]
     Host(HostBytes),
 }
 
@@ -31,7 +31,7 @@ impl Payload {
     pub fn len(&self) -> usize {
         match self {
             Payload::Bytes(bytes) => bytes.len(),
-            #[cfg(target_family = "wasm")]
+            #[cfg(all(target_family = "wasm", feature = "js"))]
             Payload::Host(bytes) => bytes.len(),
         }
     }
@@ -46,7 +46,7 @@ impl Payload {
     pub fn into_vec(self) -> Vec<u8> {
         match self {
             Payload::Bytes(bytes) => bytes,
-            #[cfg(target_family = "wasm")]
+            #[cfg(all(target_family = "wasm", feature = "js"))]
             Payload::Host(bytes) => bytes.to_vec(),
         }
     }
@@ -195,7 +195,7 @@ pub mod pod {
     pub fn read<T: bytemuck::Pod>(r: &mut crate::Reader<'_>) -> Option<Vec<T>> {
         Some(match read_payload::<T>(r)? {
             Payload::Bytes(bytes) => bytemuck::pod_collect_to_vec(&bytes),
-            #[cfg(target_family = "wasm")]
+            #[cfg(all(target_family = "wasm", feature = "js"))]
             Payload::Host(bytes) => bytes.to_pod_vec(),
         })
     }

@@ -1,0 +1,26 @@
+# Shared memory-isolated Plugin ABI protocol shared by host (`ffi/c`) and
+# Rust plugins (`ffi/plugin-c`), on both native targets and `wasm32-unknown-unknown`.
+#
+# Intentionally depends ONLY on `mln_wire`, `serde`, and `serde_json` — zero
+# dependency on `mln_engine`, `mln_style`, `mln_gfx`, `mln_c`, or `mln_plugin`.
+[package]
+name = "mln-rs-plugin-abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared memory-isolated Plugin ABI protocol for mln-rs"
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+publish = false
+
+[lib]
+name = "mln_plugin_abi"
+
+[dependencies]
+mln_wire.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

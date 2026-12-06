@@ -5,14 +5,16 @@
 //! collision shapes and a source's tiles as `libmaplibre_native_c` lends
 //! them.
 
+mod common;
+
 use std::path::Path;
 
+use common::RegistryBuilder;
 use mln_debug_overlays::{CollisionBoxesPlugin, TileBoundariesPlugin};
-use mln_plugin_c::RegistryBuilder;
 
 fn run_render_suite(tile_worker_codec: usize) {
     let mut builder = RegistryBuilder::new().expect("registry builder");
-    maplibre_native_c::register_style_spec_builtins(builder.raw()).expect("register style-spec builtins");
+    builder.register_builtins().expect("register style-spec builtins");
     builder.register_layer(CollisionBoxesPlugin::new()).expect("register collision boxes plugin");
     builder.register_layer(TileBoundariesPlugin::new()).expect("register tile boundaries plugin");
     let registry = builder.build().expect("build registry");

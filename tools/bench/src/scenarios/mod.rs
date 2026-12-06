@@ -19,6 +19,7 @@ pub(crate) fn all() -> impl Iterator<Item = &'static Scenario> {
         micro::worker_codec::SCENARIOS,
         micro::queue::SCENARIOS,
         micro::draw::SCENARIOS,
+        micro::plugin::SCENARIOS,
         r#macro::load::SCENARIOS,
         r#macro::frame::SCENARIOS,
         r#macro::navigate::SCENARIOS,

@@ -2602,11 +2602,19 @@ dependencies = [
  "libc",
  "mln-rs-bench-workload",
  "mln-rs-builtins",
+ "mln-rs-c",
  "mln-rs-d3d12",
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
+ "mln-rs-location-puck",
  "mln-rs-mtl",
+ "mln-rs-ngon",
+ "mln-rs-plugin",
+ "mln-rs-plugin-abi",
+ "mln-rs-plugin-c",
+ "mln-rs-projections",
+ "mln-rs-regex",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
@@ -2695,16 +2703,18 @@ dependencies = [
  "glam",
  "js-sys",
  "libc",
+ "libloading",
  "mln-rs-builtins",
  "mln-rs-d3d12",
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-location-puck",
  "mln-rs-mtl",
+ "mln-rs-plugin-abi",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
+ "mln-rs-wire",
  "objc2 0.6.5",
  "parking_lot",
  "raw-window-handle",
@@ -3074,6 +3084,15 @@ name = "mln-rs-plugin"
 version = "0.0.23"
 
 [[package]]
+name = "mln-rs-plugin-abi"
+version = "0.0.23"
+dependencies = [
+ "mln-rs-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mln-rs-plugin-c"
 version = "0.0.23"
 dependencies = [
@@ -3086,9 +3105,11 @@ dependencies = [
  "mln-rs-location-puck",
  "mln-rs-ngon",
  "mln-rs-plugin",
+ "mln-rs-plugin-abi",
  "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
+ "mln-rs-wire",
  "parking_lot",
  "serde_json",
  "tempfile",

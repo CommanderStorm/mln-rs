@@ -8,13 +8,12 @@ mod common;
 
 use std::sync::Arc;
 
-use common::CMapHost;
+use common::{CMapHost, RegistryBuilder};
 use mln_plugin::{
     EvaluateCx, EvaluatedLayer, Evaluation, ImageAlpha, LayerDesc, LayerInput, LayerInstance, LayerPlugin,
     PropertyDesc, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceUse, Result, TileBuildCx, TileCx,
     TileGeometryBuilder, WeakResource,
 };
-use mln_plugin_c::RegistryBuilder;
 use parking_lot::Mutex;
 
 type SeenTileResource = (String, Vec<u8>, u32, u32);

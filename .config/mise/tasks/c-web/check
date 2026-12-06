@@ -3,10 +3,16 @@
 #USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for `web:build`"
 #USAGE arg "[backend]" default="webgpu" help="webgpu, or gl (WebGL2)"
 # Drives the package's C ABI from a Web Worker, as a JavaScript host does,
-# until a map with a GeoJSON layer shows on an OffscreenCanvas, for several
-# sessions in a row (ffi/c/web-check). Needs the Chromium that
-# examples/web's playwright-core pins (`pnpm -C examples/web exec
-# playwright-core install --no-shell chromium`).
+# until a map with a GeoJSON layer and a separately compiled WebAssembly plugin
+# show on OffscreenCanvases, for several sessions in a row (ffi/c/web-check).
+# Needs the Chromium that examples/web's playwright-core pins (`pnpm -C
+# examples/web exec playwright-core install --no-shell chromium`).
 set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+dir=$([[ "$usage_profile" == dev ]] && echo debug || echo "$usage_profile")
 mise run c-web:build --profile "$usage_profile" "$usage_backend"
-node ffi/c/web-check/check.mjs "${CARGO_TARGET_DIR:-target}/c-web/$usage_backend" "$usage_backend"
+cargo build -p mln-rs-plugin-c --example dynamic_test_plugin --target wasm32-unknown-unknown --profile "$usage_profile"
+node ffi/c/web-check/check.mjs \
+  "$target/c-web/$usage_backend" \
+  "$usage_backend" \
+  "$target/wasm32-unknown-unknown/$dir/examples/dynamic_test_plugin.wasm"

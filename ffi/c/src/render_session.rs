@@ -54,6 +54,9 @@ pub(crate) struct SessionObject {
     /// core worker never runs it, and a caller-driven session lets go of it
     /// once its driver work finishes.
     _driver_work_wake: Arc<Wake>,
+    /// Keeps the map's registry plugin registrations alive while this session
+    /// is live.
+    _keep_alive: crate::registry::KeepAlive,
 }
 
 static SESSIONS: HandleTable<SessionObject> = HandleTable::new(HandleKind::RenderSession);
@@ -174,6 +177,7 @@ pub(crate) fn attach(
             map: map.map.clone(),
             initial_scale_factor: map.scale_factor,
             _driver_work_wake: driver_work_wake,
+            _keep_alive: Arc::clone(&map.keep_alive),
         };
         match SESSIONS.insert(Arc::new(object)) {
             Ok(handle) => {

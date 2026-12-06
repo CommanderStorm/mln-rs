@@ -26,6 +26,9 @@ struct Connection {
     port: web_sys::MessagePort,
     /// Dropped before the replies it sends to.
     host: TileWorkerHost,
+    /// Keeps any plugin registrations and Wasm instances backing `host`'s
+    /// registry alive until this port disconnects.
+    _keep_alive: Option<Arc<dyn std::any::Any + Send + Sync>>,
     replies: Arc<Mutex<Vec<Encoded>>>,
     _listener: Closure<dyn FnMut(web_sys::MessageEvent)>,
     _step: pump::Step,
@@ -44,6 +47,16 @@ thread_local! {
 /// The app's module exports it as `mlnWebServeTileWorker`, which the Web
 /// Worker's script calls after the module's `init`.
 pub fn serve(port: &web_sys::MessagePort, registry: Arc<Registry>) {
+    serve_with_keep_alive(port, registry, None);
+}
+
+/// Runs tile workers as [`serve`] does while holding `keep_alive` until the
+/// port disconnects.
+pub fn serve_with_keep_alive(
+    port: &web_sys::MessagePort,
+    registry: Arc<Registry>,
+    keep_alive: Option<Arc<dyn std::any::Any + Send + Sync>>,
+) {
     // The Web Worker's script reports a panic's message from `mlnPanic`.
     super::set_panic_hook();
     let replies = Arc::new(Mutex::new(Vec::new()));
@@ -74,7 +87,7 @@ pub fn serve(port: &web_sys::MessagePort, registry: Arc<Registry>) {
             }
             true
         });
-        Connection { port: port.clone(), host, replies, _listener: listener, _step: step }
+        Connection { port: port.clone(), host, _keep_alive: keep_alive, replies, _listener: listener, _step: step }
     });
     CONNECTIONS.with(|connections| connections.borrow_mut().push(connection));
 }

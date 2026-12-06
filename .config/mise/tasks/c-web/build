@@ -6,8 +6,9 @@
 # bindings (maplibre_native_c.js, whose exports are the raw `mln_*` functions
 # and the module's memory; ffi/c/src/web.rs has the JavaScript
 # contract), the font-face shaper, and from ffi/c/web-package the
-# tile workers' script and the package's entry (index.js), which loads the
-# bindings and points the library at the other two files.
+# tile workers' script, WebAssembly plugin bridge (plugin_bridge.js), and the
+# package's entry (index.js), which loads the bindings and points the library
+# at the other files.
 set -euo pipefail
 source tools/web-build.sh
 profile="$usage_profile"
@@ -18,4 +19,4 @@ web_build . "$target" "$profile" "c-$backend"
 rm -rf "$pkg"
 web_bind "$target" "$profile" maplibre_native_c "$pkg" --strip-debug
 web_bind "$target" "$profile" mln_web_shaper "$pkg" --strip-debug
-cp ffi/c/web-package/index.js ffi/c/web-package/tile_worker.js "$pkg/"
+cp ffi/c/web-package/index.js ffi/c/web-package/plugin_bridge.js ffi/c/web-package/tile_worker.js "$pkg/"

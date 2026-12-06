@@ -80,7 +80,7 @@ mln_engine = { workspace = true, features = ["font-face-shaper"] }
 # shaper module and canvases.
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
-mln_wire.workspace = true
+mln_wire = { workspace = true, features = ["js"] }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [

@@ -71,6 +71,7 @@ mln_mtl = { package = "mln-rs-mtl", path = "crates/backends/metal", version = "=
 mln_ngon = { package = "mln-rs-ngon", path = "crates/plugins/ngon", version = "=0.0.23" }
 mln_opening_hours = { package = "mln-rs-opening-hours", path = "crates/plugins/opening-hours", version = "=0.0.23" }
 mln_plugin = { package = "mln-rs-plugin", path = "crates/plugin-sdk", version = "=0.0.23" }
+mln_plugin_abi = { package = "mln-rs-plugin-abi", path = "ffi/plugin-abi" }
 mln_plugin_c = { package = "mln-rs-plugin-c", path = "ffi/plugin-c" }
 mln_projections = { package = "mln-rs-projections", path = "crates/plugins/projections", version = "=0.0.23" }
 mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version = "=0.0.23" }
@@ -79,7 +80,7 @@ mln_regex = { package = "mln-rs-regex", path = "crates/plugins/regex", version =
 mln_runtime = { package = "mln-rs-runtime", path = "ffi/runtime", version = "=0.0.23", default-features = false }
 mln_style = { package = "mln-rs-style", path = "crates/core/style", version = "=0.0.23" }
 mln_vulkan = { package = "mln-rs-vulkan", path = "crates/backends/vulkan", version = "=0.0.23" }
-mln_wire = { package = "mln-rs-wire", path = "crates/core/wire", version = "=0.0.23" }
+mln_wire = { package = "mln-rs-wire", path = "crates/core/wire", version = "=0.0.23", default-features = false }
 mln_wire_derive = { package = "mln-rs-wire-derive", path = "crates/core/wire-derive", version = "=0.0.23" }
 mln_webgpu = { package = "mln-rs-webgpu", path = "crates/backends/webgpu", version = "=0.0.23" }
 # The image comparison of the tests. Not published.

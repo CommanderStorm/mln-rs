@@ -9,15 +9,125 @@
 //! `{fatal: message}` instead: its jobs are lost, and a new Web Worker takes
 //! its place if the map side can start one.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use mln_engine::Registry;
 use mln_engine::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances};
+use mln_style::hash::HashMap;
 use mln_wire::host_bytes::HostBytes;
 use mln_wire::payload::Payload;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
+
+/// A standalone WebAssembly plugin to instantiate in each tile worker Web
+/// Worker connected by a runtime.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebWorkerPlugin {
+    /// The compiled `WebAssembly.Module` of the plugin.
+    pub module: JsValue,
+    /// The configuration bytes passed to the plugin's entry point.
+    pub config: Vec<u8>,
+}
+
+/// One step of rebuilding a custom registry inside each tile worker Web Worker
+/// in the same order the host builder executed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebWorkerRegistryStep {
+    /// Register the MapLibre Style Spec built-ins.
+    Builtins,
+    /// Load a standalone WebAssembly plugin module.
+    Plugin(WebWorkerPlugin),
+}
+
+/// How tile workers reproduce a runtime's registry in the browser.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum WebWorkerRegistryPlan {
+    /// Use the worker's default built-in registry (`{module, port}`).
+    #[default]
+    DefaultBuiltins,
+    /// Replay the exact ordered built-in and standalone WebAssembly plugin steps.
+    ReplaySteps(Vec<WebWorkerRegistryStep>),
+    /// The registry contains in-process registrations (such as `ENTRY_POINT`
+    /// plugins) that stock tile workers cannot replay; lay out tiles locally
+    /// on this thread.
+    LocalOnly,
+}
+
+#[derive(Clone)]
+pub(crate) enum StoredWebRegistryPlan {
+    DefaultBuiltins,
+    ReplaySteps(Rc<[WebWorkerRegistryStep]>),
+    LocalOnly,
+}
+
+/// The tile-worker registry replay plans of live runtimes on this thread, by handle ID.
+#[derive(Default)]
+struct WebPluginsTable {
+    next_id: u64,
+    entries: HashMap<u64, StoredWebRegistryPlan>,
+}
+
+thread_local! {
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send Web Worker plugin table on single-threaded wasm32")]
+    static WEB_PLUGINS: std::cell::RefCell<WebPluginsTable> = std::cell::RefCell::default();
+}
+
+/// Runs `f` with the plugin table, unless this thread is ending.
+fn with_web_plugins<R>(f: impl FnOnce(&mut WebPluginsTable) -> R) -> Option<R> {
+    WEB_PLUGINS.try_with(|table| f(&mut table.borrow_mut())).ok()
+}
+
+struct WebPluginsEntry {
+    id: u64,
+}
+
+impl Drop for WebPluginsEntry {
+    fn drop(&mut self) {
+        let _ = with_web_plugins(|table| table.entries.remove(&self.id));
+    }
+}
+
+/// A `Send + Sync` handle to a runtime's [`WebWorkerRegistryPlan`] stored on
+/// this single-threaded wasm32 instance. `entry == None` represents
+/// [`WebWorkerRegistryPlan::DefaultBuiltins`]. Dropping the last clone removes
+/// its entry.
+#[derive(Clone, Default)]
+pub(crate) struct WebPluginsHandle {
+    entry: Option<Arc<WebPluginsEntry>>,
+}
+
+impl WebPluginsHandle {
+    pub(crate) fn from_plan(plan: WebWorkerRegistryPlan) -> Self {
+        let stored = match plan {
+            WebWorkerRegistryPlan::DefaultBuiltins => return Self::default(),
+            WebWorkerRegistryPlan::ReplaySteps(steps) => {
+                if matches!(steps.as_slice(), [WebWorkerRegistryStep::Builtins]) {
+                    return Self::default();
+                }
+                StoredWebRegistryPlan::ReplaySteps(steps.into())
+            }
+            WebWorkerRegistryPlan::LocalOnly => StoredWebRegistryPlan::LocalOnly,
+        };
+        let entry = with_web_plugins(|table| {
+            let id = table.next_id;
+            table.next_id += 1;
+            table.entries.insert(id, stored);
+            Arc::new(WebPluginsEntry { id })
+        });
+        Self { entry }
+    }
+
+    pub(crate) fn get(&self) -> StoredWebRegistryPlan {
+        let Some(entry) = self.entry.as_ref() else {
+            return StoredWebRegistryPlan::DefaultBuiltins;
+        };
+        with_web_plugins(|table| table.entries.get(&entry.id).cloned())
+            .flatten()
+            .unwrap_or(StoredWebRegistryPlan::DefaultBuiltins)
+    }
+}
 
 type PortWithHandle = (web_sys::MessagePort, Option<Rc<WorkerHandle>>);
 type RespawnFn = Box<dyn Fn(usize) -> Option<PortWithHandle>>;
@@ -75,6 +185,9 @@ struct Port {
     port: web_sys::MessagePort,
     _listener: Closure<dyn FnMut(web_sys::MessageEvent)>,
     _worker: Option<Rc<WorkerHandle>>,
+    /// Cleared on a per-connection `{setupError}` so a failing registry replay
+    /// does not respawn replacement Web Workers in a loop.
+    allow_respawn: Rc<Cell<bool>>,
 }
 
 impl Port {
@@ -86,6 +199,8 @@ impl Port {
         handlers: &Rc<Handlers>,
     ) -> Port {
         let handlers = Rc::clone(handlers);
+        let allow_respawn = Rc::new(Cell::new(true));
+        let allow_respawn_cb = Rc::clone(&allow_respawn);
         let listener = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
             let data = event.data();
             match data.dyn_into::<js_sys::Array>() {
@@ -95,14 +210,23 @@ impl Port {
                     }
                 }
                 Err(data) => {
-                    let message = js_sys::Reflect::get(&data, &JsValue::from_str("fatal")).unwrap_or(data);
-                    (handlers.on_fatal)(instance, message);
-                    handlers.sink.lost(instance);
+                    let setup_error = js_sys::Reflect::get(&data, &JsValue::from_str("setupError"))
+                        .ok()
+                        .filter(|value| !value.is_undefined() && !value.is_null());
+                    if let Some(message) = setup_error {
+                        allow_respawn_cb.set(false);
+                        (handlers.on_fatal)(instance, message);
+                        handlers.sink.lost(instance);
+                    } else {
+                        let message = js_sys::Reflect::get(&data, &JsValue::from_str("fatal")).unwrap_or(data);
+                        (handlers.on_fatal)(instance, message);
+                        handlers.sink.lost(instance);
+                    }
                 }
             }
         });
         port.set_onmessage(Some(listener.as_ref().unchecked_ref()));
-        Port { port, _listener: listener, _worker: worker }
+        Port { port, _listener: listener, _worker: worker, allow_respawn }
     }
 
     fn disconnect(&self) {
@@ -145,6 +269,10 @@ impl WorkerInstances for PortInstances {
     }
 
     fn replace(&mut self, instance: usize) -> bool {
+        if !self.ports[instance].allow_respawn.get() {
+            self.ports[instance].disconnect();
+            return false;
+        }
         let Some((port, worker)) = (self.respawn)(instance) else {
             return false;
         };
@@ -185,9 +313,13 @@ struct WorkerGroup {
 }
 
 impl WorkerGroup {
-    fn respawn(&self, instance: usize) -> Result<(web_sys::MessagePort, Rc<WorkerHandle>), String> {
+    fn respawn(
+        &self,
+        instance: usize,
+        registry_steps: Option<&[WebWorkerRegistryStep]>,
+    ) -> Result<(web_sys::MessagePort, Rc<WorkerHandle>), String> {
         let worker = Rc::new(WorkerHandle(start_one(&self.spawn)?));
-        let port = port_to(&worker.0)?;
+        let port = port_to(&worker.0, registry_steps)?;
         let old = {
             let mut workers = self.workers.lock();
             workers.get_mut(instance).map(|slot| std::mem::replace(slot, Rc::clone(&worker)))
@@ -220,10 +352,13 @@ thread_local! {
 /// `spawn`, none start, and each map side loads its tiles on the instance's
 /// thread. Reconfiguring retires any active pool; its workers keep serving
 /// already-connected maps and terminate once those maps disconnect. Each Web
-/// Worker gets a message `{module, port}` for each map side that connects:
-/// `module` the instance's `WebAssembly.Module`, which it instantiates with
-/// the first, and `port` to serve with the module's `mlnWebServeTileWorker`
-/// export, which calls [`tile_worker::serve`](super::tile_worker::serve).
+/// Worker gets a message `{module, port}` (or `{module, port, plugins}` when
+/// the runtime has [`WebWorkerPlugin`]s, each `{module, config}` with the
+/// plugin's `WebAssembly.Module` and `Uint8Array` configuration bytes) for
+/// each map side that connects: `module` the instance's `WebAssembly.Module`,
+/// which it instantiates with the first, and `port` to serve with the
+/// module's `mlnWebServeTileWorker` export, which calls
+/// [`tile_worker::serve`](super::tile_worker::serve).
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebConfigureTileWorkers)]
 pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
     let retired = with_pool(|pool| {
@@ -264,12 +399,38 @@ fn start_one(spawn: &js_sys::Function) -> Result<JsValue, String> {
     spawn.call0(&JsValue::NULL).map_err(|error| format!("spawn() threw {error:?}"))
 }
 
+/// Converts `steps` into the JS array of `{kind: "builtins"}` /
+/// `{kind: "plugin", module, config}` descriptors sent to a tile worker.
+fn registry_steps_array(steps: &[WebWorkerRegistryStep]) -> js_sys::Array {
+    steps
+        .iter()
+        .map(|step| {
+            let entry = js_sys::Object::new();
+            match step {
+                WebWorkerRegistryStep::Builtins => {
+                    let _ = js_sys::Reflect::set(&entry, &JsValue::from_str("kind"), &JsValue::from_str("builtins"));
+                }
+                WebWorkerRegistryStep::Plugin(plugin) => {
+                    let _ = js_sys::Reflect::set(&entry, &JsValue::from_str("kind"), &JsValue::from_str("plugin"));
+                    let _ = js_sys::Reflect::set(&entry, &JsValue::from_str("module"), &plugin.module);
+                    let config = js_sys::Uint8Array::from(plugin.config.as_slice());
+                    let _ = js_sys::Reflect::set(&entry, &JsValue::from_str("config"), &config);
+                }
+            }
+            JsValue::from(entry)
+        })
+        .collect()
+}
+
 /// A port to `worker` for a new map side.
-fn port_to(worker: &JsValue) -> Result<web_sys::MessagePort, String> {
+fn port_to(worker: &JsValue, registry_steps: Option<&[WebWorkerRegistryStep]>) -> Result<web_sys::MessagePort, String> {
     let channel = web_sys::MessageChannel::new().map_err(|error| format!("{error:?}"))?;
     let message = js_sys::Object::new();
     let _ = js_sys::Reflect::set(&message, &JsValue::from_str("module"), &wasm_bindgen::module());
     let _ = js_sys::Reflect::set(&message, &JsValue::from_str("port"), &channel.port2());
+    if let Some(steps) = registry_steps {
+        let _ = js_sys::Reflect::set(&message, &JsValue::from_str("registrySteps"), &registry_steps_array(steps));
+    }
     let post: js_sys::Function = js_sys::Reflect::get(worker, &JsValue::from_str("postMessage"))
         .map_err(|error| format!("{error:?}"))?
         .unchecked_into();
@@ -282,6 +443,7 @@ fn port_to(worker: &JsValue) -> Result<web_sys::MessagePort, String> {
 /// generation on the first connection after [`configure`].
 pub(crate) fn connect_workers(
     registry: Arc<Registry>,
+    registry_steps: Option<Rc<[WebWorkerRegistryStep]>>,
     on_fatal: impl Fn(usize, JsValue) + 'static,
     on_respawn_error: impl Fn(usize, String) + 'static,
 ) -> Result<RemoteWorkers, String> {
@@ -292,15 +454,16 @@ pub(crate) fn connect_workers(
         None => (Rc::new(start(count, spawn)?), true),
     };
     let workers = group.workers.lock().clone();
+    let steps_slice = registry_steps.as_deref();
     let ports = workers
         .into_iter()
-        .map(|worker| Ok((port_to(&worker.0)?, Some(worker))))
+        .map(|worker| Ok((port_to(&worker.0, steps_slice)?, Some(worker))))
         .collect::<Result<Vec<_>, String>>()?;
     if created {
         let replaced = with_pool(|pool| pool.workers.replace(Rc::clone(&group)));
         drop(replaced);
     }
-    let respawn = move |instance: usize| match group.respawn(instance) {
+    let respawn = move |instance: usize| match group.respawn(instance, registry_steps.as_deref()) {
         Ok((port, worker)) => Some((port, Some(worker))),
         Err(error) => {
             on_respawn_error(instance, error);

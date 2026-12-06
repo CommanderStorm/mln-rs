@@ -19,9 +19,10 @@
 //!   host's dispatcher (`ffi/c/src/web.rs`): the host can't put its own
 //!   functions in the module's function table.
 //!
-//! It also generates `ffi/plugin-c/src/sys/generated.rs`: bindgen's output for
-//! `registry.h`, `plugin_layer.h` and `plugin_source.h`, with the types they
-//! use from other headers.
+//! Only `maplibre_native_c.h` and `include/maplibre_native_c/**/*.h` are
+//! scanned; the standalone plugin ABI header `include/maplibre_plugin_abi.h`
+//! is intentionally excluded so host stubs, signatures, and trampolines never
+//! bind plugin internals.
 //!
 //! A function counts as defined when a `#[unsafe(no_mangle)]` function of its
 //! name is in a file under `ffi/c/src` outside `generated/`, at the
@@ -91,12 +92,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         "use super::types::*;\nuse wasm_bindgen::JsValue;\n\nuse crate::web::dispatch;\n\n",
         trampolines,
     )?;
-    let plugin_items = bindgen_items(
-        &include_dir,
-        &headers,
-        r"maplibre_native_c[/\\](base|registry|plugin_layer|plugin_source|plugin_expression|plugin_projection)\.h",
-    )?;
-    write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     println!(
         "{function_count} functions from {} headers: {} defined, {stub_count} stubs",
         headers.len(),
@@ -133,7 +128,7 @@ fn headers(include_dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
 fn bind(include_dir: &Path, headers: &[String]) -> Result<(Vec<Item>, Vec<Signature>), Box<dyn Error>> {
     let mut types = Vec::new();
     let mut functions = Vec::new();
-    for item in bindgen_items(include_dir, headers, ".*")? {
+    for item in bindgen_items(include_dir, headers, r"(maplibre_native_c\.h|maplibre_native_c[/\\].*\.h)")? {
         match item {
             Item::ForeignMod(foreign) => {
                 for foreign_item in foreign.items {
@@ -656,5 +651,18 @@ mod tests {
         assert!(generated.contains("pub const KNOWN_OPT_FIELDS: mln_opt_fields = MLN_OPT_A | MLN_OPT_B;"));
         assert!(generated.contains("pub const KNOWN_WIDE_FLAGS: mln_wide_flags = MLN_WIDE_A;"));
         assert!(!generated.contains("PLAIN"));
+    }
+
+    #[test]
+    fn scans_only_host_headers_excluding_plugin_abi() {
+        let include_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ffi/c/include");
+        let found = headers(&include_dir).unwrap();
+        assert!(found.iter().any(|h| h == "maplibre_native_c.h"));
+        assert!(found.iter().any(|h| h == "maplibre_native_c/registry.h"));
+        assert!(found.iter().any(|h| h == "maplibre_native_c/plugin_source.h"));
+        assert!(!found.iter().any(|h| h.contains("maplibre_plugin_abi.h")));
+        assert!(!found.iter().any(|h| h.contains("plugin_layer.h")));
+        assert!(!found.iter().any(|h| h.contains("plugin_expression.h")));
+        assert!(!found.iter().any(|h| h.contains("plugin_projection.h")));
     }
 }

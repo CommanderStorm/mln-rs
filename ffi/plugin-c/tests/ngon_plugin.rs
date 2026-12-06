@@ -7,8 +7,8 @@ mod common;
 
 use std::path::Path;
 
+use common::RegistryBuilder;
 use mln_ngon::NgonPlugin;
-use mln_plugin_c::RegistryBuilder;
 
 fn run_ngon_render_suite(tile_worker_codec: usize) {
     let mut builder = RegistryBuilder::new().expect("registry builder");

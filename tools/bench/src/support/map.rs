@@ -229,8 +229,17 @@ impl HeadlessMap {
     /// `file_source`, with a render session on the frontend's device. Make
     /// `file_source` run on [`Frontend::pool`].
     pub(crate) fn new(frontend: Frontend, mode: MapMode, file_source: Arc<dyn FileSource>) -> HeadlessMap {
-        let runtime = mln_runtime::bench::runtime(mln_builtins::registry(), frontend.pool.clone(), file_source)
-            .expect("a runtime");
+        Self::with_registry(frontend, mode, file_source, mln_builtins::registry())
+    }
+
+    /// Like [`new`](Self::new), but with a custom [`mln_engine::Registry`].
+    pub(crate) fn with_registry(
+        frontend: Frontend,
+        mode: MapMode,
+        file_source: Arc<dyn FileSource>,
+        registry: Arc<mln_engine::Registry>,
+    ) -> HeadlessMap {
+        let runtime = mln_runtime::bench::runtime(registry, frontend.pool.clone(), file_source).expect("a runtime");
         let failure = Arc::new(Mutex::new(None));
         let failed = Arc::clone(&failure);
         drop(runtime.set_event_handler(move |events| {
@@ -298,10 +307,23 @@ impl HeadlessMap {
         style: &str,
         camera: &CameraOptions,
     ) -> HeadlessMap {
+        Self::open_with_registry(bench, fixtures, size, mode, style, camera, mln_builtins::registry())
+    }
+
+    /// Like [`open`](Self::open), using a custom [`mln_engine::Registry`].
+    pub(crate) fn open_with_registry(
+        bench: &mut Bench,
+        fixtures: &Fixtures,
+        size: Size,
+        mode: MapMode,
+        style: &str,
+        camera: &CameraOptions,
+        registry: Arc<mln_engine::Registry>,
+    ) -> HeadlessMap {
         let frontend = Frontend::new(size);
         bench.gpu = Some(frontend.gpu());
         let file_source = fixtures.file_source(frontend.pool());
-        let mut map = HeadlessMap::new(frontend, mode, file_source);
+        let mut map = HeadlessMap::with_registry(frontend, mode, file_source, registry);
         map.jump(camera);
         map.load_style_json(style);
         map

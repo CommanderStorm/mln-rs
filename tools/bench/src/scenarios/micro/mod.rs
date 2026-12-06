@@ -7,6 +7,7 @@ pub(crate) mod expression;
 pub(crate) mod feature_state;
 pub(crate) mod geojson;
 pub(crate) mod layout;
+pub(crate) mod plugin;
 pub(crate) mod queue;
 pub(crate) mod style;
 pub(crate) mod symbols;

@@ -82,7 +82,7 @@ pub fn refresh_paint_attributes(
 /// units for a vertex of a tile.
 pub const POS: Attribute = Attribute::new("pos", AttributeDataType::Short2);
 
-pub use crate::draw::after_gpu::{AfterGpu, GpuEnd};
+pub use crate::draw::after_gpu::{AfterGpu, GpuEnd, SendAfterGpu};
 pub use crate::draw::draws::{Depth, Draw, Draws, Group, LayerFrame, LendAt, Lent};
 pub use crate::draw::objects::{Mesh, MeshDesc, Textures};
 pub use crate::draw::range::DrawRange;

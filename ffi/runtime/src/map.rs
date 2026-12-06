@@ -880,6 +880,13 @@ impl Map {
         &self.shared.runtime.registry
     }
 
+    /// The standalone WebAssembly plugins forwarded to the map's tile worker
+    /// Web Workers.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn web_plugins(&self) -> crate::web::tile_workers::WebPluginsHandle {
+        self.shared.runtime.web_plugins.clone()
+    }
+
     /// Reserves the map for the session `id`.
     pub(crate) fn claim_session(&self, id: SessionId, session: Weak<SessionShared>) -> Result<(), Error> {
         let mut claim = self.shared.session.lock();

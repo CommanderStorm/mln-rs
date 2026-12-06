@@ -39,32 +39,44 @@ owns each value, how long it lives, whether it can be null, and how each
 function runs. maplibre-native-ffi's generator uses them to write safe wrappers
 in each binding.
 
-Declarations that expose low-level renderer or plugin internals (such as
-`plugin_layer.h`, `plugin_projection.h`, and the registration/evaluation API of
-`plugin_expression.h`) carry `MLN_BINDING("native_only=true")`: native language
-bindings (C, C++, Rust, Zig, Swift) bind them, while managed language bindings
-skip them. Synchronous engine callbacks in these headers also carry
-`synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`).
+`maplibre_native_c.h` defines the host API and is bindable by both native and
+managed languages. Declarations that take raw native function pointers
+(`mln_plugin_host`, `mln_plugin_entry_fn`, `mln_plugin_entry_point_module`, and
+the `entry_point` union variant in `registry.h`) carry
+`MLN_BINDING("native_only=true")`: native language bindings (C, C++, Rust, Zig,
+Swift) bind them, while managed language bindings skip them. Synchronous engine
+callbacks also carry `synchronous=true`.
+
+`maplibre_plugin_abi.h` defines the standalone memory-isolated Plugin ABI for
+authoring native and WebAssembly plugins; it is not included by
+`maplibre_native_c.h`, so host binding generators skip it.
 
 ### WebAssembly plugins
 
-In the browser (`wasm32-unknown-unknown`), compiled Rust/C/Zig plugins link
-statically into the app's `.wasm` module (or register directly via `mln_plugin`
-against `mln_engine::RegistryBuilder`), sharing one linear memory and function
-table with the renderer.
+In the browser (`wasm32-unknown-unknown`), compiled Rust/C/Zig plugins can
+either link statically into the app's `.wasm` module (registering against
+`mln_engine::RegistryBuilder`) or be compiled as standalone
+`wasm32-unknown-unknown` `.wasm` modules and loaded into the prebuilt `c-web`
+package via `mln_registry_builder_load_plugin()` with
+`MLN_PLUGIN_MODULE_KIND_WEB_MODULE`.
 
 For the prebuilt `c-web` `.wasm` package:
 
 - `registry.h` and `plugin_source.h` are bindable by managed web hosts (JS/TS,
   Kotlin/JS, Kotlin/WasmJs) via `mlnWebUpcallPointer` and
   `mlnWebSetUpcallDispatcher`; plugin sources run on the map thread and need no
-  custom tile worker setup.
-- `plugin_layer.h` callback trampolines are kept in `trampolines.rs`, and
-  `mlnWebServeTileWorker(port, registry)` accepts a custom `mln_registry`
-  handle, so JavaScript hosts or external two-memory JS bridges can register
-  custom layers (including `GEOMETRY_TILES` in custom tile workers and WebGL2
-  `Draws::lend`) against the prebuilt `.wasm`. WebGPU `Draws::lend` is not
-  emitted yet (`maplibre/mln-rs#263`).
+  tile worker setup.
+- `plugin_bridge.js` provides the two-memory bridge (`createPluginBridge` /
+  `loadWebPlugin`, installed via `mlnWebSetPluginBridge`) that instantiates each
+  `WebAssembly.Module` plugin in its own linear memory and routes host/guest RPC
+  calls across the boundary.
+- `tile_worker.js` automatically receives loaded `WebAssembly.Module` plugins
+  and their config bytes from the runtime, instantiates them in each tile Web
+  Worker, and builds the worker's `mln_registry` without requiring a custom
+  worker script.
+- WebGL2 `Draws::lend` is supported for in-module (`ENTRY_POINT`) plugins;
+  standalone WebAssembly (`WEB_MODULE`) plugins and WebGPU
+  (`maplibre/mln-rs#263`) do not support `Draws::lend`.
 
 ### Naming
 

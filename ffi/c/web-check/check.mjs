@@ -9,10 +9,10 @@
 // page or a worker logs an error.
 //
 // Usage: node ffi/c/web-check/check.mjs <package dir> <backend>
-// [--chromium <path>]. Node 24 with no packages. The default Chromium is the
-// build that examples/web's playwright-core pins (`pnpm -C examples/web exec
-// playwright-core install --no-shell chromium`): keep chromium-1228 below in
-// step with it.
+// [<test-plugin.wasm>] [--chromium <path>]. Node 24 with no packages. The
+// default Chromium is the build that examples/web's playwright-core pins
+// (`pnpm -C examples/web exec playwright-core install --no-shell chromium`):
+// keep chromium-1228 below in step with it.
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -47,9 +47,11 @@ const { values: options, positionals } = parseArgs({
     },
   },
 });
-const [pkg, backend] = positionals;
+const [pkg, backend, testPluginWasm] = positionals;
 if (!pkg || !backend)
-  throw new Error("usage: check.mjs <package dir> <backend>");
+  throw new Error(
+    "usage: check.mjs <package dir> <backend> [test-plugin.wasm]",
+  );
 const here = path.dirname(new URL(import.meta.url).pathname);
 
 const types = {
@@ -59,9 +61,17 @@ const types = {
 };
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://localhost");
-  const file = url.pathname.startsWith("/pkg/")
-    ? path.join(pkg, url.pathname.slice("/pkg/".length))
-    : path.join(here, url.pathname.slice(1) || "index.html");
+  const file =
+    url.pathname === "/test-plugin.wasm"
+      ? testPluginWasm
+      : url.pathname.startsWith("/pkg/")
+        ? path.join(pkg, url.pathname.slice("/pkg/".length))
+        : path.join(here, url.pathname.slice(1) || "index.html");
+  if (!file) {
+    response.writeHead(404);
+    response.end();
+    return;
+  }
   try {
     const body = await readFile(file);
     response.writeHead(200, {

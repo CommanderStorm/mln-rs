@@ -1,15 +1,16 @@
-# C Plugin ABI host adapter for `mln_plugin` (`registry.h`, `plugin_layer.h`,
-# `plugin_source.h`, `plugin_expression.h`, `plugin_projection.h`).
+# Memory-isolated Plugin ABI guest SDK for `mln_plugin`.
 #
 # Normal dependencies intentionally exclude `mln_engine`, `mln_style`,
-# `mln_gfx`, and `mln_c`: plugins compiled against `mln_plugin` + `mln_plugin_c`
-# talk to the renderer solely through `libmaplibre_native_c`'s C ABI symbols.
+# `mln_gfx`, and `mln_c`, and the library has zero link-time imports from
+# `libmaplibre_native_c`: plugins compiled as native shared libraries
+# (`.so`/`.dylib`/`.dll`) or standalone `wasm32-unknown-unknown` `.wasm`
+# modules link cleanly without linking the host renderer.
 [package]
 name = "mln-rs-plugin-c"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "C Plugin ABI host bindings for mln-rs-plugin"
+description = "Memory-isolated Plugin ABI guest SDK for mln-rs-plugin"
 license.workspace = true
 repository.workspace = true
 include.workspace = true
@@ -18,10 +19,18 @@ publish = false
 [lib]
 name = "mln_plugin_c"
 
+[[example]]
+name = "dynamic_test_plugin"
+path = "examples/dynamic_test_plugin.rs"
+crate-type = ["cdylib"]
+
 [dependencies]
 mln_plugin.workspace = true
+mln_plugin_abi.workspace = true
+mln_wire.workspace = true
+serde_json.workspace = true
 
-[dev-dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 approx.workspace = true
 bytemuck.workspace = true
 maplibre_native_c = { package = "mln-rs-c", path = "../c" }
@@ -34,7 +43,6 @@ mln_projections.workspace = true
 mln_style.workspace = true
 parking_lot.workspace = true
 render_test.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

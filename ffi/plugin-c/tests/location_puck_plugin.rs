@@ -9,14 +9,12 @@ mod common;
 
 use std::path::Path;
 
+use common::{Registry, RegistryBuilder};
 use mln_location_puck::LocationPuckPlugin;
-use mln_plugin_c::{Registry, RegistryBuilder};
 
 fn build_puck_registry() -> Registry {
     let mut builder = RegistryBuilder::new().expect("registry builder");
-    // Register style-spec built-ins without the bundled `org.maplibre.location-puck`
-    // so this suite validates `LocationPuckPlugin` over the C Plugin ABI.
-    maplibre_native_c::register_style_spec_builtins(builder.raw()).expect("register style-spec builtins");
+    builder.register_builtins().expect("register style-spec builtins");
     builder.register_layer(LocationPuckPlugin::new()).expect("register location-puck plugin");
     builder.build().expect("build registry")
 }

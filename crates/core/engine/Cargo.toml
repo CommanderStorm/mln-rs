@@ -80,7 +80,12 @@ tracing.workspace = true
 mln_gfx.workspace = true
 mln_plugin.workspace = true
 mln_style.workspace = true
-mln_wire = { workspace = true, features = ["geo-types", "glam", "parking_lot"] }
+mln_wire = { workspace = true, features = [
+  "geo-types",
+  "glam",
+  "js",
+  "parking_lot",
+] }
 mlt-core.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true

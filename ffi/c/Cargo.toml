@@ -37,9 +37,11 @@ glam.workspace = true
 tracing.workspace = true
 tracing-log.workspace = true
 mln_gfx.workspace = true
-# The built-in registrations and bundled layer plugins.
+# The MapLibre Style Spec built-ins.
 mln_builtins.workspace = true
-mln_location_puck.workspace = true
+# The memory-isolated Plugin ABI protocol shared with plugin crates.
+mln_plugin_abi.workspace = true
+mln_wire.workspace = true
 # The plugin layer and source types, and the engine types that the C API names.
 mln_engine.workspace = true
 # The runtime that the C API's maps and render sessions run on.
@@ -79,9 +81,11 @@ mln_d3d12 = { workspace = true, optional = true }
 
 # A style's font faces, shaped in-process. The browser build leaves the
 # shaper to a module of its own (crates/core/engine/Cargo.toml). The C
-# runtime: its atexit, which marks the start of process exit.
+# runtime: its atexit, which marks the start of process exit. `libloading`
+# loads native shared-library plugins.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc.workspace = true
+libloading.workspace = true
 mln_engine = { workspace = true, features = ["font-face-shaper"] }
 mln_runtime = { workspace = true, features = ["sqlite-cache"] }
 

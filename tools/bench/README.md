@@ -124,6 +124,14 @@ its sizes are the ones it uses.
 | `micro/draw/raster/terrain`             | What does drawing a city's terrain tiles as raster images cost?                                                                                         |
 | `micro/draw/hillshade/terrain`          | What does hillshading a city's hills cost?                                                                                                              |
 | `micro/draw/color-relief/terrain`       | What does tinting a city's hills by elevation cost?                                                                                                     |
+| `micro/plugin/expression/in-process`    | What does evaluating a plugin expression function over a dense tile's features cost in-process?                                                         |
+| `micro/plugin/expression/c-abi`         | What does evaluating a plugin expression function over a dense tile's features cost across the C Plugin ABI?                                            |
+| `micro/plugin/projection/in-process`    | What does converting a batch of coordinates through a plugin projection cost in-process?                                                                |
+| `micro/plugin/projection/c-abi`         | What does converting a batch of coordinates through a plugin projection cost across the C Plugin ABI?                                                   |
+| `micro/plugin/layout/in-process`        | What does laying out a dense tile's points in a plugin layer cost in-process?                                                                           |
+| `micro/plugin/layout/c-abi`             | What does laying out a dense tile's points in a plugin layer cost across the C Plugin ABI?                                                              |
+| `micro/plugin/draw/in-process`          | What does drawing tiled and frame plugin layers over a city cost in-process?                                                                            |
+| `micro/plugin/draw/c-abi`               | What does drawing tiled and frame plugin layers over a city cost across the C Plugin ABI?                                                               |
 | `macro/load/street`                     | What does showing a city's streets from nothing take, until the first complete frame?                                                                   |
 | `macro/load/globe`                      | What does showing the whole world on the globe from nothing take, until the first complete frame?                                                       |
 | `macro/load/geojson-identity`           | What does showing a GeoJSON source of the world's countries in a registered projection from nothing take, until the first complete frame?               |

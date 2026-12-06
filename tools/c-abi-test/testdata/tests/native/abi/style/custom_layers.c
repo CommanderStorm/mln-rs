@@ -1,7 +1,9 @@
-// Plugin layers using Draws::lend and AfterGpu: their place in the style, the
-// order of their callbacks across a frame, and GPU teardown on removal or
-// session abandon.
+// Plugin layers using Draws::lend and AfterGpu over the memory-isolated Plugin
+// ABI (`maplibre_plugin_abi.h`): their place in the style, the order of their
+// callbacks across a frame, GPU teardown on removal or session abandon, and
+// plugin module loading (`ENTRY_POINT` and invalid modules).
 
+#include <maplibre_plugin_abi.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,7 @@ typedef struct call_log {
 // and the case reads what they wrote once a frame result or completion that
 // follows them arrives.
 typedef struct recording_host {
+  mln_plugin_host api;
   char name;
   call_log* log;
   atomic_int prerenders;
@@ -32,8 +35,19 @@ typedef struct recording_host {
 } recording_host;
 
 typedef struct recording_instance {
-  mln_plugin_after_gpu* after_gpu;
+  uint64_t after_gpu;
 } recording_instance;
+
+static mln_status capture_u64_reply(
+  void* context, mln_buffer_view reply, mln_buffer_view payload
+) {
+  (void)payload;
+  if (reply.size != sizeof(uint64_t) || reply.data == NULL) {
+    return MLN_STATUS_INVALID_ARGUMENT;
+  }
+  memcpy(context, reply.data, sizeof(uint64_t));
+  return MLN_STATUS_OK;
+}
 
 static void record(recording_host* host, char kind) {
   if (host->log == NULL) return;
@@ -45,7 +59,22 @@ static void record(recording_host* host, char kind) {
   }
 }
 
-static void on_gpu_end(void* user_data, mln_plugin_gpu_end end) {
+static mln_status on_gpu_end_invoke(
+  void* user_data, uint32_t opcode, uint64_t handle, mln_buffer_view request,
+  mln_buffer_view payload, const mln_plugin_reply_writer* out_reply,
+  mln_diagnostic* out_diagnostic
+) {
+  (void)handle;
+  (void)payload;
+  (void)out_reply;
+  (void)out_diagnostic;
+  if (opcode != MLN_PLUGIN_GUEST_OP_GPU_END) {
+    return MLN_STATUS_UNSUPPORTED;
+  }
+  TEST_ASSERT_EQUAL_size_t(sizeof(mln_plugin_gpu_end), request.size);
+  TEST_ASSERT_NOT_NULL(request.data);
+  mln_plugin_gpu_end end = 0;
+  memcpy(&end, request.data, sizeof(end));
   recording_host* host = user_data;
   if (end == MLN_PLUGIN_GPU_END_COMPLETED) {
     record(host, 'D');
@@ -54,6 +83,7 @@ static void on_gpu_end(void* user_data, mln_plugin_gpu_end end) {
     record(host, 'L');
     atomic_fetch_add(&host->context_losses, 1);
   }
+  return MLN_STATUS_OK;
 }
 
 static void on_release(void* user_data) {
@@ -61,84 +91,206 @@ static void on_release(void* user_data) {
   atomic_fetch_add(&host->releases, 1);
 }
 
-static mln_status on_create_instance(
-  void* user_data, const mln_plugin_evaluated_layer* layer, void** out_instance
+static mln_status on_recording_layer_invoke(
+  void* plugin_data, uint32_t opcode, uint64_t handle, mln_buffer_view request,
+  mln_buffer_view payload, const mln_plugin_reply_writer* out_reply,
+  mln_diagnostic* out_diagnostic
 ) {
-  (void)user_data;
-  (void)layer;
-  recording_instance* instance = calloc(1, sizeof(recording_instance));
-  TEST_ASSERT_NOT_NULL(instance);
-  *out_instance = instance;
+  (void)payload;
+  (void)out_diagnostic;
+  recording_host* host = plugin_data;
+
+  switch (opcode) {
+    case MLN_PLUGIN_GUEST_OP_LAYER_CREATE_INSTANCE: {
+      recording_instance* instance = calloc(1, sizeof(recording_instance));
+      TEST_ASSERT_NOT_NULL(instance);
+      const uint64_t instance_handle = (uint64_t)(uintptr_t)instance;
+      if (out_reply != NULL && out_reply->write != NULL) {
+        return out_reply->write(
+          out_reply->context,
+          (mln_buffer_view){
+            .data = (const char*)&instance_handle,
+            .size = sizeof(instance_handle),
+          },
+          (mln_buffer_view){0}
+        );
+      }
+      return MLN_STATUS_OK;
+    }
+
+    case MLN_PLUGIN_GUEST_OP_LAYER_DESTROY_INSTANCE: {
+      recording_instance* instance = (recording_instance*)(uintptr_t)handle;
+      if (instance == NULL) return MLN_STATUS_OK;
+      if (instance->after_gpu != 0) {
+        const uint64_t callback_id = 1;
+        const mln_plugin_registration_callbacks callbacks = {
+          .size = sizeof(mln_plugin_registration_callbacks),
+          .flags = 0,
+          .invoke = on_gpu_end_invoke,
+          .user_data = host,
+          .release_user_data = on_release,
+        };
+        MLN_TEST_OK(host->api.call(
+          host->api.context, MLN_PLUGIN_HOST_OP_AFTER_GPU_PUSH,
+          instance->after_gpu,
+          (mln_buffer_view){
+            .data = (const char*)&callback_id,
+            .size = sizeof(callback_id),
+          },
+          (mln_buffer_view){
+            .data = (const char*)&callbacks,
+            .size = sizeof(callbacks),
+          },
+          NULL, NULL
+        ));
+        MLN_TEST_OK(host->api.call(
+          host->api.context, MLN_PLUGIN_HOST_OP_AFTER_GPU_RELEASE,
+          instance->after_gpu, (mln_buffer_view){0}, (mln_buffer_view){0}, NULL,
+          NULL
+        ));
+      }
+      free(instance);
+      return MLN_STATUS_OK;
+    }
+
+    case MLN_PLUGIN_GUEST_OP_LAYER_EVALUATE: {
+      const mln_plugin_evaluation_result result = {
+        .size = sizeof(mln_plugin_evaluation_result),
+        .passes = MLN_PLUGIN_RENDER_PASS_TRANSLUCENT,
+      };
+      if (out_reply != NULL && out_reply->write != NULL) {
+        return out_reply->write(
+          out_reply->context,
+          (mln_buffer_view){
+            .data = (const char*)&result,
+            .size = sizeof(result),
+          },
+          (mln_buffer_view){0}
+        );
+      }
+      return MLN_STATUS_OK;
+    }
+
+    case MLN_PLUGIN_GUEST_OP_LAYER_PREPARE: {
+      TEST_ASSERT_GREATER_OR_EQUAL_size_t(
+        sizeof(mln_plugin_layer_prepare_req), request.size
+      );
+      TEST_ASSERT_NOT_NULL(request.data);
+      mln_plugin_layer_prepare_req req = {0};
+      memcpy(&req, request.data, sizeof(req));
+      const mln_plugin_lend_at before_passes = MLN_PLUGIN_LEND_AT_BEFORE_PASSES;
+      const mln_plugin_lend_at pass = MLN_PLUGIN_LEND_AT_PASS;
+      MLN_TEST_OK(host->api.call(
+        host->api.context, MLN_PLUGIN_HOST_OP_DRAWS_LEND, req.draws,
+        (mln_buffer_view){
+          .data = (const char*)&before_passes,
+          .size = sizeof(before_passes),
+        },
+        (mln_buffer_view){0}, NULL, NULL
+      ));
+      MLN_TEST_OK(host->api.call(
+        host->api.context, MLN_PLUGIN_HOST_OP_DRAWS_LEND, req.draws,
+        (mln_buffer_view){
+          .data = (const char*)&pass,
+          .size = sizeof(pass),
+        },
+        (mln_buffer_view){0}, NULL, NULL
+      ));
+      return MLN_STATUS_OK;
+    }
+
+    case MLN_PLUGIN_GUEST_OP_LAYER_LEND: {
+      TEST_ASSERT_GREATER_OR_EQUAL_size_t(
+        sizeof(mln_plugin_lend_parameters), request.size
+      );
+      TEST_ASSERT_NOT_NULL(request.data);
+      mln_plugin_lend_parameters parameters = {0};
+      memcpy(&parameters, request.data, sizeof(parameters));
+      recording_instance* instance = (recording_instance*)(uintptr_t)handle;
+      TEST_ASSERT_NOT_NULL(instance);
+      TEST_ASSERT_NOT_EQUAL_UINT64(0, parameters.after_gpu);
+      if (instance->after_gpu == 0) {
+        uint64_t cloned = 0;
+        const mln_plugin_reply_writer writer = {
+          .context = &cloned,
+          .write = capture_u64_reply,
+        };
+        MLN_TEST_OK(host->api.call(
+          host->api.context, MLN_PLUGIN_HOST_OP_AFTER_GPU_CLONE,
+          parameters.after_gpu, (mln_buffer_view){0}, (mln_buffer_view){0},
+          &writer, NULL
+        ));
+        TEST_ASSERT_NOT_EQUAL_UINT64(0, cloned);
+        instance->after_gpu = cloned;
+      }
+      if (parameters.at == MLN_PLUGIN_LEND_AT_BEFORE_PASSES) {
+        record(host, 'P');
+        atomic_fetch_add(&host->prerenders, 1);
+      } else if (parameters.at == MLN_PLUGIN_LEND_AT_PASS) {
+        host->render = parameters;
+        record(host, 'R');
+        atomic_fetch_add(&host->renders, 1);
+      }
+      return MLN_STATUS_OK;
+    }
+
+    default:
+      return MLN_STATUS_UNSUPPORTED;
+  }
+}
+
+typedef struct recording_plugin_args {
+  recording_host* host_a;
+  recording_host* host_b;
+} recording_plugin_args;
+
+static mln_status register_recording_layer(
+  const mln_plugin_host* host, const char* desc_json, recording_host* rec,
+  mln_diagnostic* out_diagnostic
+) {
+  rec->api = *host;
+  const mln_plugin_registration_callbacks callbacks = {
+    .size = sizeof(mln_plugin_registration_callbacks),
+    .flags = 0,
+    .invoke = on_recording_layer_invoke,
+    .user_data = rec,
+    .release_user_data = NULL,
+  };
+  return host->call(
+    host->context, MLN_PLUGIN_HOST_OP_REGISTER_LAYER, 0,
+    mln_buffer_view_from_cstr(desc_json),
+    (mln_buffer_view){
+      .data = (const char*)&callbacks,
+      .size = sizeof(callbacks),
+    },
+    NULL, out_diagnostic
+  );
+}
+
+static mln_status recording_plugin_entry(
+  const mln_plugin_host* host, void* user_data, mln_buffer_view config,
+  mln_diagnostic* out_diagnostic
+) {
+  (void)config;
+  TEST_ASSERT_NOT_NULL(host);
+  TEST_ASSERT_EQUAL_UINT32(MLN_PLUGIN_ABI_VERSION, host->abi_version);
+  recording_plugin_args* args = user_data;
+  if (args->host_a != NULL) {
+    const mln_status status = register_recording_layer(
+      host, "{\"name\":\"test.lend-a\",\"input\":\"frame\"}", args->host_a,
+      out_diagnostic
+    );
+    if (status != MLN_STATUS_OK) return status;
+  }
+  if (args->host_b != NULL) {
+    const mln_status status = register_recording_layer(
+      host, "{\"name\":\"test.lend-b\",\"input\":\"frame\"}", args->host_b,
+      out_diagnostic
+    );
+    if (status != MLN_STATUS_OK) return status;
+  }
   return MLN_STATUS_OK;
 }
-
-static void on_destroy_instance(void* user_data, void* raw_instance) {
-  recording_instance* instance = raw_instance;
-  if (instance == NULL) return;
-  if (instance->after_gpu != NULL) {
-    const mln_plugin_gpu_end_handler handler = {
-      .size = sizeof(mln_plugin_gpu_end_handler),
-      .callback = on_gpu_end,
-      .user_data = user_data,
-      .release_user_data = on_release,
-    };
-    MLN_TEST_OK(mln_plugin_after_gpu_push(instance->after_gpu, &handler));
-    mln_plugin_after_gpu_release(instance->after_gpu);
-  }
-  free(instance);
-}
-
-static void on_evaluate(
-  void* user_data, void* instance, const mln_plugin_evaluate_cx* cx,
-  mln_plugin_evaluation_result* out_result
-) {
-  (void)user_data;
-  (void)instance;
-  (void)cx;
-  out_result->passes = MLN_PLUGIN_RENDER_PASS_TRANSLUCENT;
-}
-
-static void on_prepare(
-  void* user_data, void* instance, mln_plugin_prepare_cx* cx,
-  mln_plugin_draws* draws
-) {
-  (void)user_data;
-  (void)instance;
-  (void)cx;
-  MLN_TEST_OK(mln_plugin_draws_lend(draws, MLN_PLUGIN_LEND_AT_BEFORE_PASSES));
-  MLN_TEST_OK(mln_plugin_draws_lend(draws, MLN_PLUGIN_LEND_AT_PASS));
-}
-
-static void on_lend(
-  void* user_data, void* raw_instance,
-  const mln_plugin_lend_parameters* parameters
-) {
-  recording_host* host = user_data;
-  recording_instance* instance = raw_instance;
-  TEST_ASSERT_NOT_NULL(parameters);
-  TEST_ASSERT_NOT_NULL(parameters->after_gpu);
-  if (instance->after_gpu == NULL) {
-    instance->after_gpu = mln_plugin_after_gpu_clone(parameters->after_gpu);
-    TEST_ASSERT_NOT_NULL(instance->after_gpu);
-  }
-  if (parameters->at == MLN_PLUGIN_LEND_AT_BEFORE_PASSES) {
-    record(host, 'P');
-    atomic_fetch_add(&host->prerenders, 1);
-  } else if (parameters->at == MLN_PLUGIN_LEND_AT_PASS) {
-    host->render = *parameters;
-    record(host, 'R');
-    atomic_fetch_add(&host->renders, 1);
-  }
-}
-
-static const mln_plugin_layer_vtable recording_vtable = {
-  .size = sizeof(mln_plugin_layer_vtable),
-  .create_instance = on_create_instance,
-  .destroy_instance = on_destroy_instance,
-  .evaluate = on_evaluate,
-  .prepare = on_prepare,
-  .lend = on_lend,
-};
 
 static mln_runtime create_runtime_with_hosts(
   recording_host* host_a, recording_host* host_b
@@ -147,38 +299,26 @@ static mln_runtime create_runtime_with_hosts(
   mln_registry registry = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
   MLN_TEST_OK(mln_registry_builder_register_builtins(builder, NULL));
-  if (host_a != NULL) {
-    const mln_plugin_layer_type_desc desc = {
-      .size = sizeof(mln_plugin_layer_type_desc),
-      .name = MLN_BUFFER_LITERAL("test.lend-a"),
-      .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
-      .is_volume = false,
-      .tile_order = MLN_PLUGIN_TILE_ORDER_BY_ID,
-      .terrain_mode = MLN_PLUGIN_TERRAIN_FLAT,
-      .vtable = &recording_vtable,
-      .user_data = host_a,
-    };
-    MLN_TEST_OK(mln_registry_builder_register_layer_type(builder, &desc, NULL));
-  }
-  if (host_b != NULL) {
-    const mln_plugin_layer_type_desc desc = {
-      .size = sizeof(mln_plugin_layer_type_desc),
-      .name = MLN_BUFFER_LITERAL("test.lend-b"),
-      .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
-      .is_volume = false,
-      .tile_order = MLN_PLUGIN_TILE_ORDER_BY_ID,
-      .terrain_mode = MLN_PLUGIN_TERRAIN_FLAT,
-      .vtable = &recording_vtable,
-      .user_data = host_b,
-    };
-    MLN_TEST_OK(mln_registry_builder_register_layer_type(builder, &desc, NULL));
-  }
+  recording_plugin_args args = {.host_a = host_a, .host_b = host_b};
+  const mln_plugin_module module = {
+    .size = sizeof(mln_plugin_module),
+    .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
+    .data.entry_point = {
+      .entry = recording_plugin_entry,
+      .user_data = &args,
+    },
+  };
+  MLN_TEST_OK_MESSAGE(
+    mln_registry_builder_load_plugin(builder, &module, MLN_TEST_DIAGNOSTIC),
+    mln_test_last_error()
+  );
   MLN_TEST_OK(mln_registry_builder_build(builder, &registry, NULL));
   mln_registry_builder_release(builder);
-  mln_runtime runtime = mln_test_create_runtime_with_options((mln_runtime_options){
-    .size = sizeof(mln_runtime_options),
-    .registry = registry,
-  });
+  mln_runtime runtime =
+    mln_test_create_runtime_with_options((mln_runtime_options){
+      .size = sizeof(mln_runtime_options),
+      .registry = registry,
+    });
   mln_registry_release(registry);
   return runtime;
 }
@@ -199,7 +339,9 @@ static void add_plugin_layer(
   mln_map map, const char* id, const char* type_name, const char* before
 ) {
   char json[256];
-  snprintf(json, sizeof(json), "{\"id\":\"%s\",\"type\":\"%s\"}", id, type_name);
+  snprintf(
+    json, sizeof(json), "{\"id\":\"%s\",\"type\":\"%s\"}", id, type_name
+  );
   MLN_TEST_AWAIT_OK(mln_map_add_style_layer_json(
     map, mln_buffer_view_from_cstr(json),
     before == NULL ? (mln_buffer_view){0} : mln_buffer_view_from_cstr(before),
@@ -285,31 +427,167 @@ static void a_failed_add_reports_duplicate_and_missing_before(void) {
   mln_test_destroy_runtime(runtime);
 }
 
+static mln_status invalid_registration_entry(
+  const mln_plugin_host* host, void* user_data, mln_buffer_view config,
+  mln_diagnostic* out_diagnostic
+) {
+  (void)config;
+  atomic_int* releases = user_data;
+
+  // Missing registration callbacks payload -> INVALID_ARGUMENT.
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    host->call(
+      host->context, MLN_PLUGIN_HOST_OP_REGISTER_LAYER, 0,
+      MLN_BUFFER_LITERAL("{\"name\":\"test.bad-empty\",\"input\":\"frame\"}"),
+      (mln_buffer_view){0}, NULL, out_diagnostic
+    )
+  );
+
+  // Zero-sized registration callbacks -> INVALID_ARGUMENT.
+  mln_plugin_registration_callbacks callbacks = {
+    .size = 0,
+    .flags = 0,
+    .invoke = on_recording_layer_invoke,
+    .user_data = releases,
+    .release_user_data = on_release,
+  };
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    host->call(
+      host->context, MLN_PLUGIN_HOST_OP_REGISTER_LAYER, 0,
+      MLN_BUFFER_LITERAL("{\"name\":\"test.bad-size\",\"input\":\"frame\"}"),
+      (mln_buffer_view){
+        .data = (const char*)&callbacks,
+        .size = sizeof(callbacks),
+      },
+      NULL, out_diagnostic
+    )
+  );
+
+  // Null invoke callback -> INVALID_ARGUMENT.
+  callbacks.size = sizeof(mln_plugin_registration_callbacks);
+  callbacks.invoke = NULL;
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    host->call(
+      host->context, MLN_PLUGIN_HOST_OP_REGISTER_LAYER, 0,
+      MLN_BUFFER_LITERAL("{\"name\":\"test.bad-invoke\",\"input\":\"frame\"}"),
+      (mln_buffer_view){
+        .data = (const char*)&callbacks,
+        .size = sizeof(callbacks),
+      },
+      NULL, out_diagnostic
+    )
+  );
+
+  // Invalid layer descriptor JSON -> INVALID_ARGUMENT.
+  callbacks.invoke = on_recording_layer_invoke;
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    host->call(
+      host->context, MLN_PLUGIN_HOST_OP_REGISTER_LAYER, 0,
+      MLN_BUFFER_LITERAL("{\"name\":\"\",\"input\":\"frame\"}"),
+      (mln_buffer_view){
+        .data = (const char*)&callbacks,
+        .size = sizeof(callbacks),
+      },
+      NULL, out_diagnostic
+    )
+  );
+
+  return MLN_STATUS_OK;
+}
+
 static void a_rejected_registration_validates_descriptor(void) {
   mln_registry_builder builder = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_registry_builder_create(&builder, NULL));
 
-  mln_plugin_layer_type_desc desc = {
+  // Null plugin module pointer -> INVALID_ARGUMENT.
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_load_plugin(builder, NULL, MLN_TEST_DIAGNOSTIC)
+  );
+
+  // Zero-sized plugin module -> INVALID_ARGUMENT.
+  mln_plugin_module bad = {
     .size = 0,
-    .name = MLN_BUFFER_LITERAL("test.bad"),
-    .input = MLN_PLUGIN_LAYER_INPUT_FRAME,
-    .is_volume = false,
-    .vtable = &recording_vtable,
+    .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
+    .data.entry_point = {.entry = recording_plugin_entry},
   };
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_registry_builder_register_layer_type(
-      builder, &desc, MLN_TEST_DIAGNOSTIC
-    )
+    mln_registry_builder_load_plugin(builder, &bad, MLN_TEST_DIAGNOSTIC)
   );
-  desc.size = sizeof(mln_plugin_layer_type_desc);
-  desc.vtable = NULL;
+
+  // Unknown module kind -> INVALID_ARGUMENT.
+  bad.size = sizeof(mln_plugin_module);
+  bad.kind = (mln_plugin_module_kind)99;
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_registry_builder_register_layer_type(
-      builder, &desc, MLN_TEST_DIAGNOSTIC
-    )
+    mln_registry_builder_load_plugin(builder, &bad, MLN_TEST_DIAGNOSTIC)
   );
+
+  // ENTRY_POINT with null entry -> INVALID_ARGUMENT.
+  const mln_plugin_module null_entry = {
+    .size = sizeof(mln_plugin_module),
+    .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
+    .data.entry_point = {.entry = NULL},
+  };
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_load_plugin(builder, &null_entry, MLN_TEST_DIAGNOSTIC)
+  );
+
+  // LIBRARY_PATH with empty path -> INVALID_ARGUMENT; missing -> NOT_FOUND.
+  const mln_plugin_module empty_lib = {
+    .size = sizeof(mln_plugin_module),
+    .kind = MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH,
+    .data.library_path = {.path = MLN_BUFFER_LITERAL("")},
+  };
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_INVALID_ARGUMENT,
+    mln_registry_builder_load_plugin(builder, &empty_lib, MLN_TEST_DIAGNOSTIC)
+  );
+  const mln_plugin_module missing_lib = {
+    .size = sizeof(mln_plugin_module),
+    .kind = MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH,
+    .data.library_path = {
+      .path = MLN_BUFFER_LITERAL("/nonexistent/mln_test_missing_plugin.so")
+    },
+  };
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_NOT_FOUND,
+    mln_registry_builder_load_plugin(builder, &missing_lib, MLN_TEST_DIAGNOSTIC)
+  );
+
+  // WEB_MODULE on native -> UNSUPPORTED.
+  const mln_plugin_module web_mod = {
+    .size = sizeof(mln_plugin_module),
+    .kind = MLN_PLUGIN_MODULE_KIND_WEB_MODULE,
+    .data.web_module = {.module = 1},
+  };
+  TEST_ASSERT_EQUAL_INT(
+    MLN_STATUS_UNSUPPORTED,
+    mln_registry_builder_load_plugin(builder, &web_mod, MLN_TEST_DIAGNOSTIC)
+  );
+
+  // Invalid layer descriptor / callbacks inside entry point do not release
+  // caller user_data.
+  recording_host unused_host = {.name = 'x'};
+  const mln_plugin_module invalid_regs = {
+    .size = sizeof(mln_plugin_module),
+    .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
+    .data.entry_point = {
+      .entry = invalid_registration_entry,
+      .user_data = &unused_host,
+    },
+  };
+  MLN_TEST_OK(mln_registry_builder_load_plugin(
+    builder, &invalid_regs, MLN_TEST_DIAGNOSTIC
+  ));
+  TEST_ASSERT_EQUAL_INT(0, atomic_load(&unused_host.releases));
+
   mln_registry_builder_release(builder);
 }
 
@@ -370,15 +648,12 @@ static void render_gets_the_frame_and_the_layer_depth(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_PLUGIN_LEND_AT_PASS, render->at);
   TEST_ASSERT_TRUE(
     render->data.pass.backend >= MLN_RENDER_BACKEND_METAL &&
-    render->data.pass.backend <= MLN_RENDER_BACKEND_WEB_GPU
+    render->data.pass.backend <= MLN_RENDER_BACKEND_D3D12
   );
   TEST_ASSERT_EQUAL_UINT32(64, render->frame.width);
   TEST_ASSERT_EQUAL_UINT32(64, render->frame.height);
-  TEST_ASSERT_EQUAL_UINT32(64, render->frame.view.extent.width);
-  TEST_ASSERT_EQUAL_UINT32(64, render->frame.view.extent.height);
-  TEST_ASSERT_EQUAL_DOUBLE(1.0, render->frame.view.extent.scale_factor);
-  TEST_ASSERT_FALSE(render->frame.frame_projection.globe);
-  const double far_depth = render->frame.frame_projection.far_depth;
+  TEST_ASSERT_FALSE(render->frame.globe);
+  const double far_depth = render->frame.far_depth;
   TEST_ASSERT_TRUE(far_depth > 0.0 && far_depth < 1.0);
   TEST_ASSERT_TRUE(render->data.pass.layer_depth > far_depth);
   TEST_ASSERT_TRUE(render->data.pass.layer_depth <= 1.0);

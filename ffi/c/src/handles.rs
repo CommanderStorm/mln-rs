@@ -47,12 +47,11 @@ pub(crate) enum HandleKind {
     GestureRecognizer = 27,
     RegistryBuilder = 28,
     Registry = 29,
-    PluginProgram = 30,
     TileRequest = 31,
 }
 
 impl HandleKind {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 15] = [
         Self::Runtime,
         Self::Map,
         Self::MapProjection,
@@ -67,7 +66,6 @@ impl HandleKind {
         Self::GestureRecognizer,
         Self::RegistryBuilder,
         Self::Registry,
-        Self::PluginProgram,
         Self::TileRequest,
     ];
 
@@ -93,7 +91,6 @@ impl HandleKind {
             Self::GestureRecognizer => "mln_gesture_recognizer",
             Self::RegistryBuilder => "mln_registry_builder",
             Self::Registry => "mln_registry",
-            Self::PluginProgram => "mln_plugin_program",
             Self::TileRequest => "mln_tile_request",
         }
     }

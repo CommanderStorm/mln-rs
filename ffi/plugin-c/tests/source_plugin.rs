@@ -9,13 +9,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, ThreadId};
 
-use common::{CDeliveryQueue, CMapHost};
+use common::{CDeliveryQueue, CMapHost, RegistryBuilder};
 use mln_plugin::{
     CanonicalTileId, LatLng, LatLngBounds, SourcePlugin, SourceTypeOptions, Status, TileCancelInfo, TileFetchInfo,
     TileRequest, TileResponse, TileTimes,
 };
-use mln_plugin_c::RegistryBuilder;
-use mln_plugin_c::sys::MLN_STATUS_NATIVE_ERROR;
+use mln_plugin_c::abi::raw::STATUS_NATIVE_ERROR as MLN_STATUS_NATIVE_ERROR;
 
 const FULL_TILE_GEOJSON_TEMPLATE: &str = r#"{
   "type": "FeatureCollection",

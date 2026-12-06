@@ -123,6 +123,10 @@ pub(crate) struct RuntimeShared {
     /// declares font faces.
     pub(crate) font_face_engine: Arc<dyn FontFaceEngine>,
     pub(crate) registry: Arc<Registry>,
+    /// The standalone WebAssembly plugins forwarded to each tile worker Web
+    /// Worker that the runtime's maps connect to.
+    #[cfg(target_family = "wasm")]
+    pub(crate) web_plugins: crate::web::tile_workers::WebPluginsHandle,
     /// Where the runtime's background work runs: its maps', and their
     /// render sessions'.
     pub(crate) pool: Pool,
@@ -685,11 +689,32 @@ impl Runtime {
     /// Starts a runtime and its thread, whose maps parse their styles
     /// against `registry`, and whose renderers and tile workers use it. In
     /// the browser, the tile workers' Web Workers must serve with registries
-    /// filled by the same calls (`web::tile_worker::serve`).
+    /// filled by the same calls (`web::tile_worker::serve`), or use
+    /// `with_registry_and_web_worker_plan` (available on `wasm32`)
+    /// when `registry` was assembled from custom built-in and plugin steps.
     ///
     /// Fails as [`new`](Self::new) does.
     pub fn with_registry(options: &RuntimeOptions, registry: Arc<Registry>) -> Result<Runtime, Error> {
         Self::with_parts(options, registry, runtime_pool(), None)
+    }
+
+    /// Starts a runtime as [`with_registry`](Self::with_registry) does, and
+    /// configures browser tile workers according to `plan`.
+    ///
+    /// Fails as [`new`](Self::new) does.
+    #[cfg(target_family = "wasm")]
+    pub fn with_registry_and_web_worker_plan(
+        options: &RuntimeOptions,
+        registry: Arc<Registry>,
+        plan: crate::web::WebWorkerRegistryPlan,
+    ) -> Result<Runtime, Error> {
+        Self::build(
+            options,
+            registry,
+            crate::web::tile_workers::WebPluginsHandle::from_plan(plan),
+            runtime_pool(),
+            None,
+        )
     }
 
     /// Starts a runtime as [`with_registry`](Self::with_registry) does,
@@ -698,6 +723,23 @@ impl Runtime {
     pub(crate) fn with_parts(
         options: &RuntimeOptions,
         registry: Arc<Registry>,
+        pool: Pool,
+        loader: Option<Arc<dyn FileSource>>,
+    ) -> Result<Runtime, Error> {
+        Self::build(
+            options,
+            registry,
+            #[cfg(target_family = "wasm")]
+            crate::web::tile_workers::WebPluginsHandle::default(),
+            pool,
+            loader,
+        )
+    }
+
+    fn build(
+        options: &RuntimeOptions,
+        registry: Arc<Registry>,
+        #[cfg(target_family = "wasm")] web_plugins: crate::web::tile_workers::WebPluginsHandle,
         pool: Pool,
         loader: Option<Arc<dyn FileSource>>,
     ) -> Result<Runtime, Error> {
@@ -743,6 +785,8 @@ impl Runtime {
                 glyph_cache: Arc::default(),
                 font_face_engine: font_face_engine(),
                 registry,
+                #[cfg(target_family = "wasm")]
+                web_plugins,
                 pool,
                 tile_worker_instances: AtomicUsize::new(0),
                 thread_end,

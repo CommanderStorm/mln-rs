@@ -216,6 +216,36 @@ impl Functions {
         Arc::clone(&BUILTINS)
     }
 
+    /// Checks whether a dynamically registered function `name` with `overloads`
+    /// would be accepted by [`add_dynamic`](Self::add_dynamic) without mutating
+    /// this registry.
+    pub fn validate_dynamic(&self, name: &str, overloads: &[DynamicOverload]) -> Result<(), RegisterError> {
+        if name.is_empty() {
+            return Err(RegisterError::EmptyFunctionName);
+        }
+        if is_special_form(name) {
+            return Err(RegisterError::SpecialForm(name.to_owned()));
+        }
+        if self.by_name.contains_key(name) {
+            return Err(RegisterError::Duplicate(name.to_owned()));
+        }
+        if overloads.is_empty() || overloads.len() > usize::from(u8::MAX) + 1 {
+            return Err(RegisterError::OverloadCount(name.to_owned()));
+        }
+        for (i, a) in overloads.iter().enumerate() {
+            if !a.dependencies.is_subset_of(Dependency::DYNAMIC_CAPABILITIES) {
+                return Err(RegisterError::InvalidDependencies(name.to_owned(), a.dependencies));
+            }
+            if overloads[..i].iter().any(|b| a.params.overlaps(&b.params)) {
+                return Err(RegisterError::AmbiguousArity(name.to_owned()));
+            }
+            if matches!(a.result, Type::Collator | Type::Error) {
+                return Err(RegisterError::EvalMismatch(name.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
     /// Adds a dynamically registered function `name` with its overloads, in
     /// the order parsing tries them.
     ///
@@ -224,14 +254,7 @@ impl Functions {
     /// unsupported result type (`Collator` or `Error`), or dependencies outside
     /// [`Dependency::DYNAMIC_CAPABILITIES`].
     pub fn add_dynamic(&mut self, name: &str, overloads: Vec<DynamicOverload>) -> Result<(), RegisterError> {
-        if name.is_empty() {
-            return Err(RegisterError::EmptyFunctionName);
-        }
-        for overload in &overloads {
-            if !overload.dependencies.is_subset_of(Dependency::DYNAMIC_CAPABILITIES) {
-                return Err(RegisterError::InvalidDependencies(name.to_owned(), overload.dependencies));
-            }
-        }
+        self.validate_dynamic(name, &overloads)?;
         let specs = overloads
             .into_iter()
             .map(|o| OverloadSpec {
