@@ -10,6 +10,7 @@ import subprocess
 import urllib.parse
 
 from tools.ci.baseline import gh_api_bytes, gh_api_json
+from tools.ci.plan import MATRIX_JOBS, catalog
 from tools.ci.pr_comment.markdown import literal_md, sanitize_raw_url
 
 # The tests whose images the section looks up, at most: each costs a request.
@@ -151,12 +152,25 @@ def entry_changes(file: str, before: dict[str, str], after: dict[str, str]) -> l
     ]
 
 
-def parse_unneeded_expectations(results: dict[str, object]) -> dict[str, list[str]]:
+def render_runs() -> set[str]:
+    """The name of each CI job's render results, as its artifact names it."""
+    return {
+        f"{row.get('target') or row['os']}-{row['backend']}"
+        for row in catalog()
+        if row.get("job") in MATRIX_JOBS
+    }
+
+
+def parse_unneeded_expectations(results: dict[str, object], runs: set[str]) -> dict[str, list[str]]:
     """The test ids whose extra images no render run needs, each with the runs
     that passed it without them, from each run's name and its results JSON.
 
     The extra images are shared by every backend, so a run that passes the
-    test only with them keeps them, even if other runs pass it without."""
+    test only with them keeps them, even if other runs pass it without. None
+    are unneeded until every one of `runs` has reported."""
+    reported = {run.split(" ", 1)[0] for run, payload in results.items() if isinstance(payload, list)}
+    if not runs <= reported:
+        return {}
     unneeded: dict[str, list[str]] = {}
     needed: set[str] = set()
     for run, payload in sorted(results.items()):

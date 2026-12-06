@@ -36,6 +36,7 @@ from tools.ci.pr_comment import (
     parse_unneeded_expectations,
     pr_still_matches_head,
     render_comment,
+    render_runs,
     safe_extract_zip,
     sanitize_preview_url,
     sanitize_raw_url,
@@ -621,7 +622,7 @@ class RenderExpectationsTest(unittest.TestCase):
             "broken": {"not": "a list"},
         }
         self.assertEqual(
-            parse_unneeded_expectations(results),
+            parse_unneeded_expectations(results, {"linux-gl", "macos-metal"}),
             {"static/a": ["linux-gl linux-opengl", "macos-metal macos-metal"]},
         )
 
@@ -639,9 +640,26 @@ class RenderExpectationsTest(unittest.TestCase):
             ],
         }
         self.assertEqual(
-            parse_unneeded_expectations(results),
+            parse_unneeded_expectations(results, {"linux-gl", "macos-metal"}),
             {"static/b": ["macos-metal macos-metal"]},
         )
+
+    def test_parse_unneeded_expectations_waits_for_every_run(self) -> None:
+        results = {
+            "linux-gl linux-opengl": [
+                {"id": "static/a", "status": "Passed", "unneeded_expectations": True},
+            ],
+            "android-gl broken": {"not": "a list"},
+        }
+        self.assertEqual(parse_unneeded_expectations(results, {"linux-gl", "android-gl"}), {})
+        self.assertEqual(parse_unneeded_expectations(results, {"linux-gl", "ohos-gl"}), {})
+
+    def test_render_runs_name_each_jobs_render_results(self) -> None:
+        runs = render_runs()
+        self.assertEqual(len(runs), 20)
+        for run in ("linux-webgpu", "windows-gl-desktop", "android-gl", "ohos-gl", "freebsd-vulkan"):
+            with self.subTest(run=run):
+                self.assertIn(run, runs)
 
     def test_sanitize_raw_url(self) -> None:
         good = "https://raw.githubusercontent.com/maplibre/mln-rs/abc/a%23b/expected.png"

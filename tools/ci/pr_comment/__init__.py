@@ -52,6 +52,7 @@ from tools.ci.pr_comment.expectations import (
     load_render_expectations,
     parse_unneeded_expectations,
     render_expectations_row,
+    render_runs,
 )
 from tools.ci.pr_comment.markdown import (
     escape_md,
@@ -108,6 +109,7 @@ __all__ = [
     "parse_unneeded_expectations",
     "pr_still_matches_head",
     "render_comment",
+    "render_runs",
     "safe_extract_zip",
     "sanitize_preview_url",
     "sanitize_raw_url",
@@ -483,7 +485,7 @@ def update_pr_comment(repo: str, run_id: str) -> None:
         base_sha,
         head_sha,
         pr_files(),
-        parse_unneeded_expectations(render_results),
+        parse_unneeded_expectations(render_results, render_runs()),
     )
 
     baselines = {entry.base_sha for entry in size_entries if entry.base_sha}
