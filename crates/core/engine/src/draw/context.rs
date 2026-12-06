@@ -366,6 +366,15 @@ impl Context {
         self.vertices.update(buffer, data)
     }
 
+    /// Makes the next uploads of dynamic vertices write all of them, after
+    /// a submission that failed, as [`VertexStore::write_dynamic_again`]
+    /// says.
+    ///
+    /// [`VertexStore::write_dynamic_again`]: crate::draw::vertices::VertexStore::write_dynamic_again
+    pub(crate) fn write_dynamic_vertices_again(&mut self) {
+        self.vertices.write_dynamic_again();
+    }
+
     /// The buffer of the vertices of `shared`, made of them by their first
     /// upload and written over after an update, as `Vertices::upload`
     /// says.

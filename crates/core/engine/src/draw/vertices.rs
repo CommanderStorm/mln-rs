@@ -2,8 +2,11 @@
 //! a tile's draws share, and those a layer makes for its draws. Draws hold
 //! them as [`VertexBuffer`]s. Dynamic vertices keep their bytes' storage
 //! across uploads for the updates that replace them. Only the store makes
-//! a handle, of the entries it adds, so its count is its entry's.
+//! a handle, of the entries it adds, so its count is its entry's. An update
+//! of dynamic vertices compares them with what their buffer holds, and the
+//! upload after it writes only the bounding span that changed.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use mln_gfx::gpu::{BufferId, BufferUsage, Gpu, GpuError};
@@ -24,7 +27,8 @@ enum VertexData {
     Halves(Vec<u16>),
     Words(Vec<u32>),
     Doubles(Vec<u64>),
-    /// Dynamic vertices' bytes, which the next upload writes.
+    /// Dynamic vertices' bytes, which the next upload writes: all of them
+    /// to make their buffer, or once it is made, their `dirty` span.
     Dynamic(Vec<u8>),
     /// Dynamic vertices' bytes that the last upload wrote, whose storage the
     /// next update fills.
@@ -49,6 +53,32 @@ pub(crate) struct Vertices {
     count: usize,
     vertex_size: usize,
     buffer: Option<Buffer>,
+    /// The bounding byte span where dynamic vertices' bytes differ from their
+    /// buffer's, which the next upload writes in one buffer write.
+    dirty: Option<Range<usize>>,
+}
+
+/// The bytes of dynamic vertices that an update compares at once. A multiple
+/// of 4, as buffer writes take.
+const DIRTY_RUN: usize = 64;
+
+/// Copies the changed bounding span of `from` into `to`, which is as long, and
+/// widens `dirty` to cover it. Unchanged updates touch neither `to` nor `dirty`.
+fn copy_changes(to: &mut [u8], from: &[u8], dirty: &mut Option<Range<usize>>) {
+    let mut chunks = to.chunks(DIRTY_RUN).zip(from.chunks(DIRTY_RUN)).enumerate();
+    let Some((first_idx, (first_to, _))) = chunks.find(|(_, (a, b))| a != b) else {
+        return;
+    };
+    let start = first_idx * DIRTY_RUN;
+    let end = match chunks.rev().find(|(_, (a, b))| a != b) {
+        Some((last_idx, (last_to, _))) => last_idx * DIRTY_RUN + last_to.len(),
+        None => start + first_to.len(),
+    };
+    to[start..end].copy_from_slice(&from[start..end]);
+    *dirty = Some(match dirty.take() {
+        Some(existing) => existing.start.min(start)..existing.end.max(end),
+        None => start..end,
+    });
 }
 
 impl VertexData {
@@ -99,13 +129,13 @@ impl Vertices {
     fn new<V: bytemuck::Pod>(vertices: Vec<V>) -> Vertices {
         let count = vertices.len();
         let data = VertexData::of(vertices);
-        Vertices { data, count, vertex_size: size_of::<V>(), buffer: None }
+        Vertices { data, count, vertex_size: size_of::<V>(), buffer: None, dirty: None }
     }
 
     /// Dynamic vertices of a copy of `vertices`.
     fn dynamic<V: bytemuck::Pod>(vertices: &[V]) -> Vertices {
         let data = VertexData::Dynamic(bytemuck::cast_slice(vertices).to_vec());
-        Vertices { data, count: vertices.len(), vertex_size: size_of::<V>(), buffer: None }
+        Vertices { data, count: vertices.len(), vertex_size: size_of::<V>(), buffer: None, dirty: None }
     }
 
     /// The vertices of `vertex_size` bytes each in a JS array.
@@ -113,7 +143,7 @@ impl Vertices {
     fn from_host(bytes: HostBytes, vertex_size: usize) -> Vertices {
         debug_assert!(bytes.len().is_multiple_of(vertex_size.max(1)));
         let count = bytes.len() / vertex_size.max(1);
-        Vertices { data: VertexData::Host(bytes), count, vertex_size, buffer: None }
+        Vertices { data: VertexData::Host(bytes), count, vertex_size, buffer: None, dirty: None }
     }
 
     /// The number of vertices, which stays once the upload freed them.
@@ -148,25 +178,54 @@ impl Vertices {
     }
 
     /// Replaces the bytes of dynamic vertices with `bytes`, of as many
-    /// vertices, which the next upload writes. Returns false, leaving the
-    /// vertices be, for another number of bytes.
+    /// vertices, which the next upload writes where they changed: vertices
+    /// that the update leaves as their buffer holds them need no upload.
+    /// Returns false, leaving the vertices be, for another number of bytes.
     fn update(&mut self, bytes: &[u8]) -> bool {
         if bytes.len() != self.size() {
             return false;
         }
-        if let VertexData::Written(storage) = &mut self.data {
-            self.data = VertexData::Dynamic(std::mem::take(storage));
-        }
-        match self.data.bytes_mut() {
-            Some(data) => data.copy_from_slice(bytes),
-            None => self.data = VertexData::Bytes(bytes.to_vec()),
+        match &mut self.data {
+            // What the buffer holds.
+            VertexData::Written(storage) => {
+                copy_changes(storage, bytes, &mut self.dirty);
+                if self.dirty.is_some() {
+                    self.data = VertexData::Dynamic(std::mem::take(storage));
+                }
+            }
+            // What the buffer holds but in the dirty span.
+            VertexData::Dynamic(pending) if self.buffer.is_some() => copy_changes(pending, bytes, &mut self.dirty),
+            data => match data.bytes_mut() {
+                Some(data) => data.copy_from_slice(bytes),
+                None => self.data = VertexData::Bytes(bytes.to_vec()),
+            },
         }
         true
+    }
+
+    /// Makes the next upload write all of dynamic vertices' bytes over their
+    /// buffer, whose writes so far the GPU may not have taken.
+    fn write_all_again(&mut self) {
+        if self.buffer.is_some() {
+            match &mut self.data {
+                VertexData::Written(bytes) => {
+                    let len = bytes.len();
+                    self.dirty = (len > 0).then_some(0..len);
+                    self.data = VertexData::Dynamic(std::mem::take(bytes));
+                }
+                VertexData::Dynamic(bytes) => {
+                    let len = bytes.len();
+                    self.dirty = (len > 0).then_some(0..len);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Frees the bytes, which the upload wrote, or keeps those of dynamic
     /// vertices for the next update.
     fn written(&mut self) {
+        self.dirty = None;
         self.data = match std::mem::replace(&mut self.data, VertexData::Freed) {
             VertexData::Dynamic(bytes) | VertexData::Written(bytes) => VertexData::Written(bytes),
             _ => VertexData::Freed,
@@ -180,7 +239,14 @@ impl Vertices {
     fn upload(&mut self, gpu: &mut dyn Gpu, device: &mut Device) -> Result<Option<BufferId>, GpuError> {
         if let Some(buffer) = &self.buffer {
             let id = buffer.id();
-            if let Some(bytes) = self.data.bytes() {
+            if let VertexData::Dynamic(bytes) = &self.data {
+                if let Some(range) = self.dirty.clone() {
+                    let changed =
+                        bytes.get(range.clone()).ok_or(GpuError::Invalid("a dirty range out of bounds".to_owned()))?;
+                    device.write_at(gpu, buffer, range.start, changed)?;
+                }
+                self.written();
+            } else if let Some(bytes) = self.data.bytes() {
                 device.write(gpu, buffer, bytes)?;
                 self.written();
             }
@@ -270,6 +336,14 @@ impl VertexStore {
         shared: &VertexBuffer,
     ) -> Result<Option<BufferId>, GpuError> {
         self.0.get_mut(&shared.handle).ok_or(GpuError::UnknownId("vertices"))?.upload(gpu, device)
+    }
+
+    /// Makes the next uploads of the dynamic vertices write all their bytes
+    /// over their buffers, after a submission that failed, which may have
+    /// dropped the writes before it: an update compares with what the
+    /// buffers held.
+    pub(crate) fn write_dynamic_again(&mut self) {
+        self.0.values_mut().for_each(Vertices::write_all_again);
     }
 
     /// Takes out the vertices `key`, whose last handle dropped.

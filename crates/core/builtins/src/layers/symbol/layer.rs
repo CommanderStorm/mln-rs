@@ -1,8 +1,10 @@
 // A tile's draws read the bucket's layout vertices and copies of what
-// placement lays out. When placement, sorting or feature state change the
-// bucket (the changes the tile's entry in the layer's `TileMap` collects),
-// the draw update replaces just those attributes (opacity, dynamic
-// positions, binders) and the triangle indices of the tile's draws.
+// placement lays out, which the draws of each of the bucket's buffers share,
+// however many segments they draw apart. When placement, sorting or feature
+// state change the bucket (the changes the tile's entry in the layer's
+// `TileMap` collects), the draw update copies just those attributes
+// (opacity, dynamic positions, binders) once for the draws of each buffer,
+// and replaces the triangle indices of the tile's draws.
 
 use glam::dcamera::rh::proj::opengl::orthographic;
 use glam::{DMat4, DVec3};
@@ -10,8 +12,8 @@ use mln_engine::camera::{Projection, ProjectionData};
 use mln_engine::draw::ground::FrameGround;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, RenderPass, RenderTile, Resources, Uniforms, VertexAttribute,
-    VertexBinding, VertexBuffer,
+    Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, RenderPass, RenderTile, Resources, Uniforms,
+    VertexAttribute, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::{PaintAttributes, PaintBinders as _};
 use mln_engine::layer::{
@@ -35,7 +37,8 @@ use mln_style::types::{AlignmentType, IconTextFitType, SymbolPlacementType, Text
 use crate::layers::atlas_binding::AtlasBinding;
 use crate::layers::segments::SegmentBase;
 use crate::layers::symbol::bucket::{
-    Buffer, PaintProperties, SymbolBucket, SymbolDynamicLayoutVertex, SymbolOpacityVertex, icons_pitch_with_map,
+    Buffer, PaintProperties, SymbolBucket, SymbolBucketState, SymbolDynamicLayoutVertex, SymbolOpacityVertex,
+    icons_pitch_with_map,
 };
 use crate::layers::symbol::layout::SymbolLayout;
 use crate::layers::symbol::programs;
@@ -52,6 +55,17 @@ pub(crate) enum SymbolType {
     Text,
     IconRGBA,
     IconSDF,
+}
+
+impl SymbolType {
+    /// The bucket's buffer of the symbols of this type.
+    fn buffer(self, state: &SymbolBucketState) -> &Buffer {
+        match self {
+            SymbolType::Text => &state.text,
+            SymbolType::IconRGBA => &state.icon,
+            SymbolType::IconSDF => &state.sdf_icon,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -160,7 +174,7 @@ const LAYOUT_SIZE: u32 = size_of::<crate::layers::symbol::bucket::SymbolLayoutVe
 /// layout vertices, and those that placement lays out, of the symbols'
 /// positions along lines or at variable anchors, of their opacities and of
 /// their heights.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct SymbolVertices {
     paint: Option<VertexBinding>,
     layout: Option<VertexBinding>,
@@ -204,37 +218,102 @@ impl SymbolVertices {
 
     /// Sets the symbols' heights to the heights placement gave them over the
     /// ground ([`Buffer::elevation_attribute_data`]), or, where it gave none,
-    /// to their `symbol-height-offset`s.
-    fn set_elevation(&mut self, res: &mut Resources<'_>, geometry: &BucketGeometry, buffer: &Buffer) {
+    /// to their `symbol-height-offset`s. Returns whether that changed what
+    /// the draws bind.
+    fn set_elevation(&mut self, res: &mut Resources<'_>, geometry: &BucketGeometry, buffer: &Buffer) -> bool {
         let elevations = &buffer.elevation_attribute_data;
         if !elevations.is_empty() {
             if let Some(elevation) = place(res, elevations, &mut self.elevation) {
                 self.height = Some(VertexBinding::new(&elevation, size_of::<f32>() as u32, ELEVATION));
+                return true;
             }
         } else if self.elevation.take().is_some()
             && let Some(layout_data) = bucket_vertices(geometry, &buffer.attribute_data)
         {
             self.height = Some(VertexBinding::new(&layout_data, LAYOUT_SIZE, HEIGHT_OFFSET));
+            return true;
         }
+        false
     }
 
     /// Sets the dynamic layout vertices, which placement updates: the
-    /// layer's own when it has them.
-    fn set_projected_pos(&mut self, res: &mut Resources<'_>, buffer: &Buffer, layer_id: &str) {
+    /// layer's own when it has them. Returns whether that changed what the
+    /// draws bind.
+    fn set_projected_pos(&mut self, res: &mut Resources<'_>, buffer: &Buffer, layer_id: &str) -> bool {
         let mut placed = self.projected.as_ref().map(|binding| binding.buffer.clone());
-        if let Some(projected) = place(res, buffer.dynamic_attribute_data_for(layer_id), &mut placed) {
-            let size = size_of::<SymbolDynamicLayoutVertex>() as u32;
-            self.projected = Some(VertexBinding::new(&projected, size, PROJECTED_POS));
+        let Some(projected) = place(res, buffer.dynamic_attribute_data_for(layer_id), &mut placed) else {
+            return false;
+        };
+        let size = size_of::<SymbolDynamicLayoutVertex>() as u32;
+        self.projected = Some(VertexBinding::new(&projected, size, PROJECTED_POS));
+        true
+    }
+
+    /// Sets the opacity vertices, which placement updates. Returns whether
+    /// that changed what the draws bind.
+    fn set_fade_opacity(&mut self, res: &mut Resources<'_>, buffer: &Buffer) -> bool {
+        let mut placed = self.opacity.as_ref().map(|binding| binding.buffer.clone());
+        let Some(opacity) = place(res, &buffer.opacity_attribute_data, &mut placed) else {
+            return false;
+        };
+        let size = size_of::<SymbolOpacityVertex>() as u32;
+        self.opacity = Some(VertexBinding::new(&opacity, size, FADE_OPACITY));
+        true
+    }
+}
+
+/// What the draws of one of a tile's bucket's buffers share, however many
+/// segments they draw apart: the vertices they read, which a refresh copies
+/// what placement changed into once for all of them, the indices of their
+/// triangles, and the paint properties their program reads from uniforms.
+struct SharedVertices {
+    vertices: SymbolVertices,
+    uniforms: Uniforms,
+    /// The indices of the triangles of the icons that don't turn with the
+    /// map, or of the text, and of the icons that do, in the triangles'
+    /// order since they last changed it, once a draw needs them.
+    indexes: [Option<IndexBuffer>; 2],
+    /// Counts the changes to what `vertices` bind, which a draw binds again
+    /// when it draws next.
+    revision: u32,
+}
+
+impl SharedVertices {
+    /// Copies `changes` of the bucket's `buffer` into the vertices.
+    fn refresh(
+        &mut self,
+        res: &mut Resources<'_>,
+        cx: &RefreshCx<'_>,
+        buffer: &Buffer,
+        is_text: bool,
+        changes: BucketChanges,
+    ) {
+        let vertices = &mut self.vertices;
+        let mut rebound = false;
+        if changes.dynamic {
+            rebound |= vertices.set_projected_pos(res, buffer, cx.layer_id);
+        }
+        if changes.opacity {
+            rebound |= vertices.set_fade_opacity(res, buffer);
+            rebound |= vertices.set_elevation(res, cx.geometry, buffer);
+        }
+        if changes.paint
+            && let Some(paint_props) = cx.bucket.paint_properties.get(cx.layer_id)
+            && let Some(paint) = binder_attributes(res, cx.geometry, is_text, paint_props, cx.evaluated).vertices
+        {
+            vertices.paint = Some(paint);
+            rebound = true;
+        }
+        if rebound {
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 
-    /// Sets the opacity vertices, which placement updates.
-    fn set_fade_opacity(&mut self, res: &mut Resources<'_>, buffer: &Buffer) {
-        let mut placed = self.opacity.as_ref().map(|binding| binding.buffer.clone());
-        if let Some(opacity) = place(res, &buffer.opacity_attribute_data, &mut placed) {
-            let size = size_of::<SymbolOpacityVertex>() as u32;
-            self.opacity = Some(VertexBinding::new(&opacity, size, FADE_OPACITY));
-        }
+    /// The indices of the triangles of `buffer` that turn with the map or
+    /// not (`map_aligned`), which the draws share.
+    fn indexes(&mut self, res: &mut Resources<'_>, buffer: &Buffer, map_aligned: bool) -> IndexBuffer {
+        let indexes = &mut self.indexes[usize::from(map_aligned)];
+        indexes.get_or_insert_with(|| res.indexes(&buffer.triangles(map_aligned).indexes)).clone()
     }
 }
 
@@ -283,20 +362,26 @@ struct SymbolDraw {
     /// Gives the mesh the textures of its tile's atlases before each frame
     /// draws it.
     atlases: AtlasBinding,
-    /// The vertices it reads.
-    vertices: SymbolVertices,
     data: SymbolDrawData,
     /// Whether placement shows any of the draw's symbols. A draw that shows
     /// none doesn't draw, and doesn't copy the bucket's attributes again
     /// until it shows some.
     visible: bool,
+    /// The [`revision`](SharedVertices::revision) of the shared vertices
+    /// that the mesh binds.
+    bound: u32,
+    /// What the refresh under way copies into the draw.
+    changes: BucketChanges,
 }
 
 /// What the layer keeps of a tile: its draws, as they were built for the
-/// tile's bucket.
+/// tile's bucket, and what the draws of each of its buffers share.
 #[derive(Default)]
 pub(crate) struct SymbolTile {
     draws: Vec<SymbolDraw>,
+    /// What the draws of the text, the icons and the SDF icons share, by
+    /// [`SymbolType`].
+    shared: [Option<SharedVertices>; 3],
 }
 
 /// The size of the texture `mesh` binds at `slot`, zero for none.
@@ -316,65 +401,75 @@ struct RefreshCx<'a> {
     refresh: BucketChanges,
 }
 
-impl RefreshCx<'_> {
+impl SymbolTile {
     /// Copies again what placement, sorting or feature state changed of the
-    /// bucket into a draw of it: its attributes and its triangles.
-    fn refresh_draw(&self, res: &mut Resources<'_>, draw: &mut SymbolDraw) {
-        let is_text = draw.data.symbol_type == SymbolType::Text;
-        let sdf_icons = draw.data.symbol_type == SymbolType::IconSDF;
-
-        let state = &self.bucket.state;
-
-        // This property can be set after the initial appearance of the tile, as
-        // part of the layout process.
-        draw.data.bucket_variable_placement = state.has_variable_placement;
-
-        let buffer = if is_text {
-            &state.text
-        } else if sdf_icons {
-            &state.sdf_icon
-        } else {
-            &state.icon
-        };
-
-        let was_visible = draw.visible;
-        if self.refresh.opacity || self.refresh.sort {
-            draw.visible = buffer.segment_has_visible_vertices(draw.data.map_aligned, draw.data.segment);
+    /// bucket into the tile's draws that show any symbols: into the vertices
+    /// they share, once for the draws of each buffer, and their triangles.
+    fn refresh(&mut self, res: &mut Resources<'_>, cx: &RefreshCx<'_>) {
+        let state = &cx.bucket.state;
+        for draw in &mut self.draws {
+            // This property can be set after the initial appearance of the
+            // tile, as part of the layout process.
+            draw.data.bucket_variable_placement = state.has_variable_placement;
         }
-        if !draw.visible {
-            return;
-        }
-        let refresh = if was_visible { self.refresh } else { BucketChanges::ALL };
-
-        if !refresh.any() {
+        if !cx.refresh.any() {
             return;
         }
 
-        let vertices = &mut draw.vertices;
-        if refresh.dynamic {
-            vertices.set_projected_pos(res, buffer, self.layer_id);
+        // The triangles' order changed for the draws that show no symbols
+        // too, which take the new indices once they show some.
+        if cx.refresh.sort {
+            for shared in self.shared.iter_mut().flatten() {
+                shared.indexes = [None, None];
+            }
         }
-        if refresh.opacity {
-            vertices.set_fade_opacity(res, buffer);
-            vertices.set_elevation(res, self.geometry, buffer);
-        }
-        if refresh.paint
-            && let Some(paint_props) = self.bucket.paint_properties.get(self.layer_id)
-            && let Some(paint) = binder_attributes(res, self.geometry, is_text, paint_props, self.evaluated).vertices
-        {
-            vertices.paint = Some(paint);
-        }
-        draw.mesh.set_vertices(res, vertices.bindings());
 
-        let triangles = buffer.triangles(draw.data.map_aligned);
-        if refresh.sort && !triangles.indexes.is_empty() {
-            let segments = match draw.data.segment {
-                Some(i) => triangles.segments.get(i..=i).unwrap_or_default(),
-                None => &triangles.segments,
+        // What changed for each draw: nothing for one that shows no
+        // symbols, and everything for one that showed none before.
+        let mut changes = [BucketChanges::default(); 3];
+        for draw in &mut self.draws {
+            let buffer = draw.data.symbol_type.buffer(state);
+            let was_visible = draw.visible;
+            if cx.refresh.opacity || cx.refresh.sort {
+                draw.visible = buffer.segment_has_visible_vertices(draw.data.map_aligned, draw.data.segment);
+            }
+            draw.changes = match (draw.visible, was_visible) {
+                (false, _) => BucketChanges::default(),
+                (true, true) => cx.refresh,
+                (true, false) => BucketChanges::ALL,
             };
-            let ranges = draw.data.ranges(segments);
-            let indexes = res.indexes(&triangles.indexes);
-            draw.mesh.replace_indexes(res, indexes, ranges);
+            changes[draw.data.symbol_type as usize] |= draw.changes;
+        }
+
+        for (kind, shared) in
+            [SymbolType::Text, SymbolType::IconRGBA, SymbolType::IconSDF].into_iter().zip(&mut self.shared)
+        {
+            if let Some(shared) = shared.as_mut().filter(|_| changes[kind as usize].any()) {
+                shared.refresh(res, cx, kind.buffer(state), kind == SymbolType::Text, changes[kind as usize]);
+            }
+        }
+
+        for draw in &mut self.draws {
+            let kind = draw.data.symbol_type;
+            let draw_changes = std::mem::take(&mut draw.changes);
+            let Some(shared) = self.shared[kind as usize].as_mut().filter(|_| draw_changes.any()) else {
+                continue;
+            };
+            if draw.bound != shared.revision {
+                draw.mesh.set_vertices(res, shared.vertices.bindings());
+                draw.bound = shared.revision;
+            }
+            let buffer = kind.buffer(state);
+            let triangles = buffer.triangles(draw.data.map_aligned);
+            if draw_changes.sort && !triangles.indexes.is_empty() {
+                let segments = match draw.data.segment {
+                    Some(i) => triangles.segments.get(i..=i).unwrap_or_default(),
+                    None => &triangles.segments,
+                };
+                let ranges = draw.data.ranges(segments);
+                let indexes = shared.indexes(res, buffer, draw.data.map_aligned);
+                draw.mesh.replace_indexes(res, indexes, ranges);
+            }
         }
     }
 }
@@ -737,13 +832,12 @@ impl Layer for RenderSymbolLayer {
 
             // A tile the layer keeps draws of refreshes them.
             if let Some(cached) = entry.value.as_mut().filter(|cached| !cached.draws.is_empty()) {
-                let (res, geometry) = (&mut cx.res, render_data.geometry());
-                let refresh_cx = RefreshCx { geometry, bucket, layer_id, evaluated, refresh };
-                for draw in &mut cached.draws {
-                    refresh_cx.refresh_draw(res, draw);
-                }
+                let refresh_cx = RefreshCx { geometry: render_data.geometry(), bucket, layer_id, evaluated, refresh };
+                cached.refresh(&mut cx.res, &refresh_cx);
                 continue;
             }
+            // The draws are built again, below.
+            *entry.value = None;
 
             let mut serial_key = 1.0_f32;
             let state = &bucket.state;
@@ -839,13 +933,7 @@ impl Layer for RenderSymbolLayer {
             };
             let bucket = render_data.bucket;
             let state = &bucket.state;
-            let buffer = if is_text {
-                &state.text
-            } else if sdf_icons {
-                &state.sdf_icon
-            } else {
-                &state.icon
-            };
+            let buffer = group.kind.buffer(state);
 
             let triangles = buffer.triangles(group.map_aligned);
             if triangles.indexes.is_empty() {
@@ -868,16 +956,6 @@ impl Layer for RenderSymbolLayer {
 
             let atlases = render_data.atlas_textures();
 
-            let (vertices, uniforms) = SymbolVertices::new(
-                &mut cx.res,
-                render_data.geometry(),
-                buffer,
-                layer_id,
-                is_text,
-                bucket_paint_properties,
-                evaluated,
-            );
-
             let text_halo = evaluated.text_halo_color.constant_or(&Color::black()).alpha() > 0.0
                 && evaluated.text_halo_width.constant_or(&1.0) != 0.0;
             let text_fill = evaluated.text_color.constant_or(&Color::black()).alpha() > 0.0;
@@ -899,6 +977,22 @@ impl Layer for RenderSymbolLayer {
             if !halo && !fill {
                 continue;
             }
+            let Some(entry) = cx.tiles.entry(&tile_id) else {
+                continue;
+            };
+            let SymbolTile { draws, shared } = entry.value.get_or_insert_with(SymbolTile::default);
+            let shared = shared[group.kind as usize].get_or_insert_with(|| {
+                let (vertices, uniforms) = SymbolVertices::new(
+                    &mut cx.res,
+                    render_data.geometry(),
+                    buffer,
+                    layer_id,
+                    is_text,
+                    bucket_paint_properties,
+                    evaluated,
+                );
+                SharedVertices { vertices, uniforms, indexes: [None, None], revision: 0 }
+            });
 
             // The draws of a tile share the atlases' textures.
             let tile_atlases = tile_atlases.entry(tile.render_tile().id()).or_default();
@@ -951,27 +1045,24 @@ impl Layer for RenderSymbolLayer {
                     segment: group.segment,
                 };
                 let res = &mut cx.res;
-                let shader = res.shader_key(program, uniforms, symbol_projection_variant);
+                let shader = res.shader_key(program, shared.uniforms, symbol_projection_variant);
                 let textures = draw_atlases.textures(&shader);
-                let indexes = res.indexes(&triangles.indexes);
+                let indexes = shared.indexes(res, buffer, group.map_aligned);
                 let mesh = res.mesh(MeshDesc {
                     shader,
                     color_mode,
                     cull_face_mode: CullFaceMode::disabled(),
                     mode: DrawMode::Triangles(),
-                    vertices: vertices.bindings().cloned().collect(),
+                    vertices: shared.vertices.bindings().cloned().collect(),
                     vertex_count: buffer.attribute_data.len(),
                     instances: None,
                     indexes,
                     ranges: data.ranges(segments),
                     textures,
                 });
-
-                let draw =
-                    SymbolDraw { mesh, atlases: draw_atlases.clone(), vertices: vertices.clone(), data, visible };
-                if let Some(entry) = cx.tiles.entry(&tile_id) {
-                    entry.value.get_or_insert_with(SymbolTile::default).draws.push(draw);
-                }
+                let atlases = draw_atlases.clone();
+                let bound = shared.revision;
+                draws.push(SymbolDraw { mesh, atlases, data, visible, bound, changes: BucketChanges::default() });
             }
         }
 

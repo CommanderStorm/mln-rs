@@ -81,13 +81,10 @@ fn a_colliding_symbol_fades_out_and_reappears() {
     let initial_image = map.image();
 
     // A committed collision keeps the fading symbol's drawable enabled,
-    // until the symbol has faded out.
+    // until the symbol has faded out. Settle all the way to Idle so that
+    // zoom's Idle event doesn't arrive during the reappear settle below.
     map.jump(CameraOptions { zoom: Some(4.1), ..CameraOptions::default() });
-    let colliding = map.frames_until(
-        map.event_count(),
-        |events| events.iter().any(is_idle),
-        |status| status.mode == RenderMode::Full && draws(status) == 1,
-    );
+    let colliding = map.settle();
     let hidden = colliding.last().filter(|status| status.mode == RenderMode::Full && draws(status) == 1);
     assert!(hidden.is_some(), "the map went idle with both symbols drawn");
     let fade_out = colliding.iter().any(|status| {

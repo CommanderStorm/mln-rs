@@ -648,6 +648,9 @@ impl Encoder {
         let submitted = parameters.end_pass(gpu).and_then(|()| gpu.flush(false));
         if let Err(error) = &submitted {
             parameters.context.fail(format!("Submitting the frame failed: {error}"));
+            // The writes the submission dropped, of dynamic vertices too,
+            // which the next updates write only where they change.
+            parameters.context.write_dynamic_vertices_again();
         }
         // A target that a frame that failed drew may hold nothing.
         parameters.context.end_targets(submitted.is_ok());

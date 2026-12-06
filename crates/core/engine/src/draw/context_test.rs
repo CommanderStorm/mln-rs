@@ -1,5 +1,6 @@
 use crate::draw::indexes::DrawIndexes;
 use crate::draw::range::DrawRange;
+use crate::draw::vertices::Vertices;
 use crate::layer::RasterLayoutVertex;
 use crate::tests::with_context;
 
@@ -45,6 +46,73 @@ fn dynamic_vertices_take_updates_of_as_many_vertices() {
         context.upload_vertices(gpu, &vertices).expect("uploads");
         assert_eq!(context.rendering_stats().buffer_updates, after.buffer_updates);
         assert_eq!(vertices.count(), 2);
+    });
+}
+
+// An upload after updates of dynamic vertices leaves their buffer holding the
+// last update, writing only the bounding span of bytes that changed since it
+// last wrote them in a single write; an update that changes none needs no upload.
+#[test]
+fn dynamic_vertices_write_only_what_changed() {
+    use mln_gfx::gpu::Gpu as _;
+
+    let mut gpu = crate::tests::fake_gpu::FakeGpu::default();
+    let mut context = crate::draw::context::Context::new(*gpu.caps(), 1.0);
+    let mut vertices = vec![[0u32; 4]; 2048];
+    let typed = context.add_dynamic_vertices(&vertices);
+    let buffer = context.upload_vertices(&mut gpu, &typed).expect("uploads").expect("a buffer");
+    let size = size_of_val(vertices.as_slice());
+
+    // The vertices each update changes, whether an upload follows it, and
+    // the writes that upload makes: two updates combined into one span before
+    // upload, a small middle span, and an unchanged update.
+    let updates: [(&[usize], bool, usize); 4] =
+        [(&[100, 1000], false, 0), (&[100, 107, 300], true, 1), (&[500, 505], true, 1), (&[], true, 0)];
+    for (changed, upload, writes) in updates {
+        for &index in changed {
+            vertices[index][index % 4] += 1;
+        }
+        assert!(context.update_vertices(&typed, &vertices));
+        if !upload {
+            continue;
+        }
+        assert_eq!(context.vertices(&typed).is_some_and(Vertices::needs_upload), !changed.is_empty());
+        let before = context.rendering_stats().clone();
+        context.upload_vertices(&mut gpu, &typed).expect("uploads");
+        let after = context.rendering_stats();
+        let written = after.vertex_update_bytes - before.vertex_update_bytes;
+        assert!(written < size, "{written} bytes written of {size} for {changed:?}");
+        assert_eq!(after.buffer_updates - before.buffer_updates, writes, "{changed:?}");
+        assert_eq!(gpu.buffer_bytes(buffer), Some(bytemuck::cast_slice(&vertices)), "{changed:?}");
+    }
+
+    // The last byte of vertices whose bytes end inside a 4-byte word.
+    let mut odd = vec![[0u8; 3]; 101];
+    let typed = context.add_dynamic_vertices(&odd);
+    let buffer = context.upload_vertices(&mut gpu, &typed).expect("uploads").expect("a buffer");
+    odd[100][2] = 1;
+    assert!(context.update_vertices(&typed, &odd));
+    context.upload_vertices(&mut gpu, &typed).expect("uploads");
+    let bytes: &[u8] = bytemuck::cast_slice(&odd);
+    assert_eq!(gpu.buffer_bytes(buffer).map(|written| &written[..bytes.len()]), Some(bytes));
+
+    context.tear_down(&mut gpu);
+}
+
+// After a submission that failed, which may have dropped the writes before
+// it, the next upload of dynamic vertices writes all of them, though their
+// update changes none.
+#[test]
+fn dynamic_vertices_write_all_again_after_a_failed_submission() {
+    with_context(|gpu, context| {
+        let vertices = [[1u32; 4]; 8];
+        let typed = context.add_dynamic_vertices(&vertices);
+        context.upload_vertices(gpu, &typed).expect("uploads");
+        context.write_dynamic_vertices_again();
+        assert!(context.update_vertices(&typed, &vertices));
+        let before = context.rendering_stats().vertex_update_bytes;
+        context.upload_vertices(gpu, &typed).expect("uploads");
+        assert_eq!(context.rendering_stats().vertex_update_bytes - before, size_of_val(&vertices));
     });
 }
 

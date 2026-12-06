@@ -280,7 +280,7 @@ impl Device {
         size: usize,
     ) -> Result<Buffer, GpuError> {
         let buffer = self.allocate(gpu, usage, size)?;
-        write_bytes(gpu, &buffer, data)?;
+        write_bytes(gpu, &buffer, 0, data)?;
         buffer::count_write(&mut self.stats, usage, data.len(), false);
         Ok(buffer)
     }
@@ -317,7 +317,20 @@ impl Device {
     /// Writes `data` at the start of `buffer`, and counts the write. Fails
     /// if `data` is longer than the buffer.
     pub(crate) fn write(&mut self, gpu: &mut dyn Gpu, buffer: &Buffer, data: &[u8]) -> Result<(), GpuError> {
-        write_bytes(gpu, buffer, data)?;
+        self.write_at(gpu, buffer, 0, data)
+    }
+
+    /// Writes `data` at `offset` bytes into `buffer`, and counts the write.
+    /// Fails for an `offset` that isn't a multiple of 4, and if `data`
+    /// doesn't fit in the buffer from there.
+    pub(crate) fn write_at(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        buffer: &Buffer,
+        offset: usize,
+        data: &[u8],
+    ) -> Result<(), GpuError> {
+        write_bytes(gpu, buffer, offset, data)?;
         buffer::count_write(&mut self.stats, buffer.usage(), data.len(), true);
         Ok(())
     }
@@ -401,22 +414,28 @@ pub(crate) fn attachment_bytes(size: Size, format: TextureFormat) -> u64 {
     u64::from(size.width) * u64::from(size.height) * texel
 }
 
-/// Writes `data` at the start of `buffer` through `gpu`. Fails if `data` is
-/// longer than the buffer.
-fn write_bytes(gpu: &mut dyn Gpu, buffer: &Buffer, data: &[u8]) -> Result<(), GpuError> {
-    if data.len() > buffer.size() {
-        return Err(GpuError::Invalid(format!("a write of {} bytes to a buffer of {}", data.len(), buffer.size())));
+/// Writes `data` at `offset` bytes into `buffer` through `gpu`. Fails for
+/// an `offset` that isn't a multiple of 4, and if `data` doesn't fit in the
+/// buffer from there.
+fn write_bytes(gpu: &mut dyn Gpu, buffer: &Buffer, offset: usize, data: &[u8]) -> Result<(), GpuError> {
+    if !offset.is_multiple_of(4) || offset.checked_add(data.len()).is_none_or(|end| end > buffer.size()) {
+        return Err(GpuError::Invalid(format!(
+            "a write of {} bytes at {offset} to a buffer of {}",
+            data.len(),
+            buffer.size()
+        )));
     }
     if data.is_empty() {
         return Ok(());
     }
-    // `Gpu::write_buffer` takes whole 4-byte words.
+    // `Gpu::write_buffer` takes whole 4-byte words, which the buffer's
+    // size is rounded up to.
     if data.len().is_multiple_of(4) {
-        gpu.write_buffer(buffer.id(), 0, data)
+        gpu.write_buffer(buffer.id(), offset as u64, data)
     } else {
         let mut padded = data.to_vec();
         padded.resize(data.len().next_multiple_of(4), 0);
-        gpu.write_buffer(buffer.id(), 0, &padded)
+        gpu.write_buffer(buffer.id(), offset as u64, &padded)
     }
 }
 

@@ -8,7 +8,8 @@
 //! debug builds, as every backend's), and a pass, a draw or a flush out of
 //! order fails with [`GpuError::Invalid`], as does a pass that loads a depth
 //! or stencil that the last pass into its texture discarded, whose draws
-//! would test undefined values. A readback reads zeros.
+//! would test undefined values. A readback reads zeros. Buffers keep what
+//! is written to them, for the tests to read ([`FakeGpu::buffer_bytes`]).
 
 use std::any::Any;
 
@@ -38,6 +39,8 @@ const CAPS: Caps = Caps {
 #[derive(Default)]
 pub(crate) struct FakeGpu {
     buffers: SlotMap<BufferId, BufferInfo>,
+    /// The bytes written to each buffer, zeros where nothing was.
+    buffer_bytes: HashMap<BufferId, Vec<u8>>,
     textures: SlotMap<TextureId, TextureInfo>,
     /// How many times the mips of each texture with mips were generated.
     mip_generations: HashMap<TextureId, usize>,
@@ -68,6 +71,11 @@ impl FakeGpu {
             + self.bindings.len()
             + self.geometry.len()
             + self.readbacks.len()
+    }
+
+    /// The bytes of `buffer`, as its writes left them.
+    pub(crate) fn buffer_bytes(&self, buffer: BufferId) -> Option<&[u8]> {
+        self.buffer_bytes.get(&buffer).map(Vec::as_slice)
     }
 
     /// How many times the mips of `texture` were generated, `None` for a
@@ -102,11 +110,19 @@ impl Gpu for FakeGpu {
     }
 
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
-        Ok(self.buffers.insert(BufferInfo { usage: desc.usage, size: desc.size.next_multiple_of(4) }))
+        let size = desc.size.next_multiple_of(4);
+        let buffer = self.buffers.insert(BufferInfo { usage: desc.usage, size });
+        self.buffer_bytes.insert(buffer, vec![0; size as usize]);
+        Ok(buffer)
     }
 
     fn write_buffer(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> Result<(), GpuError> {
-        validation::check_write(offset, data.len(), self.buffer(buffer)?.size)
+        validation::check_write(offset, data.len(), self.buffer(buffer)?.size)?;
+        if let Some(bytes) = self.buffer_bytes.get_mut(&buffer) {
+            let offset = offset as usize;
+            bytes[offset..offset + data.len()].copy_from_slice(data);
+        }
+        Ok(())
     }
 
     fn create_texture(&mut self, desc: &TextureDesc<'_>) -> Result<TextureId, GpuError> {
@@ -179,7 +195,10 @@ impl Gpu for FakeGpu {
     fn destroy(&mut self, resource: ResourceId) -> Result<(), GpuError> {
         self.dependents.destroy(resource)?;
         match resource {
-            ResourceId::Buffer(id) => drop(self.buffers.remove(id)),
+            ResourceId::Buffer(id) => {
+                self.buffers.remove(id);
+                self.buffer_bytes.remove(&id);
+            }
             ResourceId::Texture(id) => {
                 self.textures.remove(id);
                 self.mip_generations.remove(&id);
