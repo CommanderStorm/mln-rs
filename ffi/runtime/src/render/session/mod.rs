@@ -858,3 +858,37 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<RenderSession>();
 };
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::mpsc::channel;
+
+    use mln_style::size::Size;
+
+    use super::RenderSession;
+    use crate::{AttachOptions, MapOptions, RenderTarget, Runtime, RuntimeOptions};
+
+    #[test]
+    fn a_released_session_has_let_go_of_its_map_when_the_release_completes() {
+        let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+        let options = MapOptions {
+            map: mln_engine::map::MapOptions { size: Size::new(64, 64), ..Default::default() },
+            ..Default::default()
+        };
+        let (map, created) = runtime.create_map(options).unwrap();
+        created.wait().unwrap();
+        let unattached = Arc::strong_count(&map.shared);
+        let target = RenderTarget::Offscreen { size: Size::new(64, 64), device: None };
+        let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+        attached.wait().unwrap();
+
+        let (open, gate) = channel::<()>();
+        session.send_then(RenderSession::barrier, move |_| gate.recv().unwrap()).unwrap();
+        let (held, holders) = channel();
+        let shared = Arc::clone(&map.shared);
+        session.release().unwrap().on_complete(move |_| held.send(Arc::strong_count(&shared) - 1).unwrap());
+        open.send(()).unwrap();
+        assert_eq!(holders.recv().unwrap(), unattached);
+    }
+}

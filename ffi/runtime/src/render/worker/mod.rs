@@ -536,8 +536,8 @@ impl Worker {
         self.finish(outbox);
     }
 
-    /// Ends the session: it completes the detach and the releases, lets go
-    /// of the map, and stops the session's thread.
+    /// Ends the session: it lets go of the map, then completes the detach
+    /// and the releases, and stops the session's thread.
     pub(crate) fn finish(&mut self, outbox: &mut Outbox) {
         let (waiters, map) = {
             let mut state = self.shared.state.lock();
@@ -549,8 +549,8 @@ impl Worker {
         if let Some(map) = &map {
             map.release_session_claim(self.shared.id);
         }
-        outbox.push(move || waiters.settle(&Ok(()), target_lost));
         outbox.push(move || drop(map));
+        outbox.push(move || waiters.settle(&Ok(()), target_lost));
         self.finished = true;
         // A target that views keep stops the queue once they end.
         if self.shared.driver == Driver::CoreWorker && self.viewed.is_none() {

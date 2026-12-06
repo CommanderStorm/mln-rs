@@ -587,8 +587,8 @@ impl SessionShared {
             );
         }
         let lost = || Error::target_lost("the render session was abandoned");
-        waiters.settle(&Err(lost()), lost);
         drop(map);
+        waiters.settle(&Err(lost()), lost);
         Ok(kept)
     }
 }
