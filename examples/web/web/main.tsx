@@ -426,6 +426,7 @@ const bridge = new MapBridge(
       enabled: false,
       fps: null,
       frameMs: null,
+      budgetMs: null,
       stats: null,
       samples: [],
     },

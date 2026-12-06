@@ -18,6 +18,11 @@ export interface TelemetryState {
   enabled: boolean;
   fps: number | null;
   frameMs: number | null;
+  /**
+   * The display's refresh interval in milliseconds, which a frame's work
+   * must fit in, or null before the page has timed two refreshes in a row.
+   */
+  budgetMs: number | null;
   stats: DebugStats | null;
   samples: FrameSample[];
 }
@@ -67,10 +72,37 @@ export interface BridgeActions {
 
 const MAX_SAMPLES = 120;
 
+// How long the page keeps timing refreshes after the map last drew, and how
+// many of their intervals it keeps.
+const REFRESH_PROBE_MS = 1000;
+const MAX_REFRESHES = 120;
+
+// Animation frames in a row are one or more refresh intervals apart (more when
+// the thread was busy), so the shortest intervals are each one refresh
+// interval, give or take the jitter of when a frame starts. Their median is
+// the display's refresh interval; a frame that skipped a refresh is at least
+// half an interval longer.
+function refreshInterval(intervals: number[]): number | null {
+  const sorted = intervals.toSorted((a, b) => a - b);
+  const short = sorted[Math.floor(sorted.length * 0.1)];
+  if (short === undefined) return null;
+  const single = sorted.filter((i) => i < short * 1.5);
+  const median = single[Math.floor(single.length / 2)];
+  return median === undefined ? null : Math.round(median * 10) / 10;
+}
+
 export class MapBridge {
   private state: BridgeState;
   private listeners = new Set<() => void>();
   readonly actions: BridgeActions;
+  // The frame budget comes from this thread's animation frames rather than
+  // the map's: the map's worker reports only the frames it drew, so a map
+  // that keeps missing refreshes would read as a slower display. They run only
+  // while the map draws, so an idle map still asks for no frames.
+  private refreshes: number[] = [];
+  private refreshProbe: number | null = null;
+  private lastRefresh: number | null = null;
+  private probeUntil = 0;
 
   constructor(initial: BridgeState, actions: BridgeActions) {
     this.state = initial;
@@ -113,7 +145,27 @@ export class MapBridge {
         samples,
       },
     });
+    this.probeUntil = performance.now() + REFRESH_PROBE_MS;
+    this.refreshProbe ??= requestAnimationFrame(this.onRefresh);
   }
+
+  private onRefresh = (time: number) => {
+    if (this.lastRefresh !== null) {
+      this.refreshes.push(time - this.lastRefresh);
+      if (this.refreshes.length > MAX_REFRESHES) this.refreshes.shift();
+    }
+    if (time < this.probeUntil) {
+      this.lastRefresh = time;
+      this.refreshProbe = requestAnimationFrame(this.onRefresh);
+    } else {
+      this.lastRefresh = null;
+      this.refreshProbe = null;
+    }
+    const budgetMs = refreshInterval(this.refreshes);
+    if (budgetMs !== this.state.telemetry.budgetMs) {
+      this.update({ telemetry: { ...this.state.telemetry, budgetMs } });
+    }
+  };
 
   setStats(stats: DebugStats) {
     this.update({
@@ -122,6 +174,12 @@ export class MapBridge {
   }
 
   setTelemetryEnabled(enabled: boolean) {
+    if (!enabled) {
+      if (this.refreshProbe !== null) cancelAnimationFrame(this.refreshProbe);
+      this.refreshProbe = null;
+      this.lastRefresh = null;
+      this.refreshes = [];
+    }
     this.update({
       telemetry: enabled
         ? { ...this.state.telemetry, enabled: true }
@@ -129,6 +187,7 @@ export class MapBridge {
             enabled: false,
             fps: null,
             frameMs: null,
+            budgetMs: null,
             stats: null,
             samples: [],
           },

@@ -52,8 +52,9 @@ export function TelemetryStrip({
   }
 
   const samples = telemetry.samples;
+  const budgetMs = telemetry.budgetMs;
   const maxMs = Math.max(
-    16.7,
+    budgetMs ?? 0,
     ...samples.map((s) => s.phases.reduce((a, b) => a + b, 0)),
   );
   const spark = samples.slice(-28);
@@ -124,7 +125,9 @@ export function TelemetryStrip({
           <div className="mb-2 flex items-center justify-between">
             <span className="text-[13px] font-semibold">Frame timing</span>
             <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-              16.7 ms budget
+              {budgetMs !== null
+                ? `${budgetMs.toFixed(1)} ms budget`
+                : "-- ms budget"}
             </span>
           </div>
 
@@ -134,15 +137,17 @@ export function TelemetryStrip({
               preserveAspectRatio="none"
               className="size-full"
             >
-              <line
-                x1={0}
-                y1={64 - (16.7 / maxMs) * 64}
-                x2={240}
-                y2={64 - (16.7 / maxMs) * 64}
-                stroke="var(--rule)"
-                strokeDasharray="3 3"
-                strokeWidth={1}
-              />
+              {budgetMs !== null && (
+                <line
+                  x1={0}
+                  y1={64 - (budgetMs / maxMs) * 64}
+                  x2={240}
+                  y2={64 - (budgetMs / maxMs) * 64}
+                  stroke="var(--rule)"
+                  strokeDasharray="3 3"
+                  strokeWidth={1}
+                />
+              )}
               {samples.map((s, idx) => {
                 let yCursor = 64;
                 const x = idx * 2;
