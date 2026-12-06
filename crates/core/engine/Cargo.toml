@@ -126,12 +126,23 @@ objc2-core-text = { workspace = true, optional = true, features = [
 
 [target.'cfg(target_os = "windows")'.dependencies]
 ureq = { workspace = true, features = ["gzip", "native-tls-no-default"] }
+# The network monitor's route and interface notifications (IP Helper API).
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+] }
 # The system fonts, through DirectWrite's font fallback.
 windows = { workspace = true, optional = true, features = [
   "Win32_Graphics_DirectWrite",
 ] }
 # For the code that windows' #[implement] generates.
 windows-core = { workspace = true, optional = true }
+
+# The network monitor's rtnetlink and PF_ROUTE sockets.
+[target.'cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "freebsd"))'.dependencies]
+libc.workspace = true
 
 [target.'cfg(not(any(target_family = "wasm", target_vendor = "apple", target_os = "windows", target_os = "android")))'.dependencies]
 rustls.workspace = true
@@ -158,12 +169,12 @@ libloading = { workspace = true, optional = true }
 [target.'cfg(target_os = "android")'.dependencies]
 jni.workspace = true
 
-# The browser's fetch.
+# The browser's fetch and online/offline events.
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys.workspace = true
+web-sys = { workspace = true, features = ["EventTarget"] }
 
 [dev-dependencies]
 approx.workspace = true

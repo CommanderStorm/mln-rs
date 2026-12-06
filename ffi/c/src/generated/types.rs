@@ -170,6 +170,15 @@ pub const MLN_NETWORK_STATUS_ONLINE: mln_network_status = 1;
 pub const MLN_NETWORK_STATUS_OFFLINE: mln_network_status = 2;
 /// Whether the library may use the network.
 pub type mln_network_status = u32;
+/** Follows operating-system network reachability while a runtime is alive,
+ assuming online when the platform cannot report it.*/
+pub const MLN_NETWORK_MODE_AUTOMATIC: mln_network_mode = 1;
+/// Permits network requests regardless of operating-system reachability.
+pub const MLN_NETWORK_MODE_ONLINE: mln_network_mode = 2;
+/// Disables network requests regardless of operating-system reachability.
+pub const MLN_NETWORK_MODE_OFFLINE: mln_network_mode = 3;
+/// How the library decides whether it may use the network.
+pub type mln_network_mode = u32;
 /** Deletes the ambient cache's resources and frees the space they used.
  Offline regions keep their resources.*/
 pub const MLN_CACHE_DATABASE_OPERATION_CLEAR: mln_cache_database_operation = 1;

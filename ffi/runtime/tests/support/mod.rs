@@ -18,8 +18,12 @@ pub(crate) mod still;
 
 pub(crate) const EMPTY_STYLE: &str = r#"{"version":8,"sources":{},"layers":[]}"#;
 
+pub(crate) fn online_options() -> RuntimeOptions {
+    RuntimeOptions { network_status: Some(Arc::new(mln_runtime::NetworkStatus::new())), ..RuntimeOptions::default() }
+}
+
 pub(crate) fn runtime() -> TestRuntime {
-    TestRuntime(Runtime::new(&RuntimeOptions::default()).unwrap())
+    TestRuntime(Runtime::new(&online_options()).unwrap())
 }
 
 /// A runtime that shuts down fully when the test ends: once every map, and

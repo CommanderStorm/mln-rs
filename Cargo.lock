@@ -2896,6 +2896,7 @@ dependencies = [
  "image-webp",
  "jni",
  "js-sys",
+ "libc",
  "libloading",
  "memmap2",
  "mln-rs-gfx",
@@ -2931,6 +2932,7 @@ dependencies = [
  "web-sys",
  "windows",
  "windows-core",
+ "windows-sys 0.61.2",
  "wuff",
  "zune-jpeg",
 ]

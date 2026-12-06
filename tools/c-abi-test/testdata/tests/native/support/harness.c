@@ -106,6 +106,9 @@ int main(int argc, char** argv) {
   listing = parsed < 0;
 
   UnityBegin("tests/native");
+  // Force online mode for the test suite so local 127.0.0.1 HTTP tests do not
+  // depend on the host machine having an active external network route.
+  (void)mln_network_set_mode(MLN_NETWORK_MODE_ONLINE, NULL);
   for (size_t index = 0; index < sizeof(groups) / sizeof(*groups); index += 1) {
     UnitySetTestFile(groups[index].file);
     groups[index].run();

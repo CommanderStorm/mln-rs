@@ -78,7 +78,30 @@ pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions};
 pub use mln_engine::camera::{CameraFitOptions, ClipDepthRange, FrameProjection, LogicalExtent};
 pub use mln_engine::map::MapSnapshot;
 pub use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};
+pub use mln_engine::storage::network_status::{
+    NetworkController, NetworkGuard, NetworkMode, NetworkStatus, Status as NetworkReachability,
+};
 pub use mln_style::error::{Error, ErrorKind};
+
+/// Returns the process-wide [`NetworkMode`] used by runtimes created without a
+/// custom [`NetworkStatus`].
+#[must_use]
+pub fn network_mode() -> NetworkMode {
+    NetworkController::global().mode()
+}
+
+/// Sets the process-wide [`NetworkMode`] used by runtimes created without a
+/// custom [`NetworkStatus`].
+pub fn set_network_mode(mode: NetworkMode) {
+    NetworkController::global().set_mode(mode);
+}
+
+/// Returns the current effective reachability of the process-wide network
+/// controller.
+#[must_use]
+pub fn network_status() -> NetworkReachability {
+    NetworkController::global().effective_status()
+}
 pub use offline::Offline;
 pub use render::{
     AcquiredFrame, Adapter, AttachOptions, BackendRef, BackendType, BorrowedRing, CanvasFormat, ConsumerSync,

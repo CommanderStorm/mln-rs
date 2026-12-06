@@ -2,10 +2,12 @@
 //! runtime in the process, such as the network status.
 
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
-use ::mln_runtime::{CacheDatabaseOperation, MapId, Runtime, RuntimeEvent, RuntimeOptions};
-use mln_engine::storage::network_status::{NetworkStatus, Status};
+use ::mln_runtime::{
+    CacheDatabaseOperation, MapId, NetworkController, NetworkMode, Runtime, RuntimeEvent, RuntimeOptions,
+};
+use mln_engine::storage::network_status::Status;
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 
@@ -15,9 +17,10 @@ use crate::error::Error;
 use crate::events::EventBatch;
 use crate::generated::types::{
     MLN_CACHE_DATABASE_OPERATION_CLEAR, MLN_CACHE_DATABASE_OPERATION_INVALIDATE, MLN_CACHE_DATABASE_OPERATION_PACK,
-    MLN_CACHE_DATABASE_OPERATION_RESET, MLN_NETWORK_STATUS_OFFLINE, MLN_NETWORK_STATUS_ONLINE,
-    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_network_status, mln_runtime,
-    mln_runtime_event_handler, mln_runtime_options, mln_status,
+    MLN_CACHE_DATABASE_OPERATION_RESET, MLN_NETWORK_MODE_AUTOMATIC, MLN_NETWORK_MODE_OFFLINE, MLN_NETWORK_MODE_ONLINE,
+    MLN_NETWORK_STATUS_OFFLINE, MLN_NETWORK_STATUS_ONLINE, mln_cache_database_operation, mln_completion,
+    mln_diagnostic, mln_network_mode, mln_network_status, mln_runtime, mln_runtime_event_handler, mln_runtime_options,
+    mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{abi, buffer};
@@ -34,10 +37,6 @@ pub(crate) struct RuntimeObject {
 }
 
 static RUNTIMES: HandleTable<RuntimeObject> = HandleTable::new(HandleKind::Runtime);
-
-/// The network status of `mln_network_get_status()` and
-/// `mln_network_set_status()`, which every runtime follows.
-static NETWORK_STATUS: LazyLock<Arc<NetworkStatus>> = LazyLock::new(Arc::default);
 
 /// The runtime that `runtime` names.
 pub(crate) fn resolve(runtime: mln_runtime) -> Result<Arc<RuntimeObject>, Error> {
@@ -78,10 +77,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
 ) -> mln_status {
     export!(out_diagnostic, {
         let (options, registry_handle) = if options.is_null() {
-            (
-                RuntimeOptions { network_status: Some(Arc::clone(&NETWORK_STATUS)), ..RuntimeOptions::default() },
-                handles::NULL,
-            )
+            (RuntimeOptions::default(), handles::NULL)
         } else {
             // SAFETY: the caller's contract.
             let options = unsafe { abi::read_sized(options) }?;
@@ -90,7 +86,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
                 RuntimeOptions {
                     asset_path: path(options.asset_path, "mln_runtime_options.asset_path")?,
                     cache_path: path(options.cache_path, "mln_runtime_options.cache_path")?,
-                    network_status: Some(Arc::clone(&NETWORK_STATUS)),
+                    network_status: None,
                     user_agent: optional_text(options.user_agent, "mln_runtime_options.user_agent")?,
                     #[cfg(target_family = "wasm")]
                     fetch_preloads: None,
@@ -330,7 +326,7 @@ pub(crate) unsafe extern "C" fn mln_network_get_status(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_status), {
-        let status = match NETWORK_STATUS.get() {
+        let status = match NetworkController::global().effective_status() {
             Status::Online => MLN_NETWORK_STATUS_ONLINE,
             Status::Offline => MLN_NETWORK_STATUS_OFFLINE,
         };
@@ -340,21 +336,44 @@ pub(crate) unsafe extern "C" fn mln_network_get_status(
     })
 }
 
-/// `mln_network_set_status()`.
+/// `mln_network_get_mode()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_network_get_mode(
+    out_mode: *mut mln_network_mode,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, non_null(out_mode), {
+        let mode = match NetworkController::global().mode() {
+            NetworkMode::Automatic => MLN_NETWORK_MODE_AUTOMATIC,
+            NetworkMode::Online => MLN_NETWORK_MODE_ONLINE,
+            NetworkMode::Offline => MLN_NETWORK_MODE_OFFLINE,
+        };
+        // SAFETY: non-null, and the caller's contract.
+        unsafe { out_mode.write(mode) };
+        Ok(())
+    })
+}
+
+/// `mln_network_set_mode()`.
 ///
 /// # Safety
 ///
 /// `out_diagnostic` is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_network_set_status(
-    status: mln_network_status,
+pub(crate) unsafe extern "C" fn mln_network_set_mode(
+    mode: mln_network_mode,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        NETWORK_STATUS.set(match status {
-            MLN_NETWORK_STATUS_ONLINE => Status::Online,
-            MLN_NETWORK_STATUS_OFFLINE => Status::Offline,
-            _ => return Err(Error::invalid_argument(format!("network status {status} names no status"))),
+        NetworkController::global().set_mode(match mode {
+            MLN_NETWORK_MODE_AUTOMATIC => NetworkMode::Automatic,
+            MLN_NETWORK_MODE_ONLINE => NetworkMode::Online,
+            MLN_NETWORK_MODE_OFFLINE => NetworkMode::Offline,
+            _ => return Err(Error::invalid_argument(format!("network mode {mode} names no mode"))),
         });
         Ok(())
     })
@@ -441,5 +460,39 @@ pub(crate) mod tests {
         // SAFETY: a local completion and a null diagnostic.
         assert_eq!(unsafe { mln_runtime_release(runtime, &raw const waiter.descriptor, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         assert_eq!(waiter.status(), MLN_STATUS_OK);
+    }
+
+    #[test]
+    fn network_mode_defaults_to_automatic_and_switches_cleanly() {
+        let mut mode = 0;
+        // SAFETY: a local out-parameter and null diagnostic.
+        assert_eq!(unsafe { mln_network_get_mode(&raw mut mode, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(mode, MLN_NETWORK_MODE_AUTOMATIC);
+
+        let mut status = 0;
+        // SAFETY: a local out-parameter and null diagnostic.
+        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(status, MLN_NETWORK_STATUS_ONLINE);
+
+        // Creating and releasing a runtime in automatic mode exercises the live
+        // OS reachability monitor start/teardown path.
+        let runtime = create();
+        // SAFETY: a local out-parameter and null diagnostic.
+        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert!(matches!(status, MLN_NETWORK_STATUS_ONLINE | MLN_NETWORK_STATUS_OFFLINE));
+        release(runtime);
+
+        // SAFETY: valid enum values and null diagnostic.
+        assert_eq!(unsafe { mln_network_set_mode(MLN_NETWORK_MODE_OFFLINE, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(unsafe { mln_network_get_mode(&raw mut mode, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(mode, MLN_NETWORK_MODE_OFFLINE);
+        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(status, MLN_NETWORK_STATUS_OFFLINE);
+
+        assert_eq!(unsafe { mln_network_set_mode(MLN_NETWORK_MODE_ONLINE, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(unsafe { mln_network_get_status(&raw mut status, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(status, MLN_NETWORK_STATUS_ONLINE);
+
+        assert_eq!(unsafe { mln_network_set_mode(MLN_NETWORK_MODE_AUTOMATIC, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     }
 }

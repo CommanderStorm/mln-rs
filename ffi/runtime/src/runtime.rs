@@ -15,7 +15,7 @@ use mln_engine::exec::thread::Joined;
 #[cfg(has_cache_database)]
 use mln_engine::offline::RegionDatabase;
 use mln_engine::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
-use mln_engine::storage::network_status::NetworkStatus;
+use mln_engine::storage::network_status::{NetworkController, NetworkGuard, NetworkStatus};
 use mln_engine::storage::resource::Kind;
 use mln_engine::storage::resource_transform::{FinishedCallback, ResourceTransform};
 use mln_engine::storage::{FileSource, Loader, OnlineFileSource, ResourceOptions};
@@ -45,7 +45,8 @@ pub struct RuntimeOptions {
     /// memory.
     pub cache_path: Option<PathBuf>,
     /// The network status that the runtime's network requests follow. `None`
-    /// gives the runtime one of its own, which stays online.
+    /// uses the process-wide [`NetworkController::global`] status (which
+    /// follows OS network reachability by default while the runtime is alive).
     pub network_status: Option<Arc<NetworkStatus>>,
     /// The `User-Agent` header of the runtime's HTTP requests outside the
     /// browser, when a header transform doesn't set its own. `None` uses the
@@ -462,6 +463,9 @@ impl Drop for RuntimeCore {
 /// What the library's own network loading of a runtime follows.
 struct NetworkOptions {
     status: Arc<NetworkStatus>,
+    /// Keeps the process-global OS network monitor running while this runtime
+    /// uses [`NetworkController::global`].
+    _guard: Option<NetworkGuard>,
     #[cfg(not(target_family = "wasm"))]
     user_agent: Option<String>,
     /// [`RuntimeOptions::fetch_preloads`].
@@ -747,8 +751,15 @@ impl Runtime {
         if let Some(user_agent) = &options.user_agent {
             OnlineFileSource::validate_user_agent(user_agent)?;
         }
+        let (status, guard) = if let Some(status) = &options.network_status {
+            (Arc::clone(status), None)
+        } else {
+            let controller = NetworkController::global();
+            (Arc::clone(controller.status()), Some(controller.acquire()))
+        };
         let network_options = NetworkOptions {
-            status: options.network_status.clone().unwrap_or_default(),
+            status,
+            _guard: guard,
             #[cfg(not(target_family = "wasm"))]
             user_agent: options.user_agent.clone(),
             #[cfg(target_family = "wasm")]

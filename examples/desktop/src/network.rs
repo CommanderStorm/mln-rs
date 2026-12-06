@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
-use mln_engine::storage::network_status::NetworkStatus;
+use mln_engine::storage::network_status::{NetworkController, NetworkGuard};
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{FileSource, OnlineFileSource, Request, ResourceError, Response};
 use mln_runtime::{Completion, ResourceRequest, Runtime};
@@ -126,6 +126,7 @@ struct Throttle(Arc<Inner>);
 struct Inner {
     link: Link,
     online: OnlineFileSource,
+    _network_guard: NetworkGuard,
     busy_until: Mutex<Instant>,
     /// To the thread that answers each request at its time, in order. The
     /// thread ends once the throttle and the requests in flight are gone.
@@ -142,9 +143,12 @@ impl Throttle {
             }
         })
         .map_err(|e| Error::failed(format!("Failed to start the network throttle: {e}")))?;
+        let controller = NetworkController::global();
+        let guard = controller.acquire();
         Ok(Throttle(Arc::new(Inner {
             link,
-            online: OnlineFileSource::new(Arc::new(NetworkStatus::new())),
+            online: OnlineFileSource::new(Arc::clone(controller.status())),
+            _network_guard: guard,
             busy_until: Mutex::new(Instant::now()),
             answers,
         })))

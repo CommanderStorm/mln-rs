@@ -35,6 +35,7 @@ mod mbtiles_file_source;
 mod memory_cache;
 #[cfg(feature = "sqlite-cache")]
 mod merge_sideloaded;
+mod network_monitor;
 pub mod network_status;
 #[cfg(target_vendor = "apple")]
 mod nsurlsession_transport;

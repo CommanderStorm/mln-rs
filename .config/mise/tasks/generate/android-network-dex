@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#MISE description="Regenerate the Android NetworkCallback bridge DEX from its Java source"
+# Runs in the target-android environment (`mise -E target-android run
+# generate:android-network-dex`), which provides javac and build-tools' d8.
+set -euo pipefail
+
+if [[ -z ${ANDROID_HOME:-} || -z ${MLN_ANDROID_BUILD_TOOLS:-} ]]; then
+    echo "Select the target-android environment: mise -E target-android run generate:android-network-dex" >&2
+    exit 1
+fi
+
+dir=crates/core/engine/src/storage/network_monitor/android
+src=$dir/NetworkCallbackBridge.java
+out=$dir/network_callback_bridge.dex
+d8_jar=$ANDROID_HOME/build-tools/$MLN_ANDROID_BUILD_TOOLS/lib/d8.jar
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# Compile-only stubs for the two Android framework classes referenced by
+# NetworkCallbackBridge so regeneration needs only javac + d8, not android.jar.
+mkdir -p "$work/stubs/android/net" "$work/classes" "$work/dex"
+cat > "$work/stubs/android/net/Network.java" << 'EOF'
+package android.net;
+public class Network {}
+EOF
+cat > "$work/stubs/android/net/ConnectivityManager.java" << 'EOF'
+package android.net;
+public class ConnectivityManager {
+    public static class NetworkCallback {
+        public void onAvailable(Network network) {}
+        public void onLost(Network network) {}
+    }
+}
+EOF
+
+javac --release 17 -d "$work/classes" \
+    "$work/stubs/android/net/Network.java" \
+    "$work/stubs/android/net/ConnectivityManager.java" \
+    "$src"
+
+java -cp "$d8_jar" com.android.tools.r8.D8 \
+    --min-api 24 \
+    --release \
+    --output "$work/dex" \
+    "$work/classes/org/maplibre/mln/NetworkCallbackBridge.class"
+
+cp "$work/dex/classes.dex" "$out"

@@ -722,10 +722,14 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::camera::mln_map_update_camera;
 const _: unsafe extern "C" fn(
+    *mut mln_network_mode,
+    *mut mln_diagnostic,
+) -> mln_status = crate::runtime::mln_network_get_mode;
+const _: unsafe extern "C" fn(
     *mut mln_network_status,
     *mut mln_diagnostic,
 ) -> mln_status = crate::runtime::mln_network_get_status;
-const _: unsafe extern "C" fn(mln_network_status, *mut mln_diagnostic) -> mln_status = crate::runtime::mln_network_set_status;
+const _: unsafe extern "C" fn(mln_network_mode, *mut mln_diagnostic) -> mln_status = crate::runtime::mln_network_set_mode;
 const _: unsafe extern "C" fn() -> mln_open_gl_context_provider_flags = crate::render_target::mln_open_gl_supported_context_provider_mask;
 const _: unsafe extern "C" fn(
     mln_lat_lng,

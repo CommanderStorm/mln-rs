@@ -55,6 +55,12 @@ struct AssetManager {
 }
 
 static ASSETS: OnceLock<AssetManager> = OnceLock::new();
+static APP_CONTEXT: OnceLock<Global<JObject<'static>>> = OnceLock::new();
+
+/// The application `Context` retained by [`init`], if initialized.
+pub(crate) fn application_context() -> Option<&'static Global<JObject<'static>>> {
+    APP_CONTEXT.get()
+}
 
 /// Gives the file sources the Java VM of `jni_env` and the app's `context`.
 /// Call it before the first HTTP request or app asset; a later call changes
@@ -79,6 +85,7 @@ pub unsafe fn init(jni_env: *mut c_void, context: *mut c_void) -> Result<(), Err
             let context = unsafe { JObject::from_raw(env, context.cast()) };
             let initialized = (|| {
                 retain_assets(env, &context)?;
+                retain_context(env, &context)?;
                 // Records the VM as jni's, for mln_style::android::java_vm.
                 env.get_java_vm()?;
                 Ok(())
@@ -90,10 +97,28 @@ pub unsafe fn init(jni_env: *mut c_void, context: *mut c_void) -> Result<(), Err
         })
         .into_outcome();
     match outcome {
-        Outcome::Ok(()) => Ok(()),
+        Outcome::Ok(()) => {
+            crate::storage::network_status::NetworkController::global().refresh_monitor();
+            Ok(())
+        }
         Outcome::Err(error) => Err(Error::failed(format!("Android initialization failed: {error}"))),
         Outcome::Panic(_) => Err(Error::failed("Android initialization panicked")),
     }
+}
+
+/// Keeps `context`'s application context (or `context` itself when none is
+/// attached), unless one is kept already.
+fn retain_context(env: &mut jni::Env<'_>, context: &JObject<'_>) -> Result<(), JniError> {
+    if APP_CONTEXT.get().is_some() {
+        return Ok(());
+    }
+    let app = env
+        .call_method(context, jni_str!("getApplicationContext"), jni_sig!("()Landroid/content/Context;"), &[])?
+        .l()?;
+    let target = if app.is_null() { context } else { &app };
+    let global = env.new_global_ref(target)?;
+    let _ = APP_CONTEXT.set(global);
+    Ok(())
 }
 
 /// Keeps `context`'s asset manager, unless one is kept already.

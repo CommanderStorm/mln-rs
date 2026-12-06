@@ -77,7 +77,7 @@ fn dropping_a_runtime_waits_for_its_threads() {
         when.method("GET").path("/style.json");
         then.status(200).body(EMPTY_STYLE);
     });
-    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+    let runtime = Runtime::new(&crate::support::online_options()).unwrap();
     // The header transform runs on the thread of the runtime's network file
     // source.
     let (network, network_thread) = channel();
@@ -103,7 +103,7 @@ fn dropping_a_runtime_waits_for_its_network_thread_that_a_request_holds() {
         when.method("GET").path("/style.json");
         then.status(200).body(EMPTY_STYLE);
     });
-    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+    let runtime = Runtime::new(&crate::support::online_options()).unwrap();
     let (network, network_thread) = channel();
     wait(runtime.set_http_header_transform(move |_, _| {
         let _ = network.send(Ended::here());

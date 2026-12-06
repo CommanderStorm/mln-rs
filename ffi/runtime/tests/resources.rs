@@ -16,7 +16,9 @@ use mln_runtime::{
 };
 use mln_style::geo::{LatLng, LatLngBounds};
 
-use crate::support::{EMPTY_STYLE, EventLog, TempDir, eventually, map, result_of, runtime, wait, wait_err};
+use crate::support::{
+    EMPTY_STYLE, EventLog, TempDir, eventually, map, online_options, result_of, runtime, wait, wait_err,
+};
 
 fn style_response() -> Response {
     Response { data: Some(Arc::new(EMPTY_STYLE.as_bytes().to_vec())), ..Response::default() }
@@ -282,8 +284,7 @@ fn runtime_user_agent_is_validated_and_sent() {
         then.status(200).body(EMPTY_STYLE);
     });
     let runtime = crate::support::TestRuntime(
-        Runtime::new(&RuntimeOptions { user_agent: Some("io.openbeta".to_owned()), ..RuntimeOptions::default() })
-            .unwrap(),
+        Runtime::new(&RuntimeOptions { user_agent: Some("io.openbeta".to_owned()), ..online_options() }).unwrap(),
     );
     let map = map(&runtime);
     wait(map.set_style_url(server.url("/default.json")));
@@ -306,7 +307,7 @@ fn cache_operations_change_what_the_ambient_cache_serves() {
         then.status(304).header("Cache-Control", "max-age=3600").header("ETag", "\"v1\"");
     });
     let dir = TempDir::new();
-    let options = RuntimeOptions { cache_path: Some(dir.path("cache.db")), ..RuntimeOptions::default() };
+    let options = RuntimeOptions { cache_path: Some(dir.path("cache.db")), ..online_options() };
     let runtime = Runtime::new(&options).unwrap();
     let bounds = LatLngBounds::hull(LatLng::new(1.0, 2.0).unwrap(), LatLng::new(3.0, 4.0).unwrap());
     let definition =
@@ -360,7 +361,7 @@ fn cache_operations_change_what_the_memory_cache_serves() {
         when.method("GET").path("/style.json").header("if-none-match", "\"v1\"");
         then.status(304).header("Cache-Control", "max-age=3600").header("ETag", "\"v1\"");
     });
-    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+    let runtime = Runtime::new(&online_options()).unwrap();
     let map = map(&runtime);
     let load = || wait(map.set_style_url(server.url("/style.json")));
     let calls = || (fresh.calls(), revalidated.calls());
@@ -404,7 +405,7 @@ fn cache_settings_sent_before_the_first_map_reach_its_requests() {
         then.status(200).header("Cache-Control", "max-age=3600").body(EMPTY_STYLE);
     });
     let dir = TempDir::new();
-    let options = RuntimeOptions { cache_path: Some(dir.path("cache.db")), ..RuntimeOptions::default() };
+    let options = RuntimeOptions { cache_path: Some(dir.path("cache.db")), ..online_options() };
     let runtime = Runtime::new(&options).unwrap();
     // A cache of no size keeps nothing while the database has no regions.
     wait(runtime.set_maximum_ambient_cache_size(0));
@@ -513,7 +514,7 @@ fn an_offline_region_downloads_and_reports_its_progress() {
         then.status(200).body(EMPTY_STYLE);
     });
     let dir = TempDir::new();
-    let options = RuntimeOptions { cache_path: Some(dir.path("cache.db")), ..RuntimeOptions::default() };
+    let options = RuntimeOptions { cache_path: Some(dir.path("cache.db")), ..online_options() };
     let runtime = Runtime::new(&options).unwrap();
     let log = EventLog::install(&runtime);
     let offline = runtime.offline();
