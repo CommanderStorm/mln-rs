@@ -153,7 +153,6 @@ def entry_changes(file: str, before: dict[str, str], after: dict[str, str]) -> l
 
 
 def render_runs() -> set[str]:
-    """The name of each CI job's render results, as its artifact names it."""
     return {
         f"{row.get('target') or row['os']}-{row['backend']}"
         for row in catalog()
@@ -161,15 +160,14 @@ def render_runs() -> set[str]:
     }
 
 
-def parse_unneeded_expectations(results: dict[str, object], runs: set[str]) -> dict[str, list[str]]:
+def parse_unneeded_expectations(results: dict[str, object], every_run: set[str]) -> dict[str, list[str]]:
     """The test ids whose extra images no render run needs, each with the runs
     that passed it without them, from each run's name and its results JSON.
 
     The extra images are shared by every backend, so a run that passes the
-    test only with them keeps them, even if other runs pass it without. None
-    are unneeded until every one of `runs` has reported."""
+    test only with them keeps them, even if other runs pass it without."""
     reported = {run.split(" ", 1)[0] for run, payload in results.items() if isinstance(payload, list)}
-    if not runs <= reported:
+    if not every_run <= reported:
         return {}
     unneeded: dict[str, list[str]] = {}
     needed: set[str] = set()
