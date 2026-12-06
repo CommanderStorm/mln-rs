@@ -7,13 +7,11 @@ use crate::expression::Functions;
 use crate::property::color_ramp::{
     ColorRampPropertyValue, convert_color_ramp_property_value,
 };
-use crate::property::stage::{
-    PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable};
 /// The paint properties of a heatmap layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct HeatmapPaint<S: Stage = Transitionable> {
+pub struct HeatmapPaintProperties<S: Stage = Transitionable> {
     #[property(color_ramp, default = Color::default())]
     pub heatmap_color: S::ColorRamp,
     #[property(default = 1.0_f32)]
@@ -24,16 +22,6 @@ pub struct HeatmapPaint<S: Stage = Transitionable> {
     pub heatmap_radius: S::Of<f32>,
     #[property(data_driven, default = 1.0_f32)]
     pub heatmap_weight: S::Of<f32>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod HeatmapPaintProperties {
-    pub type Transitionable = super::HeatmapPaint<super::Transitionable>;
-    pub type Unevaluated = super::HeatmapPaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::HeatmapPaint<super::PossiblyEvaluated>;
 }
 /// The default `heatmap-color`.
 #[must_use]

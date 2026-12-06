@@ -13,10 +13,11 @@ use mln_style::collections::VecMap;
 use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
 use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
+use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
-use mln_style::layers::{Symbol, SymbolLayout};
 use mln_style::property::expression::PropertyExpression;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::property::value::PropertyValue;
 use mln_style::range::Range;
 use mln_style::tile_id::CanonicalTileID;
@@ -30,7 +31,7 @@ use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
 
 mln_engine::paint_property_binders!(
-    pub struct SymbolIconBinders for SymbolPaintProperties::PossiblyEvaluated {
+    pub struct SymbolIconBinders for SymbolPaintProperties<PossiblyEvaluated> {
         icon_opacity: PaintPropertyBinder<f32> => ["opacity"],
         icon_color: PaintPropertyBinder<Color> => ["fill_color"],
         icon_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
@@ -40,7 +41,7 @@ mln_engine::paint_property_binders!(
 );
 
 mln_engine::paint_property_binders!(
-    pub struct SymbolTextBinders for SymbolPaintProperties::PossiblyEvaluated {
+    pub struct SymbolTextBinders for SymbolPaintProperties<PossiblyEvaluated> {
         text_opacity: PaintPropertyBinder<f32> => ["opacity"],
         text_color: PaintPropertyBinder<Color> => ["fill_color"],
         text_halo_color: PaintPropertyBinder<Color> => ["halo_color"],
@@ -514,7 +515,7 @@ impl SymbolBucketState {
 
 /// The style of a bucket's symbol layers at its tile's zoom.
 pub(crate) struct SymbolBucketStyle<'a> {
-    pub(crate) layout: Arc<SymbolLayoutProperties::PossiblyEvaluated>,
+    pub(crate) layout: Arc<SymbolLayoutProperties<PossiblyEvaluated>>,
     pub(crate) paint_properties: &'a VecMap<String, Arc<EvaluatedLayer<Symbol>>>,
     pub(crate) text_size: &'a PropertyValue<f32>,
     pub(crate) icon_size: &'a PropertyValue<f32>,
@@ -536,7 +537,7 @@ pub(crate) struct SymbolLayoutFlags {
 
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct SymbolBucket {
-    pub(crate) layout: Arc<SymbolLayoutProperties::PossiblyEvaluated>,
+    pub(crate) layout: Arc<SymbolLayoutProperties<PossiblyEvaluated>>,
     pub(crate) bucket_leader_id: Arc<str>,
 
     // Flags
@@ -614,13 +615,13 @@ impl SymbolBucket {
                 f64::from(zoom),
                 canonical,
                 text_size,
-                SymbolLayout::default_text_size(),
+                SymbolLayoutProperties::default_text_size(),
             ),
             icon_size_binder: SymbolSizeBinder::create(
                 f64::from(zoom),
                 canonical,
                 icon_size,
-                SymbolLayout::default_icon_size(),
+                SymbolLayoutProperties::default_icon_size(),
             ),
             tile_pixel_ratio,
             max_height_offset,
@@ -806,7 +807,7 @@ pub(crate) fn icon_rotates_with_map(alignment: AlignmentType, placement: SymbolP
 /// (`rotate_with_map`), pitch with it: as `icon-pitch-alignment` says, or
 /// where that is `auto`, as they turn.
 #[must_use]
-pub(crate) fn icons_pitch_with_map(layout: &SymbolLayoutProperties::PossiblyEvaluated, rotate_with_map: bool) -> bool {
+pub(crate) fn icons_pitch_with_map(layout: &SymbolLayoutProperties<PossiblyEvaluated>, rotate_with_map: bool) -> bool {
     match *layout.icon_pitch_alignment.uniform() {
         AlignmentType::Map => true,
         AlignmentType::Viewport => false,

@@ -2,32 +2,19 @@
 // (tools/style-codegen/v8.json). Do not edit.
 
 use crate::color::Color;
-use crate::property::stage::{
-    Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-    Unevaluated,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
 use crate::types::{AlignmentType, CirclePitchScaleType, TranslateAnchorType};
 /// The layout properties of a circle layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
-pub struct CircleLayout<S: Stage = Unevaluated> {
+pub struct CircleLayoutProperties<S: Stage = Unevaluated> {
     #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub circle_sort_key: S::Of<f32>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod CircleLayoutProperties {
-    pub type Unevaluated = super::CircleLayout<super::Unevaluated>;
-    pub type PossiblyEvaluated = super::CircleLayout<super::PossiblyEvaluated>;
-    pub type Values = super::CircleLayout<super::Evaluated>;
 }
 /// The paint properties of a circle layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct CirclePaint<S: Stage = Transitionable> {
+pub struct CirclePaintProperties<S: Stage = Transitionable> {
     #[property(data_driven, default = 0.0_f32)]
     pub circle_blur: S::Of<f32>,
     #[property(data_driven, default = Color::black())]
@@ -50,14 +37,4 @@ pub struct CirclePaint<S: Stage = Transitionable> {
     pub circle_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub circle_translate_anchor: S::Of<TranslateAnchorType>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod CirclePaintProperties {
-    pub type Transitionable = super::CirclePaint<super::Transitionable>;
-    pub type Unevaluated = super::CirclePaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::CirclePaint<super::PossiblyEvaluated>;
 }

@@ -469,9 +469,9 @@ fn key_of<'a>(keys: &'a [u8], symbol: &IndexedSymbol) -> &'a [u8] {
 
 #[cfg(test)]
 mod tests {
-
     use mln_style::geo::LatLng;
     use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
+    use mln_style::property::stage::PossiblyEvaluated;
     use mln_style::property::value::PropertyValue;
     use mln_style::size::Size;
     use mln_style::types::ProjectionDefinition;
@@ -499,7 +499,7 @@ mod tests {
             .collect();
         let mut bucket = SymbolBucket::new(
             SymbolBucketStyle {
-                layout: Arc::new(SymbolLayoutProperties::PossiblyEvaluated::default()),
+                layout: Arc::new(SymbolLayoutProperties::<PossiblyEvaluated>::default()),
                 paint_properties: &VecMap::new(),
                 text_size: &PropertyValue::Constant(16.0),
                 icon_size: &PropertyValue::Constant(1.0),

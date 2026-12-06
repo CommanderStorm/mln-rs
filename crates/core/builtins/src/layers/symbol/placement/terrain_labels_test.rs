@@ -13,6 +13,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geo::LatLng;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::tileset::RasterEncoding;
@@ -87,7 +88,7 @@ fn assert_glyphs_draw_in_circles(dem: fn() -> PremultipliedImage, pitch_with_map
     let ground = mln_engine::bench::ground(tile, dem_tile, &dem(), RasterEncoding::Terrarium, 100.0).unwrap();
     let unwrapped = tile.to_unwrapped();
     let zoom = view.zoom() as f32;
-    let layout = SymbolLayoutProperties::PossiblyEvaluated::default();
+    let layout = SymbolLayoutProperties::<PossiblyEvaluated>::default();
     let heights = SymbolHeights::new(Some(&ground), unwrapped, &layout);
     let projector = TileProjector::new(&view, &unwrapped);
 

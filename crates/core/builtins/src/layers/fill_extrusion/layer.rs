@@ -53,8 +53,9 @@ use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
 use mln_style::constants::TILE_SIZE_D;
+use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::FillExtrusionPaintProperties;
-use mln_style::layers::{FillExtrusion, FillExtrusionPaint};
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::LayerBlendType;
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -417,7 +418,7 @@ impl Layer for RenderFillExtrusionLayer {
     /// which their depth hides behind its surfaces as drawing over them did.
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &*cx.evaluated;
-        let has_pattern = !cx.values.unevaluated.fill_extrusion_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         if opacity(evaluated) <= 0.0 {
             Evaluation::NONE
         } else if opaque(evaluated, has_pattern) {
@@ -437,7 +438,7 @@ impl Layer for RenderFillExtrusionLayer {
     ) -> Option<ExtrusionTile> {
         let render_data = tile.data_for_pass(RENDER_PASS)?;
         let binders = render_data.bucket.paint_property_binders.get(cx.base.style.base().id.as_str())?;
-        let has_pattern = !cx.values.unevaluated.fill_extrusion_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let walls = Walls::of(&cx.res, has_pattern);
         let (program, wall_program) = match (has_pattern, walls) {
             (false, Walls::Instanced) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_INSTANCED),
@@ -487,7 +488,7 @@ impl Layer for RenderFillExtrusionLayer {
         render_tiles: &[FrameTile<'_, RenderFillExtrusionLayer>],
         out: &mut Draws,
     ) {
-        let has_pattern = !cx.values.unevaluated.fill_extrusion_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let walls = Walls::of(&cx.res, has_pattern);
         let layer = &*cx.values.evaluated;
         let opacity = opacity(layer);
@@ -616,7 +617,7 @@ impl TileBuilder<'_> {
         res: &mut Resources<'_>,
         tile_bucket: TileData<'_, RenderFillExtrusionLayer>,
         binders: &FillExtrusionBinders,
-        evaluated: &FillExtrusionPaintProperties::PossiblyEvaluated,
+        evaluated: &FillExtrusionPaintProperties<PossiblyEvaluated>,
     ) -> ExtrusionTile {
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
         let (Some(vertices), Some(triangles)) =
@@ -771,7 +772,7 @@ impl ExtrusionTile {
         walls: Walls,
         tile_bucket: TileData<'_, RenderFillExtrusionLayer>,
         binders: &FillExtrusionBinders,
-        evaluated: &FillExtrusionPaintProperties::PossiblyEvaluated,
+        evaluated: &FillExtrusionPaintProperties<PossiblyEvaluated>,
     ) {
         let geometry = tile_bucket.geometry();
         let buffer = &binders.interleaved_vertex_buffer;
@@ -906,13 +907,17 @@ impl RenderFillExtrusionLayer {
         FillExtrusionPropsUBO {
             color: evaluated
                 .fill_extrusion_color
-                .constant_or(&FillExtrusionPaint::default_fill_extrusion_color())
+                .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_color())
                 .to_premultiplied(),
             light_color: FillExtrusionBucket::light_color(light),
             pad1: 0.0,
             light_position: FillExtrusionBucket::light_position(light, state),
-            base: evaluated.fill_extrusion_base.constant_or(&FillExtrusionPaint::default_fill_extrusion_base()),
-            height: evaluated.fill_extrusion_height.constant_or(&FillExtrusionPaint::default_fill_extrusion_height()),
+            base: evaluated
+                .fill_extrusion_base
+                .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_base()),
+            height: evaluated
+                .fill_extrusion_height
+                .constant_or(&FillExtrusionPaintProperties::default_fill_extrusion_height()),
             light_intensity: FillExtrusionBucket::light_intensity(light),
             vertical_gradient: if *evaluated.fill_extrusion_vertical_gradient.uniform() { 1.0 } else { 0.0 },
             opacity,

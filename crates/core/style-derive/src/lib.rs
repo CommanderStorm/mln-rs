@@ -694,46 +694,46 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
         #[automatically_derived]
         impl #krate::layer::PaintSet for #name<#stage::Transitionable> {
             #table
-            type Evaluated = #name<#stage::PossiblyEvaluated>;
-            type Unevaluated = #name<#stage::Transitioning>;
+            type PossiblyEvaluated = #name<#stage::PossiblyEvaluated>;
+            type Transitioning = #name<#stage::Transitioning>;
 
-            fn untransitioned(&self) -> Self::Unevaluated {
+            fn untransitioned(&self) -> Self::Transitioning {
                 Self::untransitioned(self)
             }
 
-            fn transitioned(&self, parameters: &#transition_parameters, prior: Self::Unevaluated) -> Self::Unevaluated {
+            fn transitioned(&self, parameters: &#transition_parameters, prior: Self::Transitioning) -> Self::Transitioning {
                 Self::transitioned(self, parameters, prior)
             }
 
             fn evaluate_with_previous(
-                unevaluated: &mut Self::Unevaluated,
+                transitioning: &mut Self::Transitioning,
                 parameters: &#parameters,
-                previous: &Self::Evaluated,
-            ) -> Self::Evaluated {
-                unevaluated.evaluate_with_previous(parameters, previous)
+                previous: &Self::PossiblyEvaluated,
+            ) -> Self::PossiblyEvaluated {
+                transitioning.evaluate_with_previous(parameters, previous)
             }
 
-            fn has_transition(unevaluated: &Self::Unevaluated) -> bool {
-                unevaluated.has_transition()
+            fn has_transition(transitioning: &Self::Transitioning) -> bool {
+                transitioning.has_transition()
             }
 
-            fn dependencies(unevaluated: &Self::Unevaluated) -> #dependency {
-                unevaluated.dependencies()
+            fn dependencies(transitioning: &Self::Transitioning) -> #dependency {
+                transitioning.dependencies()
             }
 
-            fn evaluated_dependencies(evaluated: &Self::Evaluated) -> #dependency {
+            fn evaluated_dependencies(evaluated: &Self::PossiblyEvaluated) -> #dependency {
                 evaluated.dependencies()
             }
 
-            fn constants_mask(evaluated: &Self::Evaluated) -> u64 {
+            fn constants_mask(evaluated: &Self::PossiblyEvaluated) -> u64 {
                 evaluated.constants_mask()
             }
 
-            fn collect_evaluated_global_state_refs(evaluated: &Self::Evaluated, refs: &mut #refs) {
+            fn collect_evaluated_global_state_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut #refs) {
                 evaluated.collect_global_state_refs(refs);
             }
 
-            fn collect_evaluated_host_function_refs(evaluated: &Self::Evaluated, refs: &mut #refs) {
+            fn collect_evaluated_host_function_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut #refs) {
                 evaluated.collect_host_function_refs(refs);
             }
         }

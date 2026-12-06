@@ -3,32 +3,19 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::property::stage::{
-    Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-    Unevaluated,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
 use crate::types::TranslateAnchorType;
 /// The layout properties of a fill-extrusion layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
-pub struct FillExtrusionLayout<S: Stage = Unevaluated> {
+pub struct FillExtrusionLayoutProperties<S: Stage = Unevaluated> {
     #[property(interpolated = false, default = 0.0_f32)]
     pub fill_extrusion_rounded_corner_distance: S::Of<f32>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod FillExtrusionLayoutProperties {
-    pub type Unevaluated = super::FillExtrusionLayout<super::Unevaluated>;
-    pub type PossiblyEvaluated = super::FillExtrusionLayout<super::PossiblyEvaluated>;
-    pub type Values = super::FillExtrusionLayout<super::Evaluated>;
 }
 /// The paint properties of a fill-extrusion layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct FillExtrusionPaint<S: Stage = Transitionable> {
+pub struct FillExtrusionPaintProperties<S: Stage = Transitionable> {
     #[property(data_driven, default = 0.0_f32)]
     pub fill_extrusion_base: S::Of<f32>,
     #[property(data_driven, elevation, default = Color::black())]
@@ -45,14 +32,4 @@ pub struct FillExtrusionPaint<S: Stage = Transitionable> {
     pub fill_extrusion_translate_anchor: S::Of<TranslateAnchorType>,
     #[property(default = true)]
     pub fill_extrusion_vertical_gradient: S::Of<bool>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod FillExtrusionPaintProperties {
-    pub type Transitionable = super::FillExtrusionPaint<super::Transitionable>;
-    pub type Unevaluated = super::FillExtrusionPaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::FillExtrusionPaint<super::PossiblyEvaluated>;
 }

@@ -37,6 +37,7 @@ use mln_style::crs::WorldMapping;
 use mln_style::layers::Hillshade;
 use mln_style::layers::hillshade_layer_properties::HillshadePaintProperties;
 use mln_style::math::deg2radf;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{HillshadeIlluminationAnchorType, HillshadeMethodType, ResamplingType};
 
 use crate::layers::hillshade::programs;
@@ -107,7 +108,7 @@ fn pad_array<T: Clone + Default>(arr: &mut Vec<T>, max_length: usize) {
 }
 
 /// Convert style properties to illumination properties
-fn illumination_properties(evaluated: &HillshadePaintProperties::PossiblyEvaluated) -> IlluminationProperties {
+fn illumination_properties(evaluated: &HillshadePaintProperties<PossiblyEvaluated>) -> IlluminationProperties {
     // Get the values from evaluated properties (these are now vectors)
     let mut directions: Vec<f32> = evaluated.hillshade_illumination_direction.uniform().to_vec();
     let mut altitudes: Vec<f32> = evaluated.hillshade_illumination_altitude.uniform().to_vec();
@@ -437,7 +438,7 @@ impl RenderHillshadeLayer {
     /// The blocks and the projection of the draw of `tile_id` with the
     /// layer's values `evaluated`, lit by `num_lights` light sources.
     fn uniforms(
-        evaluated: &HillshadePaintProperties::PossiblyEvaluated,
+        evaluated: &HillshadePaintProperties<PossiblyEvaluated>,
         tile_id: &UnwrappedTileID,
         num_lights: usize,
         frame: &LayerFrame<'_>,

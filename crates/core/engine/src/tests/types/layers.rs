@@ -150,7 +150,7 @@ fn square(res: &mut Resources<'_>, projection_variant: ProjectionVariant) -> Mes
 /// meet terrain and turn with the map, and the binders of its data-driven
 /// paint values, which feature state rewrites.
 pub(crate) trait TestGeometry: StyleLayerType + Sized {
-    type Binders: PaintBinders<Paint = <Self::PaintProperties as PaintSet>::Evaluated>;
+    type Binders: PaintBinders<Paint = <Self::PaintProperties as PaintSet>::PossiblyEvaluated>;
     const TERRAIN: OnTerrain = OnTerrain::Flat;
     const VOLUME: bool = false;
 
@@ -160,15 +160,15 @@ pub(crate) trait TestGeometry: StyleLayerType + Sized {
     }
 
     /// Whether the layer draws by the map's bearing with `paint`.
-    fn drapes_by_bearing(_paint: &<Self::PaintProperties as PaintSet>::Evaluated) -> bool {
+    fn drapes_by_bearing(_paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated) -> bool {
         false
     }
 
     /// Whether the layer draws a drape by the map's zoom beyond its evaluated
     /// paint properties.
     fn drapes_by_zoom(
-        _unevaluated: &<Self::PaintProperties as PaintSet>::Unevaluated,
-        _paint: &<Self::PaintProperties as PaintSet>::Evaluated,
+        _transitioning: &<Self::PaintProperties as PaintSet>::Transitioning,
+        _paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated,
     ) -> bool {
         true
     }
@@ -199,41 +199,42 @@ mod binders {
     use mln_style::layers::heatmap_layer_properties::HeatmapPaintProperties;
     use mln_style::layers::line_layer_properties::LinePaintProperties;
     use mln_style::layers::symbol_layer_properties::SymbolPaintProperties;
+    use mln_style::property::stage::PossiblyEvaluated;
 
     use crate::layer::paint_property_binder::PaintPropertyBinder;
 
     crate::paint_property_binders!(
-        pub struct TestFillBinders for FillPaintProperties::PossiblyEvaluated {
+        pub struct TestFillBinders for FillPaintProperties<PossiblyEvaluated> {
             fill_color: PaintPropertyBinder<Color> => ["color"],
         }
     );
 
     crate::paint_property_binders!(
-        pub struct TestLineBinders for LinePaintProperties::PossiblyEvaluated {
+        pub struct TestLineBinders for LinePaintProperties<PossiblyEvaluated> {
             line_color: PaintPropertyBinder<Color> => ["color"],
         }
     );
 
     crate::paint_property_binders!(
-        pub struct TestCircleBinders for CirclePaintProperties::PossiblyEvaluated {
+        pub struct TestCircleBinders for CirclePaintProperties<PossiblyEvaluated> {
             circle_color: PaintPropertyBinder<Color> => ["color"],
         }
     );
 
     crate::paint_property_binders!(
-        pub struct TestHeatmapBinders for HeatmapPaintProperties::PossiblyEvaluated {
+        pub struct TestHeatmapBinders for HeatmapPaintProperties<PossiblyEvaluated> {
             heatmap_weight: PaintPropertyBinder<f32> => ["weight"],
         }
     );
 
     crate::paint_property_binders!(
-        pub struct TestFillExtrusionBinders for FillExtrusionPaintProperties::PossiblyEvaluated {
+        pub struct TestFillExtrusionBinders for FillExtrusionPaintProperties<PossiblyEvaluated> {
             fill_extrusion_color: PaintPropertyBinder<Color> => ["color"],
         }
     );
 
     crate::paint_property_binders!(
-        pub struct TestSymbolBinders for SymbolPaintProperties::PossiblyEvaluated {
+        pub struct TestSymbolBinders for SymbolPaintProperties<PossiblyEvaluated> {
             text_color: PaintPropertyBinder<Color> => ["color"],
         }
     );
@@ -249,10 +250,10 @@ impl TestGeometry for Fill {
     }
 
     fn drapes_by_zoom(
-        unevaluated: &<Self::PaintProperties as PaintSet>::Unevaluated,
-        paint: &<Self::PaintProperties as PaintSet>::Evaluated,
+        transitioning: &<Self::PaintProperties as PaintSet>::Transitioning,
+        paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated,
     ) -> bool {
-        !unevaluated.fill_pattern.is_undefined()
+        !transitioning.fill_pattern.is_undefined()
             || *paint.fill_translate.uniform() != [0.0, 0.0]
             || (paint.fill_color.dependencies()
                 | paint.fill_outline_color.dependencies()
@@ -266,7 +267,7 @@ impl TestGeometry for Line {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
 
     /// A line translated in the viewport turns with the map.
-    fn drapes_by_bearing(paint: &<Self::PaintProperties as PaintSet>::Evaluated) -> bool {
+    fn drapes_by_bearing(paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated) -> bool {
         *paint.line_translate_anchor.uniform() == TranslateAnchorType::Viewport
             && *paint.line_translate.uniform() != [0.0, 0.0]
     }
@@ -420,7 +421,7 @@ impl<S: TestGeometry> Layer for TestFeatures<S> {
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         Evaluation {
             drapes_by_bearing: S::drapes_by_bearing(&cx.evaluated.paint),
-            drapes_by_zoom: S::drapes_by_zoom(&cx.values.unevaluated, &cx.evaluated.paint),
+            drapes_by_zoom: S::drapes_by_zoom(&cx.values.transitioning, &cx.evaluated.paint),
             ..Evaluation::TRANSLUCENT
         }
     }
@@ -579,7 +580,7 @@ impl Layer for TestBackground {
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-        let pattern = !cx.values.unevaluated.background_pattern.is_undefined();
+        let pattern = !cx.values.transitioning.background_pattern.is_undefined();
         Evaluation { drapes_by_zoom: pattern, ..Evaluation::TRANSLUCENT }
     }
 

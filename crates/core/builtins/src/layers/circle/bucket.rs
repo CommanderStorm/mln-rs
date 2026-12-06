@@ -5,13 +5,14 @@ use mln_engine::draw::ground::point_center;
 use mln_engine::layer::binders::{LayerBinders, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::color::Color;
+use mln_style::layers::Circle;
 use mln_style::layers::circle_layer_properties::CirclePaintProperties;
-use mln_style::layers::{Circle, CirclePaint};
+use mln_style::property::stage::PossiblyEvaluated;
 
 use crate::layers::segments::SegmentBase;
 
 mln_engine::paint_property_binders!(
-    pub struct CircleBinders for CirclePaintProperties::PossiblyEvaluated {
+    pub struct CircleBinders for CirclePaintProperties<PossiblyEvaluated> {
         circle_blur: PaintPropertyBinder<f32> => ["blur"],
         circle_color: PaintPropertyBinder<Color> => ["color"],
         circle_opacity: PaintPropertyBinder<f32> => ["opacity"],
@@ -50,12 +51,12 @@ impl CircleBucket {
         let binders = self.paint_property_binders.get(&layer.style.id);
         let radius = radius_or_width(
             evaluated.circle_radius.constant(),
-            CirclePaint::default_circle_radius(),
+            CirclePaintProperties::default_circle_radius(),
             binders.and_then(|b| b.circle_radius.statistics.max()),
         );
         let stroke = radius_or_width(
             evaluated.circle_stroke_width.constant(),
-            CirclePaint::default_circle_stroke_width(),
+            CirclePaintProperties::default_circle_stroke_width(),
             binders.and_then(|b| b.circle_stroke_width.statistics.max()),
         );
         let translate = evaluated.circle_translate.uniform();

@@ -79,12 +79,12 @@ fn transitions_across_the_antimeridian() {
 
     let from = set(lat_lng(0.0, 170.0), PropertyTransition::default());
     let to = set(lat_lng(0.0, -170.0), PropertyTransition { duration: Some(Duration::from_secs(1)), delay: None });
-    let mut unevaluated =
+    let mut transitioning =
         to.transitioned(&TransitionParameters::new(Some(start), TransitionOptions::default()), from.untransitioned());
 
     // Partway, it's between the two by way of 180, not 0.
-    let midway = *unevaluated.evaluate(&parameters(Duration::from_millis(500))).position.uniform();
+    let midway = *transitioning.evaluate(&parameters(Duration::from_millis(500))).position.uniform();
     assert!(midway.longitude().abs() > 170.0, "{midway:?}");
-    let ended = *unevaluated.evaluate(&parameters(Duration::from_secs(1))).position.uniform();
+    let ended = *transitioning.evaluate(&parameters(Duration::from_secs(1))).position.uniform();
     assert_eq!(ended, lat_lng(0.0, -170.0));
 }

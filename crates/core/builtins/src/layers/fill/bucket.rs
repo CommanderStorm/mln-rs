@@ -5,6 +5,7 @@ use mln_style::expression::Image;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate};
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_wire::sorted;
@@ -17,7 +18,7 @@ use crate::layers::tessellator::Tessellator;
 use crate::log_target;
 
 mln_engine::paint_property_binders!(
-    pub struct FillBinders for FillPaintProperties::PossiblyEvaluated {
+    pub struct FillBinders for FillPaintProperties<PossiblyEvaluated> {
         fill_color: PaintPropertyBinder<Color> => ["color"],
         fill_opacity: PaintPropertyBinder<f32> => ["opacity"],
         fill_outline_color: PaintPropertyBinder<Color> => ["outline_color"],

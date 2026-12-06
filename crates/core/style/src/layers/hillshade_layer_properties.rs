@@ -2,9 +2,7 @@
 // (tools/style-codegen/v8.json). Do not edit.
 
 use crate::color::Color;
-use crate::property::stage::{
-    PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable};
 use crate::types::{
     ColorArray, HillshadeIlluminationAnchorType, HillshadeMethodType, NumberArray,
     ResamplingType,
@@ -12,7 +10,7 @@ use crate::types::{
 /// The paint properties of a hillshade layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct HillshadePaint<S: Stage = Transitionable> {
+pub struct HillshadePaintProperties<S: Stage = Transitionable> {
     #[property(default = Color::black())]
     pub hillshade_accent_color: S::Of<Color>,
     #[property(default = 0.5_f32)]
@@ -31,14 +29,4 @@ pub struct HillshadePaint<S: Stage = Transitionable> {
     pub hillshade_shadow_color: S::Of<ColorArray>,
     #[property(default = ResamplingType::Linear)]
     pub resampling: S::Of<ResamplingType>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod HillshadePaintProperties {
-    pub type Transitionable = super::HillshadePaint<super::Transitionable>;
-    pub type Unevaluated = super::HillshadePaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::HillshadePaint<super::PossiblyEvaluated>;
 }

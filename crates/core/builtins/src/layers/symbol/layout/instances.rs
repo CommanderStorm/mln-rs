@@ -12,6 +12,7 @@ use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFe
 use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::padding::Padding;
+use mln_style::property::stage;
 use mln_style::types::{
     IconTextFitType, SymbolPlacementType, TextRotationAlignmentType, VariableAnchorOffsetCollection,
 };
@@ -37,7 +38,7 @@ struct FeatureSymbols<'a> {
     shaped: &'a ShapedFeature,
     /// The icon fitted to the vertical text.
     vertical_icon: Option<&'a PositionedIcon>,
-    values: &'a SymbolLayoutProperties::Values,
+    values: &'a SymbolLayoutProperties<stage::Evaluated>,
     icons: &'a ImagePositions,
     text_placement: SymbolPlacementType,
     /// Whether the feature's icon turns with the map.
@@ -172,7 +173,7 @@ impl SymbolLayout {
         let text_max_size = evaluate_size(
             &self.text_size,
             &feature_context(18.0, feature, &self.canonical_id, &self.world),
-            mln_style::layers::SymbolLayout::default_text_size(),
+            SymbolLayoutProperties::default_text_size(),
         );
         let text_max_box_scale = self.tile_pixel_ratio * text_max_size / GLYPH_SIZE;
         let symbol_spacing = self.tile_pixel_ratio * *layout.symbol_spacing.uniform();

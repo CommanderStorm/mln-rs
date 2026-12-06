@@ -7,6 +7,7 @@ use mln_engine::placement::{Aabb, CollisionGroup, CollisionIndex, Item, Overlap,
 use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::IconOverlapType;
 
 use super::collision_feature::{CollisionBox, CollisionFeature};
@@ -34,13 +35,13 @@ impl IntersectStatus {
 
 /// The overlap of a symbol layer's text: its `text-overlap`, or its
 /// `text-allow-overlap` when `text-overlap` isn't set.
-pub(crate) fn text_overlap(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> Overlap {
+pub(crate) fn text_overlap(layout: &SymbolLayoutProperties<PossiblyEvaluated>) -> Overlap {
     overlap(*layout.text_overlap.uniform(), *layout.text_allow_overlap.uniform())
 }
 
 /// The overlap of a symbol layer's icon: its `icon-overlap`, or its
 /// `icon-allow-overlap` when `icon-overlap` isn't set.
-pub(crate) fn icon_overlap(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> Overlap {
+pub(crate) fn icon_overlap(layout: &SymbolLayoutProperties<PossiblyEvaluated>) -> Overlap {
     overlap(*layout.icon_overlap.uniform(), *layout.icon_allow_overlap.uniform())
 }
 

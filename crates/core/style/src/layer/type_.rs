@@ -93,47 +93,47 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
 
     /// The set evaluated for a frame: a value per property, which for a
     /// data-driven one can still differ by feature.
-    type Evaluated: Clone + Default + std::fmt::Debug + Wire + Send + Sync + 'static;
+    type PossiblyEvaluated: Clone + Default + std::fmt::Debug + Wire + Send + Sync + 'static;
 
     /// The set's values in transition from earlier values, which evaluate
-    /// to [`Evaluated`](Self::Evaluated) for a frame.
-    type Unevaluated: Clone + Default + std::fmt::Debug + Send + Sync + 'static;
+    /// to [`PossiblyEvaluated`](Self::PossiblyEvaluated) for a frame.
+    type Transitioning: Clone + Default + std::fmt::Debug + Send + Sync + 'static;
 
     /// The set's values, with nothing to transition from.
-    fn untransitioned(&self) -> Self::Unevaluated;
+    fn untransitioned(&self) -> Self::Transitioning;
 
     /// The set's values, in transition from `prior`.
-    fn transitioned(&self, parameters: &TransitionParameters, prior: Self::Unevaluated) -> Self::Unevaluated;
+    fn transitioned(&self, parameters: &TransitionParameters, prior: Self::Transitioning) -> Self::Transitioning;
 
-    /// Evaluates `unevaluated` for a frame, copying from `previous`, the
+    /// Evaluates `transitioning` for a frame, copying from `previous`, the
     /// last frame's, each value that can't have changed.
     fn evaluate_with_previous(
-        unevaluated: &mut Self::Unevaluated,
+        transitioning: &mut Self::Transitioning,
         parameters: &PropertyEvaluationParameters,
-        previous: &Self::Evaluated,
-    ) -> Self::Evaluated;
+        previous: &Self::PossiblyEvaluated,
+    ) -> Self::PossiblyEvaluated;
 
-    /// Whether a value of `unevaluated` is still in transition.
-    fn has_transition(unevaluated: &Self::Unevaluated) -> bool;
+    /// Whether a value of `transitioning` is still in transition.
+    fn has_transition(transitioning: &Self::Transitioning) -> bool;
 
-    /// The combined dependencies of the values of `unevaluated`.
-    fn dependencies(unevaluated: &Self::Unevaluated) -> Dependency;
+    /// The combined dependencies of the values of `transitioning`.
+    fn dependencies(transitioning: &Self::Transitioning) -> Dependency;
 
     /// The combined dependencies of the values in `evaluated` that still
     /// differ by feature.
-    fn evaluated_dependencies(evaluated: &Self::Evaluated) -> Dependency;
+    fn evaluated_dependencies(evaluated: &Self::PossiblyEvaluated) -> Dependency;
 
     /// Bit i is set when the i-th data-driven property of `evaluated` is
     /// the same for every feature.
-    fn constants_mask(evaluated: &Self::Evaluated) -> u64;
+    fn constants_mask(evaluated: &Self::PossiblyEvaluated) -> u64;
 
     /// Adds the global-state keys that the values in `evaluated` still read
     /// to `refs`.
-    fn collect_evaluated_global_state_refs(evaluated: &Self::Evaluated, refs: &mut VecSet<String>);
+    fn collect_evaluated_global_state_refs(evaluated: &Self::PossiblyEvaluated, refs: &mut VecSet<String>);
 
     /// Adds the host-dependent expression function names that the values in
     /// `evaluated` still call to `refs`.
-    fn collect_evaluated_host_function_refs(_evaluated: &Self::Evaluated, _refs: &mut VecSet<String>) {}
+    fn collect_evaluated_host_function_refs(_evaluated: &Self::PossiblyEvaluated, _refs: &mut VecSet<String>) {}
 }
 
 /// The property set of a layer type that has no properties of a scope.
@@ -157,8 +157,8 @@ impl LayoutSet for NoProperties {
 }
 
 impl PaintSet for NoProperties {
-    type Evaluated = NoProperties;
-    type Unevaluated = NoProperties;
+    type PossiblyEvaluated = NoProperties;
+    type Transitioning = NoProperties;
 
     fn untransitioned(&self) -> NoProperties {
         NoProperties
@@ -169,18 +169,18 @@ impl PaintSet for NoProperties {
     }
 
     fn evaluate_with_previous(
-        _unevaluated: &mut NoProperties,
+        _transitioning: &mut NoProperties,
         _parameters: &PropertyEvaluationParameters,
         _previous: &NoProperties,
     ) -> NoProperties {
         NoProperties
     }
 
-    fn has_transition(_unevaluated: &NoProperties) -> bool {
+    fn has_transition(_transitioning: &NoProperties) -> bool {
         false
     }
 
-    fn dependencies(_unevaluated: &NoProperties) -> Dependency {
+    fn dependencies(_transitioning: &NoProperties) -> Dependency {
         Dependency::NONE
     }
 
@@ -260,7 +260,7 @@ pub trait StyleLayerType: Sized + Send + Sync + 'static {
     /// How a layer of the type with the paint values `paint` composites
     /// onto what is drawn beneath it: its `*-layer-blend`, or `normal` for a
     /// type without one.
-    fn layer_blend(_paint: &<Self::PaintProperties as PaintSet>::Evaluated) -> LayerBlendType {
+    fn layer_blend(_paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated) -> LayerBlendType {
         LayerBlendType::Normal
     }
 }

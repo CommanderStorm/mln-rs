@@ -4,6 +4,7 @@ use mln_engine::tile::OverscaledTileID;
 use mln_style::crs::WorldMapping;
 use mln_style::geometry::FeatureType;
 use mln_style::layers::line_layer_properties::LineLayoutProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
@@ -14,7 +15,7 @@ use crate::layers::test_support::{TestFeature, collection, with_resources};
 /// A line bucket of a tile at zoom 10 with each line of `features`.
 fn line_bucket(features: &[(FeatureType, &[(i16, i16)])]) -> LineBucket {
     let tile = OverscaledTileID::new(10, 0, CanonicalTileID::new(10, 0, 0));
-    let layout = LineLayoutProperties::PossiblyEvaluated::default();
+    let layout = LineLayoutProperties::<PossiblyEvaluated>::default();
     let mut bucket = LineBucket::new(layout, LayerBinders::default(), tile, SubdivisionGranularitySetting::none());
     for &(kind, line) in features {
         let geometry = collection(&[line]);

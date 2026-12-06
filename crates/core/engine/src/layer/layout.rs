@@ -365,7 +365,7 @@ impl<'a, T: StyleLayerType> BuildCx<'a, T> {
     #[must_use]
     pub fn binders<P>(&self) -> LayerBinders<P>
     where
-        P: PaintBinders<Paint = <T::PaintProperties as PaintSet>::Evaluated>,
+        P: PaintBinders<Paint = <T::PaintProperties as PaintSet>::PossiblyEvaluated>,
     {
         LayerBinders::new(self.layers, self.zoom())
     }

@@ -19,6 +19,7 @@ use mln_style::geometry::{FeatureType, Point};
 use mln_style::layers::FillExtrusion;
 use mln_style::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
 use mln_style::property::evaluated::Evaluated;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LightAnchorType;
@@ -32,7 +33,7 @@ use crate::layers::subdivision::{SubdividedPolygon, subdivide_polygon, subdivide
 use crate::layers::tessellator::Tessellator;
 
 mln_engine::paint_property_binders!(
-    pub struct FillExtrusionBinders for FillExtrusionPaintProperties::PossiblyEvaluated {
+    pub struct FillExtrusionBinders for FillExtrusionPaintProperties<PossiblyEvaluated> {
         fill_extrusion_base: PaintPropertyBinder<f32> => ["base"],
         fill_extrusion_color: FillExtrusionColorBinder => ["color"],
         fill_extrusion_height: PaintPropertyBinder<f32> => ["height"],
@@ -115,7 +116,7 @@ pub(crate) fn wall_quad_paint(paint: &[u8], stride: usize, walls: usize) -> Vec<
 
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct FillExtrusionBucket {
-    pub(crate) layout: FillExtrusionLayoutProperties::PossiblyEvaluated,
+    pub(crate) layout: FillExtrusionLayoutProperties<PossiblyEvaluated>,
 
     pub(crate) vertices: GeometryVec<FillExtrusionLayoutVertex>,
     /// Each polygon's centroid ([`polygon_centroid`]), which its extrusion
@@ -204,7 +205,7 @@ impl FillExtrusionBucket {
     /// laid out as `layout` says and split as `subdivision_granularity`
     /// says.
     pub(crate) fn new(
-        layout: FillExtrusionLayoutProperties::PossiblyEvaluated,
+        layout: FillExtrusionLayoutProperties<PossiblyEvaluated>,
         paint_property_binders: LayerBinders<FillExtrusionBinders>,
         subdivision_granularity: SubdivisionGranularitySetting,
     ) -> Self {
@@ -429,7 +430,7 @@ pub(crate) struct FillExtrusionLayoutSpec;
 impl PatternLayoutSpec for FillExtrusionLayoutSpec {
     type Type = FillExtrusion;
     type Bucket = FillExtrusionBucket;
-    type Layout = FillExtrusionLayoutProperties::PossiblyEvaluated;
+    type Layout = FillExtrusionLayoutProperties<PossiblyEvaluated>;
 
     fn evaluate_layout(
         layer: &EvaluatedLayer<FillExtrusion>,

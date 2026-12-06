@@ -29,6 +29,7 @@ use mln_style::hash::HashSet;
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::property::evaluated::Evaluated;
+use mln_style::property::stage::{PossiblyEvaluated, Unevaluated};
 use mln_style::property::value::PropertyValue;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::{
@@ -97,22 +98,22 @@ fn joinable(uncut: Uncut<'_>, len: usize) -> impl Iterator<Item = &AncestorFeatu
 
 /// Whether `text-field` is set: a constant that is not empty, or an
 /// expression.
-fn has_text_field(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
+fn has_text_field(layout: &SymbolLayoutProperties<PossiblyEvaluated>) -> bool {
     layout.text_field.constant().is_none_or(|t| !t.is_empty())
 }
-fn has_text_font(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
+fn has_text_font(layout: &SymbolLayoutProperties<PossiblyEvaluated>) -> bool {
     layout.text_font.constant().is_none_or(|t| !t.is_empty())
 }
-fn has_icon_image(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> bool {
+fn has_icon_image(layout: &SymbolLayoutProperties<PossiblyEvaluated>) -> bool {
     layout.icon_image.constant().is_none_or(|t| !t.is_empty())
 }
 
 fn create_layout(
-    unevaluated: &SymbolLayoutProperties::Unevaluated,
+    unevaluated: &SymbolLayoutProperties<Unevaluated>,
     zoom: f64,
     canonical: CanonicalTileID,
     global_state: Option<Arc<GlobalStateMap>>,
-) -> SymbolLayoutProperties::PossiblyEvaluated {
+) -> SymbolLayoutProperties<PossiblyEvaluated> {
     let mut evaluation_parameters = PropertyEvaluationParameters::new(zoom);
     evaluation_parameters.global_state = global_state;
     evaluation_parameters.canonical = Some(canonical);
@@ -198,7 +199,7 @@ pub(crate) struct SymbolLayout {
     text_radial_offset: PropertyValue<f32>,
     text_variable_anchor_offset: PropertyValue<VariableAnchorOffsetCollection>,
 
-    layout: Arc<SymbolLayoutProperties::PossiblyEvaluated>,
+    layout: Arc<SymbolLayoutProperties<PossiblyEvaluated>>,
 
     features: Vec<SymbolFeature>,
 

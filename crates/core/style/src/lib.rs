@@ -39,9 +39,9 @@
 //!   of its type `T`; `layer::LayerBase` holds the members every layer
 //!   type has.
 //! - Each layer type is a marker type that implements
-//!   `layer::StyleLayerType`, such as `layers::Background`, with
-//!   property sets such as
-//!   `layers::BackgroundPaint<S>`, one struct generic over its `property::stage`.
+//!   `layer::StyleLayerType`, such as `layers::Background`. Its
+//!   properties live in sets such as `layers::BackgroundPaintProperties<S>`,
+//!   each one struct with a type parameter for its `property::stage`.
 //! - Each layer type, the light and the sky have a property table, which
 //!   `property::table` reads to get, set and serialize properties by name.
 //!   `layers/<type>_layer_properties.rs`, `light_properties.rs` and

@@ -22,6 +22,7 @@ use mln_style::layers::fill_layer_properties::FillLayoutProperties;
 use mln_style::layers::line_layer_properties::LineLayoutProperties;
 use mln_style::layers::{Fill, Line};
 use mln_style::property::evaluated::Evaluated;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::{PropertyEvaluationParameters, StyleValue as _};
 
@@ -236,7 +237,7 @@ pub(crate) struct FillLayoutSpec;
 impl PatternLayoutSpec for FillLayoutSpec {
     type Type = Fill;
     type Bucket = FillBucket;
-    type Layout = FillLayoutProperties::PossiblyEvaluated;
+    type Layout = FillLayoutProperties<PossiblyEvaluated>;
 
     fn evaluate_layout(layer: &EvaluatedLayer<Fill>, parameters: &PropertyEvaluationParameters) -> Self::Layout {
         layer.style.layout.evaluate(parameters)
@@ -292,7 +293,7 @@ pub(crate) struct LineLayoutSpec;
 impl PatternLayoutSpec for LineLayoutSpec {
     type Type = Line;
     type Bucket = LineBucket;
-    type Layout = LineLayoutProperties::PossiblyEvaluated;
+    type Layout = LineLayoutProperties<PossiblyEvaluated>;
 
     fn evaluate_layout(layer: &EvaluatedLayer<Line>, parameters: &PropertyEvaluationParameters) -> Self::Layout {
         layer.style.layout.evaluate(parameters)

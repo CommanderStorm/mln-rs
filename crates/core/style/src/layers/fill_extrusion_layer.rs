@@ -2,6 +2,7 @@ use crate::collections::VecSet;
 use crate::expression::Dependency;
 use crate::layer::{LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
 use crate::layers::fill_extrusion_layer_properties::{FillExtrusionLayoutProperties, FillExtrusionPaintProperties};
+use crate::property::stage::{Transitionable, Unevaluated};
 use crate::property::value::StyleValue as _;
 
 /// The `fill-extrusion` layer type.
@@ -10,8 +11,8 @@ pub struct FillExtrusion;
 impl StyleLayerType for FillExtrusion {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "fill-extrusion", source: SourceKind::Geometry, from_json: true };
 
-    type LayoutProperties = FillExtrusionLayoutProperties::Unevaluated;
-    type PaintProperties = FillExtrusionPaintProperties::Transitionable;
+    type LayoutProperties = FillExtrusionLayoutProperties<Unevaluated>;
+    type PaintProperties = FillExtrusionPaintProperties<Transitionable>;
     type Extra = ();
 
     /// A color by `["elevation"]` is laid out up to each extrusion's height,

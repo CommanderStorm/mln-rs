@@ -44,6 +44,6 @@ fn only_a_change_replaces_the_style_data() {
 fn the_floor_width_follows_the_line_width() {
     let mut layer = new_layer("line", "line", "source");
     set(&mut layer, "line-width", "3");
-    let unevaluated = style_of::<Line>(&layer).paint.untransitioned();
-    assert_eq!(PropertyValue::Constant(3.0), *unevaluated.line_floor_width.value());
+    let transitioning = style_of::<Line>(&layer).paint.untransitioned();
+    assert_eq!(PropertyValue::Constant(3.0), *transitioning.line_floor_width.value());
 }

@@ -790,32 +790,40 @@ impl DynamicTransitionable {
     }
 
     #[must_use]
-    pub fn untransitioned(&self) -> DynamicUnevaluated {
+    pub fn untransitioned(&self) -> DynamicTransitioning {
         match self {
-            Self::Float(v) => DynamicUnevaluated::Float(Transitioning::new(v.value.clone())),
-            Self::Bool(v) => DynamicUnevaluated::Bool(Transitioning::new(v.value.clone())),
-            Self::Color(v) => DynamicUnevaluated::Color(Transitioning::new(v.value.clone())),
-            Self::Vec2(v) => DynamicUnevaluated::Vec2(Transitioning::new(v.value.clone())),
-            Self::LatLng(v) => DynamicUnevaluated::LatLng(Transitioning::new(v.value.clone())),
-            Self::Rotation(v) => DynamicUnevaluated::Rotation(Transitioning::new(v.value.clone())),
-            Self::String(v) => DynamicUnevaluated::String(Transitioning::new(v.value.clone())),
-            Self::Enum(v) => DynamicUnevaluated::Enum(Transitioning::new(v.value.clone())),
+            Self::Float(v) => DynamicTransitioning::Float(Transitioning::new(v.value.clone())),
+            Self::Bool(v) => DynamicTransitioning::Bool(Transitioning::new(v.value.clone())),
+            Self::Color(v) => DynamicTransitioning::Color(Transitioning::new(v.value.clone())),
+            Self::Vec2(v) => DynamicTransitioning::Vec2(Transitioning::new(v.value.clone())),
+            Self::LatLng(v) => DynamicTransitioning::LatLng(Transitioning::new(v.value.clone())),
+            Self::Rotation(v) => DynamicTransitioning::Rotation(Transitioning::new(v.value.clone())),
+            Self::String(v) => DynamicTransitioning::String(Transitioning::new(v.value.clone())),
+            Self::Enum(v) => DynamicTransitioning::Enum(Transitioning::new(v.value.clone())),
         }
     }
 
     #[must_use]
-    pub fn transitioned(&self, parameters: &TransitionParameters, prior: DynamicUnevaluated) -> DynamicUnevaluated {
+    pub fn transitioned(&self, parameters: &TransitionParameters, prior: DynamicTransitioning) -> DynamicTransitioning {
         match (self, prior) {
-            (Self::Float(v), DynamicUnevaluated::Float(p)) => DynamicUnevaluated::Float(v.transition(parameters, p)),
-            (Self::Bool(v), DynamicUnevaluated::Bool(p)) => DynamicUnevaluated::Bool(v.transition(parameters, p)),
-            (Self::Color(v), DynamicUnevaluated::Color(p)) => DynamicUnevaluated::Color(v.transition(parameters, p)),
-            (Self::Vec2(v), DynamicUnevaluated::Vec2(p)) => DynamicUnevaluated::Vec2(v.transition(parameters, p)),
-            (Self::LatLng(v), DynamicUnevaluated::LatLng(p)) => DynamicUnevaluated::LatLng(v.transition(parameters, p)),
-            (Self::Rotation(v), DynamicUnevaluated::Rotation(p)) => {
-                DynamicUnevaluated::Rotation(v.transition(parameters, p))
+            (Self::Float(v), DynamicTransitioning::Float(p)) => {
+                DynamicTransitioning::Float(v.transition(parameters, p))
             }
-            (Self::String(v), DynamicUnevaluated::String(p)) => DynamicUnevaluated::String(v.transition(parameters, p)),
-            (Self::Enum(v), DynamicUnevaluated::Enum(p)) => DynamicUnevaluated::Enum(v.transition(parameters, p)),
+            (Self::Bool(v), DynamicTransitioning::Bool(p)) => DynamicTransitioning::Bool(v.transition(parameters, p)),
+            (Self::Color(v), DynamicTransitioning::Color(p)) => {
+                DynamicTransitioning::Color(v.transition(parameters, p))
+            }
+            (Self::Vec2(v), DynamicTransitioning::Vec2(p)) => DynamicTransitioning::Vec2(v.transition(parameters, p)),
+            (Self::LatLng(v), DynamicTransitioning::LatLng(p)) => {
+                DynamicTransitioning::LatLng(v.transition(parameters, p))
+            }
+            (Self::Rotation(v), DynamicTransitioning::Rotation(p)) => {
+                DynamicTransitioning::Rotation(v.transition(parameters, p))
+            }
+            (Self::String(v), DynamicTransitioning::String(p)) => {
+                DynamicTransitioning::String(v.transition(parameters, p))
+            }
+            (Self::Enum(v), DynamicTransitioning::Enum(p)) => DynamicTransitioning::Enum(v.transition(parameters, p)),
             _ => self.untransitioned(),
         }
     }
@@ -823,7 +831,7 @@ impl DynamicTransitionable {
 
 /// One dynamic paint property in transition.
 #[derive(Clone, Debug)]
-pub enum DynamicUnevaluated {
+pub enum DynamicTransitioning {
     Float(Transitioning<PropertyValue<f32>>),
     Bool(Transitioning<PropertyValue<bool>>),
     Color(Transitioning<PropertyValue<Color>>),
@@ -834,7 +842,7 @@ pub enum DynamicUnevaluated {
     Enum(Transitioning<PropertyValue<String>>),
 }
 
-impl DynamicUnevaluated {
+impl DynamicTransitioning {
     #[must_use]
     pub fn has_transition(&self) -> bool {
         each_kind!(self, v => v.has_transition())
@@ -1102,14 +1110,14 @@ impl DynamicEvaluated {
 /// The transitioning paint values of a [`DynamicLayerStyle`], indexed by
 /// 0-based paint slot.
 #[derive(Clone, Debug, Default)]
-pub struct DynamicUnevaluatedPaint {
-    pub values: Vec<DynamicUnevaluated>,
+pub struct DynamicTransitioningPaint {
+    pub values: Vec<DynamicTransitioning>,
 }
 
-impl DynamicUnevaluatedPaint {
+impl DynamicTransitioningPaint {
     #[must_use]
     pub fn has_transition(&self) -> bool {
-        self.values.iter().any(DynamicUnevaluated::has_transition)
+        self.values.iter().any(DynamicTransitioning::has_transition)
     }
 
     #[must_use]
@@ -1244,16 +1252,16 @@ impl DynamicLayerStyle {
     }
 
     #[must_use]
-    pub fn untransitioned_paint(&self) -> DynamicUnevaluatedPaint {
-        DynamicUnevaluatedPaint { values: self.paint.iter().map(DynamicTransitionable::untransitioned).collect() }
+    pub fn untransitioned_paint(&self) -> DynamicTransitioningPaint {
+        DynamicTransitioningPaint { values: self.paint.iter().map(DynamicTransitionable::untransitioned).collect() }
     }
 
     #[must_use]
     pub fn transitioned_paint(
         &self,
         parameters: &TransitionParameters,
-        prior: DynamicUnevaluatedPaint,
-    ) -> DynamicUnevaluatedPaint {
+        prior: DynamicTransitioningPaint,
+    ) -> DynamicTransitioningPaint {
         let mut prior_iter = prior.values.into_iter();
         let values = self
             .paint
@@ -1264,7 +1272,7 @@ impl DynamicLayerStyle {
                 _ => prop.untransitioned(),
             })
             .collect();
-        DynamicUnevaluatedPaint { values }
+        DynamicTransitioningPaint { values }
     }
 }
 

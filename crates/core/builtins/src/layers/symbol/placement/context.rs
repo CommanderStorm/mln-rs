@@ -9,6 +9,7 @@ use mln_engine::placement::{CollisionGroup, Overlap};
 use mln_engine::tile::UnwrappedTileID;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{
     AlignmentType, IconTextFitType, SymbolPlacementType, SymbolZOrderType, TextRotationAlignmentType,
 };
@@ -174,7 +175,7 @@ impl<'a> PlacementContext<'a> {
         }
     }
 
-    pub(crate) fn layout(&self) -> &'a SymbolLayoutProperties::PossiblyEvaluated {
+    pub(crate) fn layout(&self) -> &'a SymbolLayoutProperties<PossiblyEvaluated> {
         &self.bucket.layout
     }
 

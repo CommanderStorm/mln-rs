@@ -3,27 +3,15 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::property::stage::{
-    PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable};
 /// The paint properties of a background layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct BackgroundPaint<S: Stage = Transitionable> {
+pub struct BackgroundPaintProperties<S: Stage = Transitionable> {
     #[property(default = Color::black())]
     pub background_color: S::Of<Color>,
     #[property(default = 1.0_f32)]
     pub background_opacity: S::Of<f32>,
     #[property(cross_faded, default = Image::default())]
     pub background_pattern: S::Of<Image>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod BackgroundPaintProperties {
-    pub type Transitionable = super::BackgroundPaint<super::Transitionable>;
-    pub type Unevaluated = super::BackgroundPaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::BackgroundPaint<super::PossiblyEvaluated>;
 }

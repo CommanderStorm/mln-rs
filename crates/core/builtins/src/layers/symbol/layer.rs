@@ -29,9 +29,10 @@ use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::hash::HashMap;
 use mln_style::layer::ErasedLayerStyle as _;
+use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
-use mln_style::layers::{Symbol, SymbolPaint};
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{AlignmentType, IconTextFitType, SymbolPlacementType, TextRotationAlignmentType};
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -114,7 +115,7 @@ impl SymbolDrawData {
 /// (`rotate_with_map`).
 #[must_use]
 pub(crate) fn icon_property_values(
-    layout: &SymbolLayoutProperties::PossiblyEvaluated,
+    layout: &SymbolLayoutProperties<PossiblyEvaluated>,
     rotate_with_map: bool,
 ) -> SymbolPropertyValues {
     let alignment = |map| if map { AlignmentType::Map } else { AlignmentType::Viewport };
@@ -126,7 +127,7 @@ pub(crate) fn icon_property_values(
 }
 
 #[must_use]
-pub(crate) fn text_property_values(layout: &SymbolLayoutProperties::PossiblyEvaluated) -> SymbolPropertyValues {
+pub(crate) fn text_property_values(layout: &SymbolLayoutProperties<PossiblyEvaluated>) -> SymbolPropertyValues {
     let rotation_alignment = *layout.text_rotation_alignment.uniform();
     SymbolPropertyValues {
         pitch_alignment: *layout.text_pitch_alignment.uniform(),
@@ -197,7 +198,7 @@ impl SymbolVertices {
         layer_id: &str,
         is_text: bool,
         paint_props: &PaintProperties,
-        evaluated: &SymbolPaintProperties::PossiblyEvaluated,
+        evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
     ) -> (SymbolVertices, Uniforms) {
         let paint = binder_attributes(res, geometry, is_text, paint_props, evaluated);
         let mut vertices = SymbolVertices { paint: paint.vertices, ..SymbolVertices::default() };
@@ -340,7 +341,7 @@ fn binder_attributes(
     geometry: &BucketGeometry,
     is_text: bool,
     paint_props: &PaintProperties,
-    evaluated: &SymbolPaintProperties::PossiblyEvaluated,
+    evaluated: &SymbolPaintProperties<PossiblyEvaluated>,
 ) -> PaintAttributes {
     if is_text {
         let binders = &paint_props.text_binders;
@@ -397,7 +398,7 @@ struct RefreshCx<'a> {
     geometry: &'a BucketGeometry,
     bucket: &'a SymbolBucket,
     layer_id: &'a str,
-    evaluated: &'a SymbolPaintProperties::PossiblyEvaluated,
+    evaluated: &'a SymbolPaintProperties<PossiblyEvaluated>,
     refresh: BucketChanges,
 }
 
@@ -552,7 +553,7 @@ impl RenderSymbolLayer {
         let is_screen_space = screen_space_prop
             .as_constant()
             .copied()
-            .unwrap_or_else(mln_style::layers::SymbolLayout::default_symbol_screen_space);
+            .unwrap_or_else(SymbolLayoutProperties::default_symbol_screen_space);
 
         let translate = if is_text { &evaluated.text_translate } else { &evaluated.icon_translate };
         let anchor = if is_text { &evaluated.text_translate_anchor } else { &evaluated.icon_translate_anchor };
@@ -690,7 +691,7 @@ impl RenderSymbolLayer {
 
 /// The block that the frame's draws of a layer of the paint values
 /// `evaluated` share.
-fn props(evaluated: &SymbolPaintProperties::PossiblyEvaluated) -> SymbolEvaluatedPropsUBO {
+fn props(evaluated: &SymbolPaintProperties<PossiblyEvaluated>) -> SymbolEvaluatedPropsUBO {
     SymbolEvaluatedPropsUBO {
         text_fill_color: evaluated.text_color.uniform().to_premultiplied(),
         text_halo_color: evaluated.text_halo_color.uniform().to_premultiplied(),
@@ -740,15 +741,17 @@ impl Layer for RenderSymbolLayer {
             mln_style::layers::symbol_layer::set_overrides(
                 &cx.values.style.layout,
                 &mut cx.evaluated.paint,
-                &cx.values.unevaluated,
+                &cx.values.transitioning,
                 parameters.global_state.as_ref(),
             );
         }
         let evaluated = &cx.evaluated.paint;
-        let has_icon_opacity = evaluated.icon_color.constant_or(&SymbolPaint::default_icon_color()).alpha() > 0.0
-            || evaluated.icon_halo_color.constant_or(&SymbolPaint::default_icon_halo_color()).alpha() > 0.0;
-        let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaint::default_text_color()).alpha() > 0.0
-            || evaluated.text_halo_color.constant_or(&SymbolPaint::default_text_halo_color()).alpha() > 0.0;
+        let has_icon_opacity = evaluated.icon_color.constant_or(&SymbolPaintProperties::default_icon_color()).alpha()
+            > 0.0
+            || evaluated.icon_halo_color.constant_or(&SymbolPaintProperties::default_icon_halo_color()).alpha() > 0.0;
+        let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaintProperties::default_text_color()).alpha()
+            > 0.0
+            || evaluated.text_halo_color.constant_or(&SymbolPaintProperties::default_text_halo_color()).alpha() > 0.0;
 
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity && self.icon_size > 0.0)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity && self.text_size > 0.0)
@@ -796,7 +799,7 @@ impl Layer for RenderSymbolLayer {
         let is_screen_space = screen_space_prop
             .as_constant()
             .copied()
-            .unwrap_or_else(mln_style::layers::SymbolLayout::default_symbol_screen_space);
+            .unwrap_or_else(SymbolLayoutProperties::default_symbol_screen_space);
         let symbol_projection_variant =
             if is_screen_space { ProjectionVariant::Mercator } else { cx.base.projection_variant };
         let is_offset = !layout.icon_offset.is_undefined();

@@ -3,32 +3,19 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::property::stage::{
-    Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-    Unevaluated,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
 use crate::types::{LayerBlendType, TranslateAnchorType};
 /// The layout properties of a fill layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
-pub struct FillLayout<S: Stage = Unevaluated> {
+pub struct FillLayoutProperties<S: Stage = Unevaluated> {
     #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub fill_sort_key: S::Of<f32>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod FillLayoutProperties {
-    pub type Unevaluated = super::FillLayout<super::Unevaluated>;
-    pub type PossiblyEvaluated = super::FillLayout<super::PossiblyEvaluated>;
-    pub type Values = super::FillLayout<super::Evaluated>;
 }
 /// The paint properties of a fill layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct FillPaint<S: Stage = Transitionable> {
+pub struct FillPaintProperties<S: Stage = Transitionable> {
     #[property(default = true)]
     pub fill_antialias: S::Of<bool>,
     #[property(data_driven, default = Color::black())]
@@ -49,14 +36,4 @@ pub struct FillPaint<S: Stage = Transitionable> {
     pub fill_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub fill_translate_anchor: S::Of<TranslateAnchorType>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod FillPaintProperties {
-    pub type Transitionable = super::FillPaint<super::Transitionable>;
-    pub type Unevaluated = super::FillPaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::FillPaint<super::PossiblyEvaluated>;
 }

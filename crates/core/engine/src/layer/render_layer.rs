@@ -299,7 +299,7 @@ impl RenderLayerBase {
 /// transition, and their evaluation for the last frame.
 pub struct LayerValues<T: StyleLayerType> {
     pub style: Arc<LayerStyle<T>>,
-    pub unevaluated: <T::PaintProperties as PaintSet>::Unevaluated,
+    pub transitioning: <T::PaintProperties as PaintSet>::Transitioning,
     pub evaluated: Arc<EvaluatedLayer<T>>,
 }
 
@@ -310,11 +310,11 @@ impl<T: StyleLayerType> LayerValues<T> {
         style: Arc<LayerStyle<T>>,
         layer_type: &'static dyn crate::layer::layer_type::ErasedLayerType,
     ) -> (RenderLayerBase, Self) {
-        let unevaluated = style.paint.untransitioned();
+        let transitioning = style.paint.untransitioned();
         let evaluated = Arc::new(EvaluatedLayer::new(Arc::clone(&style), layer_type));
         let mut base = RenderLayerBase::new(Arc::<EvaluatedLayer<T>>::clone(&evaluated));
-        base.style_dependencies = T::PaintProperties::dependencies(&unevaluated);
-        (base, LayerValues { style, unevaluated, evaluated })
+        base.style_dependencies = T::PaintProperties::dependencies(&transitioning);
+        (base, LayerValues { style, transitioning, evaluated })
     }
 
     /// The paint values evaluated for a frame, copying from the last
@@ -326,7 +326,7 @@ impl<T: StyleLayerType> LayerValues<T> {
         crossfades: bool,
     ) -> EvaluatedLayer<T> {
         let paint =
-            T::PaintProperties::evaluate_with_previous(&mut self.unevaluated, parameters, &self.evaluated.paint);
+            T::PaintProperties::evaluate_with_previous(&mut self.transitioning, parameters, &self.evaluated.paint);
         let layer_type = self.evaluated.layer_type;
         let mut evaluated = EvaluatedLayer::with_paint(Arc::clone(&self.style), paint, layer_type);
         if crossfades {
@@ -1268,9 +1268,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
 
     fn transition(&mut self, parameters: &TransitionParameters) {
         let values = &mut self.values;
-        let prior = std::mem::take(&mut values.unevaluated);
-        values.unevaluated = values.style.paint.transitioned(parameters, prior);
-        self.base.style_dependencies = <L::Style as StyleLayerType>::PaintProperties::dependencies(&values.unevaluated);
+        let prior = std::mem::take(&mut values.transitioning);
+        values.transitioning = values.style.paint.transitioned(parameters, prior);
+        self.base.style_dependencies =
+            <L::Style as StyleLayerType>::PaintProperties::dependencies(&values.transitioning);
     }
 
     fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) {
@@ -1283,7 +1284,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
     }
 
     fn has_transition(&self) -> bool {
-        <L::Style as StyleLayerType>::PaintProperties::has_transition(&self.values.unevaluated)
+        <L::Style as StyleLayerType>::PaintProperties::has_transition(&self.values.transitioning)
     }
 
     fn has_crossfade(&self) -> bool {

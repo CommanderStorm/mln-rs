@@ -17,8 +17,9 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMod
 use mln_style::color::Color;
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::expression::Dependency;
+use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
-use mln_style::layers::{Fill, FillPaint};
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::TranslateAnchorType;
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -123,7 +124,7 @@ const OUTLINE_END_ARC: &[VertexAttribute] =
 /// Whether a fill of `paint`, with a `pattern` or not, covers what is under
 /// it: one opaque color, drawn straight onto the frame rather than through
 /// a layer composite, which a layer draws only in the translucent pass.
-fn fills_opaque(pattern: bool, paint: &FillPaintProperties::PossiblyEvaluated) -> bool {
+fn fills_opaque(pattern: bool, paint: &FillPaintProperties<PossiblyEvaluated>) -> bool {
     !pattern
         && paint.fill_color.constant_or(&Color::default()).alpha() >= 1.0
         && paint.fill_opacity.constant_or(&0.0) >= 1.0
@@ -219,7 +220,7 @@ pub(crate) struct FillTile {
 impl FillTile {
     /// Updates whether the fill draws opaque from the frame's `paint` values
     /// when its cached mesh reads `color` and `opacity` from uniforms.
-    fn update_opaque(&mut self, res: &mut Resources<'_>, paint: &FillPaintProperties::PossiblyEvaluated) {
+    fn update_opaque(&mut self, res: &mut Resources<'_>, paint: &FillPaintProperties<PossiblyEvaluated>) {
         self.set_opaque(res, self.uniform_paint && fills_opaque(self.pattern, paint));
     }
 
@@ -311,7 +312,7 @@ impl TileBuilder<'_> {
         res: &mut Resources<'_>,
         tile_bucket: TileData<'_, RenderFillLayer>,
         binders: &FillBinders,
-        evaluated: &FillPaintProperties::PossiblyEvaluated,
+        evaluated: &FillPaintProperties<PossiblyEvaluated>,
     ) -> Option<FillTile> {
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
         let buffer = &binders.interleaved_vertex_buffer;
@@ -606,12 +607,12 @@ impl RenderFillLayer {
     fn props(layer: &EvaluatedLayer<Fill>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         FillEvaluatedPropsUBO {
-            color: evaluated.fill_color.constant_or(&FillPaint::default_fill_color()).to_premultiplied(),
+            color: evaluated.fill_color.constant_or(&FillPaintProperties::default_fill_color()).to_premultiplied(),
             outline_color: evaluated
                 .fill_outline_color
-                .constant_or(&FillPaint::default_fill_outline_color())
+                .constant_or(&FillPaintProperties::default_fill_outline_color())
                 .to_premultiplied(),
-            opacity: evaluated.fill_opacity.constant_or(&FillPaint::default_fill_opacity()),
+            opacity: evaluated.fill_opacity.constant_or(&FillPaintProperties::default_fill_opacity()),
             fade: layer.crossfade.t,
             from_scale: layer.crossfade.from_scale,
             to_scale: layer.crossfade.to_scale,
@@ -640,10 +641,10 @@ impl Layer for RenderFillLayer {
     /// where it is translated in the viewport.
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &mut cx.evaluated.paint;
-        if cx.values.unevaluated.fill_outline_color.is_undefined() {
+        if cx.values.transitioning.fill_outline_color.is_undefined() {
             evaluated.fill_outline_color = evaluated.fill_color.clone();
         }
-        let opaque = fills_opaque(!cx.values.unevaluated.fill_pattern.is_undefined(), evaluated);
+        let opaque = fills_opaque(!cx.values.transitioning.fill_pattern.is_undefined(), evaluated);
         let shows = *evaluated.fill_layer_opacity.uniform() > 0.0;
         let evaluation = if shows && opaque {
             Evaluation::OPAQUE
@@ -656,7 +657,7 @@ impl Layer for RenderFillLayer {
             && *evaluated.fill_translate_anchor.uniform() == TranslateAnchorType::Viewport
             && *evaluated.fill_translate.uniform() != [0.0, 0.0];
         let drapes_by_zoom = shows
-            && (!cx.values.unevaluated.fill_pattern.is_undefined()
+            && (!cx.values.transitioning.fill_pattern.is_undefined()
                 || *evaluated.fill_translate.uniform() != [0.0, 0.0]
                 || (evaluated.fill_color.dependencies()
                     | evaluated.fill_outline_color.dependencies()
@@ -676,7 +677,7 @@ impl Layer for RenderFillLayer {
     ) -> Option<FillTile> {
         let render_data = tile.data_for_pass(RenderPass::TRANSLUCENT)?;
         let binders = render_data.bucket.paint_property_binders.get(&cx.base.style.base().id)?;
-        let pattern = !cx.values.unevaluated.fill_pattern.is_undefined();
+        let pattern = !cx.values.transitioning.fill_pattern.is_undefined();
         let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
         // The outlines draw as lines, or as quads on a device that draws no
         // `LINE_WIDTH` lines and rasterizes on the GPU.
@@ -701,7 +702,7 @@ impl Layer for RenderFillLayer {
             fill_program,
             outline_program,
             pattern,
-            outline_is_fill_color: cx.values.unevaluated.fill_outline_color.is_undefined(),
+            outline_is_fill_color: cx.values.transitioning.fill_outline_color.is_undefined(),
             projection_variant: cx.base.projection_variant,
             outline_quad: self.outline_quad.as_ref().filter(|_| outlines == Outlines::Instanced),
             pulled_indexes: self.pulled_indexes.as_ref().filter(|_| outlines == Outlines::Pulled),

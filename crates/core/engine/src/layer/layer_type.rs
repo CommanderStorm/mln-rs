@@ -31,7 +31,7 @@ use crate::tile_store::contents::GeometryContents;
 /// The values of a layer of the style half `T` for a frame.
 pub struct EvaluatedLayer<T: StyleLayerType> {
     pub style: Arc<LayerStyle<T>>,
-    pub paint: <T::PaintProperties as PaintSet>::Evaluated,
+    pub paint: <T::PaintProperties as PaintSet>::PossiblyEvaluated,
     /// The default for a type without cross-faded properties.
     pub crossfade: CrossfadeParameters,
     /// The `RenderPass` bits the layer draws in.
@@ -58,7 +58,7 @@ impl<T: StyleLayerType> EvaluatedLayer<T> {
     /// passes.
     pub fn with_paint(
         style: Arc<LayerStyle<T>>,
-        paint: <T::PaintProperties as PaintSet>::Evaluated,
+        paint: <T::PaintProperties as PaintSet>::PossiblyEvaluated,
         layer_type: &'static dyn ErasedLayerType,
     ) -> Self {
         EvaluatedLayer { style, paint, crossfade: CrossfadeParameters::default(), render_passes: 0, layer_type }
@@ -388,15 +388,16 @@ mod tests {
     use mln_style::color::Color;
     use mln_style::layers::{Background, BackgroundPaintProperties, Circle};
     use mln_style::property::evaluated::Evaluated;
+    use mln_style::property::stage::PossiblyEvaluated;
 
     use super::*;
     use crate::tests::types::layers::{TestBackground, TestFeatures};
 
     fn background() -> Arc<dyn ErasedEvaluatedLayer> {
-        let paint = BackgroundPaintProperties::PossiblyEvaluated {
+        let paint = BackgroundPaintProperties::<PossiblyEvaluated> {
             background_color: Evaluated::Constant(Color::rgba(0.25, 0.5, 0.75, 1.0)),
             background_opacity: Evaluated::Constant(0.5),
-            ..BackgroundPaintProperties::PossiblyEvaluated::default()
+            ..BackgroundPaintProperties::<PossiblyEvaluated>::default()
         };
         let style = Arc::new(LayerStyle::<Background>::new("background".to_owned(), String::new()));
         let crossfade = CrossfadeParameters { from_scale: 2.0, to_scale: 1.0, t: 0.25 };

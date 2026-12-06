@@ -24,8 +24,9 @@ use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType}
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode, Rgba};
 use mln_style::StyleValue as _;
 use mln_style::bitmap::PremultipliedImage;
+use mln_style::layers::Heatmap;
 use mln_style::layers::heatmap_layer_properties::{HeatmapPaintProperties, default_heatmap_color};
-use mln_style::layers::{Heatmap, HeatmapPaint};
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::size::Size;
 
 use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
@@ -62,7 +63,7 @@ pub(crate) struct RenderHeatmapLayer {
 
 impl RenderHeatmapLayer {
     fn update_color_ramp(&mut self, values: &LayerValues<Heatmap>) {
-        let mut color_value = values.unevaluated.heatmap_color.value().clone();
+        let mut color_value = values.transitioning.heatmap_color.value().clone();
         if color_value.is_undefined() {
             color_value = default_heatmap_color();
         }
@@ -99,7 +100,7 @@ impl Layer for RenderHeatmapLayer {
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         // Build the ramp here rather than in transition(), which has no global state.
-        if self.color_ramp_state.update(cx.values.unevaluated.heatmap_color.value(), cx.parameters) {
+        if self.color_ramp_state.update(cx.values.transitioning.heatmap_color.value(), cx.parameters) {
             self.update_color_ramp(cx.values);
         }
         let evaluated = &*cx.evaluated;
@@ -230,10 +231,10 @@ impl RenderHeatmapLayer {
 
     /// The block that the tiles' draws into the target share, of a
     /// layer of the paint values `evaluated`.
-    fn tile_props(evaluated: &HeatmapPaintProperties::PossiblyEvaluated) -> HeatmapEvaluatedPropsUBO {
+    fn tile_props(evaluated: &HeatmapPaintProperties<PossiblyEvaluated>) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
-            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaint::default_heatmap_weight()),
-            radius: evaluated.heatmap_radius.constant_or(&HeatmapPaint::default_heatmap_radius()),
+            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight()),
+            radius: evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius()),
             intensity: *evaluated.heatmap_intensity.uniform(),
             padding: 0.0,
         }

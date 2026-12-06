@@ -4,10 +4,7 @@
 use crate::color::Color;
 use crate::expression::{Formatted, Image};
 use crate::padding::Padding;
-use crate::property::stage::{
-    Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-    Unevaluated,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
 use crate::types::{
     AlignmentType, IconOverlapType, IconTextFitType, SymbolAnchorType,
     SymbolHeightAnchorType, SymbolPlacementType, SymbolZOrderType, TextJustifyType,
@@ -18,7 +15,7 @@ use crate::types::{
 /// The layout properties of a symbol layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
-pub struct SymbolLayout<S: Stage = Unevaluated> {
+pub struct SymbolLayoutProperties<S: Stage = Unevaluated> {
     #[property(default = false)]
     pub icon_allow_overlap: S::Of<bool>,
     #[property(data_driven, default = SymbolAnchorType::Center)]
@@ -118,20 +115,10 @@ pub struct SymbolLayout<S: Stage = Unevaluated> {
     #[property(default = Vec::new())]
     pub text_writing_mode: S::Of<Vec<TextWritingModeType>>,
 }
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod SymbolLayoutProperties {
-    pub type Unevaluated = super::SymbolLayout<super::Unevaluated>;
-    pub type PossiblyEvaluated = super::SymbolLayout<super::PossiblyEvaluated>;
-    pub type Values = super::SymbolLayout<super::Evaluated>;
-}
 /// The paint properties of a symbol layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct SymbolPaint<S: Stage = Transitionable> {
+pub struct SymbolPaintProperties<S: Stage = Transitionable> {
     #[property(data_driven, default = Color::black())]
     pub icon_color: S::Of<Color>,
     #[property(data_driven, default = 0.0_f32)]
@@ -160,14 +147,4 @@ pub struct SymbolPaint<S: Stage = Transitionable> {
     pub text_translate: S::Of<[f32; 2]>,
     #[property(default = TranslateAnchorType::Map)]
     pub text_translate_anchor: S::Of<TranslateAnchorType>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod SymbolPaintProperties {
-    pub type Transitionable = super::SymbolPaint<super::Transitionable>;
-    pub type Unevaluated = super::SymbolPaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::SymbolPaint<super::PossiblyEvaluated>;
 }

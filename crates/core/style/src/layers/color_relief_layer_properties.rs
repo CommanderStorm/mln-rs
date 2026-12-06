@@ -2,28 +2,16 @@
 // (tools/style-codegen/v8.json). Do not edit.
 
 use crate::color::Color;
-use crate::property::stage::{
-    PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable};
 use crate::types::ResamplingType;
 /// The paint properties of a color-relief layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct ColorReliefPaint<S: Stage = Transitionable> {
+pub struct ColorReliefPaintProperties<S: Stage = Transitionable> {
     #[property(color_ramp, elevation, default = Color::default())]
     pub color_relief_color: S::ColorRamp,
     #[property(default = 1.0_f32)]
     pub color_relief_opacity: S::Of<f32>,
     #[property(default = ResamplingType::Linear)]
     pub resampling: S::Of<ResamplingType>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod ColorReliefPaintProperties {
-    pub type Transitionable = super::ColorReliefPaint<super::Transitionable>;
-    pub type Unevaluated = super::ColorReliefPaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::ColorReliefPaint<super::PossiblyEvaluated>;
 }

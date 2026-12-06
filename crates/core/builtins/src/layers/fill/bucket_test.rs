@@ -12,9 +12,10 @@ use mln_style::crs::WorldMapping;
 use mln_style::feature::Value;
 use mln_style::geometry::FeatureType;
 use mln_style::layer::{LayerStyle, convert_layer};
+use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
-use mln_style::layers::{Fill, FillPaint};
 use mln_style::property::evaluated::Evaluated;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use parking_lot::Mutex;
@@ -33,12 +34,12 @@ fn data_driven_fill_bucket(fill_color: &serde_json::Value) -> FillBucket {
     let layer = convert_layer(crate::registry().style(), &Convertible::from(&json), &mut error)
         .unwrap_or_else(|| panic!("{}", error.message));
     let style = LayerStyle::<Fill>::recover_ref(&**layer.style()).expect("a fill layer");
-    let evaluated = FillPaintProperties::PossiblyEvaluated {
+    let evaluated = FillPaintProperties::<PossiblyEvaluated> {
         fill_color: Evaluated::PerFeature {
             expression: style.paint.fill_color.value.as_expression().expect("an expression").clone(),
-            default: FillPaint::default_fill_color(),
+            default: FillPaintProperties::default_fill_color(),
         },
-        ..FillPaintProperties::PossiblyEvaluated::default()
+        ..FillPaintProperties::<PossiblyEvaluated>::default()
     };
     let properties = Arc::new(EvaluatedLayer::<Fill>::with_paint(
         LayerStyle::recover(layer.style()).unwrap(),

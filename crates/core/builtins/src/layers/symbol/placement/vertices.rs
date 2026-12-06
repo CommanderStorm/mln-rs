@@ -605,6 +605,7 @@ mod tests {
     use mln_style::geo::LatLng;
     use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
     use mln_style::property::evaluated::Evaluated;
+    use mln_style::property::stage::PossiblyEvaluated;
     use mln_style::property::value::PropertyValue;
     use mln_style::size::Size;
     use mln_style::tile_id::CanonicalTileID;
@@ -618,7 +619,7 @@ mod tests {
     /// A bucket with text, placed at points or `along_line`, whose labels
     /// may turn upright.
     fn bucket(along_line: bool) -> SymbolBucket {
-        let mut layout = SymbolLayoutProperties::PossiblyEvaluated::default();
+        let mut layout = SymbolLayoutProperties::<PossiblyEvaluated>::default();
         if along_line {
             layout.symbol_placement = Evaluated::Constant(SymbolPlacementType::Line);
         }

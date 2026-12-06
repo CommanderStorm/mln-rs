@@ -4,6 +4,7 @@ use mln_style::feature::{GeometryCollection, GeometryCoordinates};
 use mln_style::geometry::Point;
 use mln_style::layers::fill_extrusion_layer_properties::FillExtrusionLayoutProperties;
 use mln_style::property::evaluated::Evaluated;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 
@@ -31,7 +32,7 @@ fn walls_by_clip_lines_keep_their_own_normals() {
 fn a_polygon_rounded_off_the_tile_adds_nothing() {
     // Only the corner at (0, 100) is on the tile, and rounding cuts it off.
     let triangle = collection(&[&[(0, 100), (-10, 90), (-10, 110), (0, 100)]]);
-    let layout = FillExtrusionLayoutProperties::PossiblyEvaluated {
+    let layout = FillExtrusionLayoutProperties::<PossiblyEvaluated> {
         fill_extrusion_rounded_corner_distance: Evaluated::Constant(100.0),
     };
     let mut bucket = FillExtrusionBucket::new(layout, LayerBinders::default(), SubdivisionGranularitySetting::none());
@@ -44,7 +45,7 @@ fn a_polygon_rounded_off_the_tile_adds_nothing() {
 /// to its own vertices.
 fn extrude_on_the_globe(polygon: &GeometryCollection, tile: &CanonicalTileID) -> FillExtrusionBucket {
     let mut bucket = FillExtrusionBucket::new(
-        FillExtrusionLayoutProperties::PossiblyEvaluated::default(),
+        FillExtrusionLayoutProperties::<PossiblyEvaluated>::default(),
         LayerBinders::default(),
         SubdivisionGranularitySetting::globe(),
     );

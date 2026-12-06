@@ -9,11 +9,12 @@ use mln_style::constants::EXTENT;
 use mln_style::feature::{GeometryCollection, GeometryCoordinate};
 use mln_style::geometry::Point;
 use mln_style::layers::heatmap_layer_properties::HeatmapPaintProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 
 use crate::layers::segments::{Indexed, SegmentBase, add_point_quads};
 
 mln_engine::paint_property_binders!(
-    pub struct HeatmapBinders for HeatmapPaintProperties::PossiblyEvaluated {
+    pub struct HeatmapBinders for HeatmapPaintProperties<PossiblyEvaluated> {
         heatmap_radius: PaintPropertyBinder<f32> => ["radius"],
         heatmap_weight: PaintPropertyBinder<f32> => ["weight"],
     }

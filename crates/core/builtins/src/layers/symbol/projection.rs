@@ -13,6 +13,7 @@ use mln_engine::tile::UnwrappedTileID;
 use mln_style::feature::GeometryCoordinate;
 use mln_style::geometry::Point;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::SymbolHeightAnchorType;
 
 use crate::layers::symbol::bucket::{
@@ -156,7 +157,7 @@ impl<'a> SymbolHeights<'a> {
     pub(crate) fn new(
         ground: Option<&'a TerrainElevation>,
         tile: UnwrappedTileID,
-        layout: &SymbolLayoutProperties::PossiblyEvaluated,
+        layout: &SymbolLayoutProperties<PossiblyEvaluated>,
     ) -> Self {
         let from_ground = *layout.symbol_height_anchor.uniform() == SymbolHeightAnchorType::Ground
             && !*layout.symbol_screen_space.uniform();

@@ -17,6 +17,7 @@ use crate::log_target;
 use crate::property::evaluated::Evaluated;
 use crate::property::expression::PropertyExpression;
 use crate::property::set::OverridableSection;
+use crate::property::stage::{PossiblyEvaluated, Transitionable, Transitioning, Unevaluated};
 use crate::property::value::{PropertyValue, StyleValue as _};
 
 /// The `symbol` layer type.
@@ -25,8 +26,8 @@ pub struct Symbol;
 impl StyleLayerType for Symbol {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "symbol", source: SourceKind::Geometry, from_json: true };
 
-    type LayoutProperties = SymbolLayoutProperties::Unevaluated;
-    type PaintProperties = SymbolPaintProperties::Transitionable;
+    type LayoutProperties = SymbolLayoutProperties<Unevaluated>;
+    type PaintProperties = SymbolPaintProperties<Transitionable>;
     type Extra = ();
 
     fn has_section_overrides(style: &LayerStyle<Self>) -> bool {
@@ -196,9 +197,9 @@ pub(crate) fn format_section_override(default_value: Evaluated<crate::color::Col
 }
 
 pub fn set_overrides(
-    overrides: &SymbolLayoutProperties::Unevaluated,
-    overridable: &mut SymbolPaintProperties::PossiblyEvaluated,
-    unevaluated: &SymbolPaintProperties::Unevaluated,
+    overrides: &SymbolLayoutProperties<Unevaluated>,
+    overridable: &mut SymbolPaintProperties<PossiblyEvaluated>,
+    transitioning: &SymbolPaintProperties<Transitioning>,
     global_state: Option<&Arc<GlobalStateMap>>,
 ) {
     if !SymbolLayerPaintPropertyOverrides::has_overrides(&overrides.text_field) {
@@ -208,21 +209,19 @@ pub fn set_overrides(
     // Wrapping a folded constant would drop the GlobalState dependency from
     // the wrapper and exempt the bucket from relayout tracking.
     if value.is_constant() {
-        let unevaluated_value = unevaluated.text_color.value();
-        if let Some(expression) = unevaluated_value.as_expression()
-            && unevaluated_value.dependencies().intersects(Dependency::GLOBAL_STATE)
+        let transitioning_value = transitioning.text_color.value();
+        if let Some(expression) = transitioning_value.as_expression()
+            && transitioning_value.dependencies().intersects(Dependency::GLOBAL_STATE)
         {
             let mut retained = expression.clone();
             retained.capture_global_state(global_state.cloned());
-            *value = Evaluated::PerFeature {
-                expression: retained,
-                default: crate::layers::SymbolPaint::default_text_color(),
-            };
+            *value =
+                Evaluated::PerFeature { expression: retained, default: SymbolPaintProperties::default_text_color() };
         }
     }
     let override_ = format_section_override(std::mem::take(value), "text-color".to_owned());
     *value = Evaluated::PerFeature {
         expression: PropertyExpression::new(Arc::new(override_)),
-        default: crate::layers::SymbolPaint::default_text_color(),
+        default: SymbolPaintProperties::default_text_color(),
     };
 }

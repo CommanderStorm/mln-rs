@@ -119,8 +119,7 @@ fn field(property: &Property, scope: Scope) -> TokenStream {
     }
 }
 
-/// The struct of a layer type's paint or layout properties, and a module of
-/// aliases for the struct at each of its stages.
+/// The struct of a layer type's paint or layout properties.
 fn set(layer_type: &str, name: &str, scope: Scope, properties: &[Property]) -> TokenStream {
     let doc = format!(" The {} properties of a {layer_type} layer.", scope.name());
     let (scope_ident, home) = (format_ident!("{}", scope.name()), format_ident!("{}", scope.home_stage()));
@@ -133,21 +132,6 @@ fn set(layer_type: &str, name: &str, scope: Scope, properties: &[Property]) -> T
             pub line_floor_width: S::Derived<f32>,
         }
     });
-    let stages = match scope {
-        Scope::Layout => {
-            [("Unevaluated", "Unevaluated"), ("PossiblyEvaluated", "PossiblyEvaluated"), ("Values", "Evaluated")]
-        }
-        Scope::Paint => [
-            ("Transitionable", "Transitionable"),
-            ("Unevaluated", "Transitioning"),
-            ("PossiblyEvaluated", "PossiblyEvaluated"),
-        ],
-    };
-    let aliases = stages.iter().map(|(alias, stage)| {
-        let (alias, stage) = (format_ident!("{alias}"), format_ident!("{stage}"));
-        quote! { pub type #alias = super::#name<super::#stage>; }
-    });
-    let module = format_ident!("{name}Properties");
     quote! {
         #[doc = #doc]
         #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -155,12 +139,6 @@ fn set(layer_type: &str, name: &str, scope: Scope, properties: &[Property]) -> T
         pub struct #name<S: Stage = #home> {
             #(#fields)*
             #derived
-        }
-
-        /// The set at each of its stages.
-        #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
-        pub mod #module {
-            #(#aliases)*
         }
     }
 }
@@ -192,12 +170,9 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
         "crate::property::stage::PropertySet".into(),
         "crate::property::stage::Stage".into(),
         "crate::property::stage::Transitionable".into(),
-        "crate::property::stage::Transitioning".into(),
-        "crate::property::stage::PossiblyEvaluated".into(),
     ];
     if has_layout {
         imports.push("crate::property::stage::Unevaluated".into());
-        imports.push("crate::property::stage::Evaluated".into());
     }
     imports.extend(imports_for(layer.paint_properties.iter().chain(&layer.layout_properties)));
     let heatmap_color = layer.paint_properties.iter().find(|p| p.name == "heatmap-color");
@@ -214,8 +189,9 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
         );
     }
 
-    let layout = has_layout.then(|| set(&layer.kind, &format!("{t}Layout"), Scope::Layout, &layer.layout_properties));
-    let paint = set(&layer.kind, &format!("{t}Paint"), Scope::Paint, &layer.paint_properties);
+    let layout =
+        has_layout.then(|| set(&layer.kind, &format!("{t}LayoutProperties"), Scope::Layout, &layer.layout_properties));
+    let paint = set(&layer.kind, &format!("{t}PaintProperties"), Scope::Paint, &layer.paint_properties);
     let heatmap_color = heatmap_color.map(default_heatmap_color);
     file(
         imports,

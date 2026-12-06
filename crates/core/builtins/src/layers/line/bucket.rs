@@ -15,9 +15,10 @@ use mln_style::expression::{EvaluationContext, Image, Value};
 use mln_style::feature::{GeometryCoordinates, GeometryTileFeature};
 use mln_style::geometry::FeatureType;
 use mln_style::layers::Line;
-use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaint, LinePaintProperties};
+use mln_style::layers::line_layer_properties::{LineLayoutProperties, LinePaintProperties};
 use mln_style::property::evaluated::Evaluated;
 use mln_style::property::expression::PropertyExpression;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_style::types::LineCapType;
@@ -30,7 +31,7 @@ use crate::layers::tessellator::Tessellator;
 use crate::log_target;
 
 mln_engine::paint_property_binders!(
-    pub struct LineBinders for LinePaintProperties::PossiblyEvaluated {
+    pub struct LineBinders for LinePaintProperties<PossiblyEvaluated> {
         line_blur: PaintPropertyBinder<f32> => ["blur"],
         line_color: PaintPropertyBinder<Color> => ["color"],
         line_floor_width: PaintPropertyBinder<f32> => ["floorwidth"],
@@ -159,7 +160,7 @@ impl PaintPropertyBinderBase for DashArrayBinder {
 
 #[derive(Clone, mln_wire::Wire)]
 pub(crate) struct LineBucket {
-    pub(crate) layout: LineLayoutProperties::PossiblyEvaluated,
+    pub(crate) layout: LineLayoutProperties<PossiblyEvaluated>,
     pub(crate) vertices: GeometryVec<LineLayoutVertex>,
     pub(crate) triangles: GeometryVec<u16>,
     pub(crate) segments: Vec<SegmentBase>,
@@ -175,7 +176,7 @@ impl LineBucket {
     /// `subdivision_granularity` says.
     #[must_use]
     pub(crate) fn new(
-        layout: LineLayoutProperties::PossiblyEvaluated,
+        layout: LineLayoutProperties<PossiblyEvaluated>,
         mut paint_property_binders: LayerBinders<LineBinders>,
         tile: OverscaledTileID,
         subdivision_granularity: SubdivisionGranularitySetting,
@@ -203,17 +204,17 @@ impl LineBucket {
         let translate = evaluated.line_translate.uniform();
         let offset = evaluated_or_max(
             evaluated.line_offset.constant(),
-            LinePaint::default_line_offset(),
+            LinePaintProperties::default_line_offset(),
             binders.and_then(|b| b.line_offset.statistics.max()),
         );
         let mut line_width = evaluated_or_max(
             evaluated.line_width.constant(),
-            LinePaint::default_line_width(),
+            LinePaintProperties::default_line_width(),
             binders.and_then(|b| b.line_width.statistics.max()),
         );
         let gap_width = evaluated_or_max(
             evaluated.line_gap_width.constant(),
-            LinePaint::default_line_gap_width(),
+            LinePaintProperties::default_line_gap_width(),
             binders.and_then(|b| b.line_gap_width.statistics.max()),
         );
         if gap_width != 0.0 {

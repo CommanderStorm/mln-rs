@@ -1,5 +1,6 @@
 use crate::layer::{LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
 use crate::layers::fill_layer_properties::{FillLayoutProperties, FillPaintProperties};
+use crate::property::stage::{PossiblyEvaluated, Transitionable, Unevaluated};
 use crate::property::value::PropertyValue;
 use crate::types::LayerBlendType;
 
@@ -9,8 +10,8 @@ pub struct Fill;
 impl StyleLayerType for Fill {
     const INFO: LayerTypeInfo = LayerTypeInfo { name: "fill", source: SourceKind::Geometry, from_json: true };
 
-    type LayoutProperties = FillLayoutProperties::Unevaluated;
-    type PaintProperties = FillPaintProperties::Transitionable;
+    type LayoutProperties = FillLayoutProperties<Unevaluated>;
+    type PaintProperties = FillPaintProperties<Transitionable>;
     type Extra = ();
 
     /// Fills round their corners only in tiles laid out to, so turning
@@ -21,7 +22,7 @@ impl StyleLayerType for Fill {
         !rounds_corners(before) && rounds_corners(after)
     }
 
-    fn layer_blend(paint: &FillPaintProperties::PossiblyEvaluated) -> LayerBlendType {
+    fn layer_blend(paint: &FillPaintProperties<PossiblyEvaluated>) -> LayerBlendType {
         *paint.fill_layer_blend.uniform()
     }
 }

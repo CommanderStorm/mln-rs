@@ -78,7 +78,7 @@ impl RenderColorReliefLayer {
     /// Makes the ramps of the layer's `values`.
     fn update_color_ramp(&mut self, values: &LayerValues<ColorRelief>) {
         // Get the color property value, using default if undefined
-        let mut color_value = values.unevaluated.color_relief_color.value().clone();
+        let mut color_value = values.transitioning.color_relief_color.value().clone();
         if color_value.is_undefined() {
             color_value = ColorRampPropertyValue::default();
             if color_value.is_undefined() {
@@ -261,7 +261,7 @@ impl Layer for RenderColorReliefLayer {
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         // Build the ramp here rather than in transition(), which has no global state.
-        if self.color_ramp_state.update(cx.values.unevaluated.color_relief_color.value(), cx.parameters) {
+        if self.color_ramp_state.update(cx.values.transitioning.color_relief_color.value(), cx.parameters) {
             self.update_color_ramp(cx.values);
         }
         let opacity = *cx.evaluated.paint.color_relief_opacity.uniform();

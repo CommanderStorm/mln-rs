@@ -50,7 +50,7 @@ impl RenderBackgroundLayer {
     /// even to a name that no image has, which draws nothing.
     fn built_for(values: &LayerValues<Background>) -> (RenderPass, bool) {
         let layer = &*values.evaluated;
-        let has_pattern = !values.unevaluated.background_pattern.is_undefined();
+        let has_pattern = !values.transitioning.background_pattern.is_undefined();
         (RenderPass(layer.render_passes), has_pattern)
     }
 
@@ -257,7 +257,7 @@ impl Layer for RenderBackgroundLayer {
         let evaluated = &cx.evaluated.paint;
         let opacity = *evaluated.background_opacity.uniform();
         let color = *evaluated.background_color.uniform();
-        let pattern = !cx.values.unevaluated.background_pattern.is_undefined();
+        let pattern = !cx.values.transitioning.background_pattern.is_undefined();
         let evaluation = if opacity == 0.0 {
             Evaluation::NONE
         } else if pattern || opacity < 1.0 || color.alpha() < 1.0 {

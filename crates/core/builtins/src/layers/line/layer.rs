@@ -21,8 +21,9 @@ use mln_style::color::Color;
 use mln_style::expression::EvaluationContext;
 use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Line;
-use mln_style::layers::line_layer_properties::{LinePaint, LinePaintProperties};
+use mln_style::layers::line_layer_properties::LinePaintProperties;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -174,7 +175,7 @@ pub(crate) struct RenderLineLayer {
 impl RenderLineLayer {
     // query
     fn line_width(
-        evaluated: &LinePaintProperties::PossiblyEvaluated,
+        evaluated: &LinePaintProperties<PossiblyEvaluated>,
         feature: &dyn mln_style::feature::GeometryTileFeature,
         zoom: f64,
         feature_state: &mln_style::feature::FeatureState,
@@ -257,7 +258,7 @@ impl Layer for RenderLineLayer {
         // Check the ramp here rather than in transition(), which has no global
         // state. The next draw of a gradient builds it, where the device's
         // texture size is known.
-        if self.color_ramp_state.update(cx.values.unevaluated.line_gradient.value(), cx.parameters) {
+        if self.color_ramp_state.update(cx.values.transitioning.line_gradient.value(), cx.parameters) {
             self.color_ramp_texture = None;
         }
         let evaluated = &cx.evaluated.paint;
@@ -365,7 +366,7 @@ impl Layer for RenderLineLayer {
     /// with when its bucket has no per-feature patterns. A layer with a
     /// `line-pattern` draws no dashes.
     fn update(&mut self, cx: UpdateCx<'_, '_, Self>, tiles: &[FrameTile<'_, RenderLineLayer>]) {
-        if !cx.values.unevaluated.line_pattern.is_undefined() {
+        if !cx.values.transitioning.line_pattern.is_undefined() {
             return;
         }
         for tile in tiles {
@@ -460,7 +461,7 @@ impl RenderLineLayer {
         cx: &mut TileCx<'_, '_, Self>,
         tile_bucket: TileData<'_, RenderLineLayer>,
         binders: &LineBinders,
-        evaluated: &LinePaintProperties::PossiblyEvaluated,
+        evaluated: &LinePaintProperties<PossiblyEvaluated>,
         pass: RenderPass,
     ) -> Option<LineTile> {
         let res = &mut cx.res;
@@ -470,7 +471,7 @@ impl RenderLineLayer {
         let paint = binders.paint(evaluated, paint.as_ref());
 
         // A pattern disables the dash array.
-        let has_pattern = !cx.values.unevaluated.line_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.line_pattern.is_undefined();
         let has_dasharray = !has_pattern
             && (!evaluated.line_dasharray.is_constant() || !evaluated.line_dasharray.faded().from.is_empty());
         // A constant dash array's texture is the layer's, bound with the
@@ -480,7 +481,7 @@ impl RenderLineLayer {
         } else {
             None
         };
-        let has_gradient = !cx.values.unevaluated.line_gradient.value().is_undefined();
+        let has_gradient = !cx.values.transitioning.line_gradient.value().is_undefined();
 
         let mut textures = Textures::default();
         let mut atlases = None;
@@ -543,7 +544,7 @@ impl RenderLineLayer {
     /// [`STEP_RAMP_WIDTH`], so that each step lands where it should.
     fn color_ramp_texture(&mut self, res: &mut Resources<'_>, values: &LayerValues<Line>) -> Option<Texture> {
         if self.color_ramp_texture.is_none() {
-            let color_value = values.unevaluated.line_gradient.value();
+            let color_value = values.transitioning.line_gradient.value();
             let steps = color_ramp_steps(color_value);
             let width = if steps { STEP_RAMP_WIDTH.min(res.caps().max_texture_size) } else { BLENDED_RAMP_WIDTH };
             let image = color_ramp_image(
@@ -723,13 +724,13 @@ impl RenderLineLayer {
     fn props(layer: &EvaluatedLayer<Line>) -> LineEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         LineEvaluatedPropsUBO {
-            color: evaluated.line_color.constant_or(&LinePaint::default_line_color()).to_premultiplied(),
-            blur: evaluated.line_blur.constant_or(&LinePaint::default_line_blur()),
-            opacity: evaluated.line_opacity.constant_or(&LinePaint::default_line_opacity()),
-            gapwidth: evaluated.line_gap_width.constant_or(&LinePaint::default_line_gap_width()),
-            offset: evaluated.line_offset.constant_or(&LinePaint::default_line_offset()),
-            width: evaluated.line_width.constant_or(&LinePaint::default_line_width()),
-            floorwidth: evaluated.line_floor_width.constant_or(&LinePaint::default_line_floor_width()),
+            color: evaluated.line_color.constant_or(&LinePaintProperties::default_line_color()).to_premultiplied(),
+            blur: evaluated.line_blur.constant_or(&LinePaintProperties::default_line_blur()),
+            opacity: evaluated.line_opacity.constant_or(&LinePaintProperties::default_line_opacity()),
+            gapwidth: evaluated.line_gap_width.constant_or(&LinePaintProperties::default_line_gap_width()),
+            offset: evaluated.line_offset.constant_or(&LinePaintProperties::default_line_offset()),
+            width: evaluated.line_width.constant_or(&LinePaintProperties::default_line_width()),
+            floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::default_line_floor_width()),
             pad0: 0.0,
             pad1: 0.0,
         }

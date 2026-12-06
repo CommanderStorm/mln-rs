@@ -26,7 +26,7 @@ use mln_style::expression::{Dependency, EvaluationContext, GlobalStateMap, Unava
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature};
 use mln_style::layer::dynamic::{
     DynamicDefault, DynamicEvaluated, DynamicEvaluatedPaint, DynamicLayerStyle, DynamicPropertyValue,
-    DynamicStyleLayerType, DynamicUnevaluatedPaint,
+    DynamicStyleLayerType, DynamicTransitioningPaint,
 };
 use mln_style::layer::{ErasedLayerStyle, ErasedStyleLayerType, SourceKind};
 use mln_style::property::evaluated::Evaluated;
@@ -522,22 +522,22 @@ impl ErasedEvaluatedLayer for DynamicEvaluatedLayer {
 /// Dynamic counterpart to [`LayerValues`](crate::layer::LayerValues).
 pub struct DynamicLayerValues {
     pub style: Arc<DynamicLayerStyle>,
-    pub unevaluated: DynamicUnevaluatedPaint,
+    pub transitioning: DynamicTransitioningPaint,
     pub evaluated: Arc<DynamicEvaluatedLayer>,
 }
 
 impl DynamicLayerValues {
     fn new(style: Arc<DynamicLayerStyle>, layer_type: &'static DynamicLayerType) -> (RenderLayerBase, Self) {
-        let unevaluated = style.untransitioned_paint();
+        let transitioning = style.untransitioned_paint();
         let evaluated = Arc::new(DynamicEvaluatedLayer::new(Arc::clone(&style), layer_type));
         let mut base = RenderLayerBase::new(Arc::<DynamicEvaluatedLayer>::clone(&evaluated));
-        base.style_dependencies = unevaluated.dependencies() | style.base().members().dependencies();
-        (base, DynamicLayerValues { style, unevaluated, evaluated })
+        base.style_dependencies = transitioning.dependencies() | style.base().members().dependencies();
+        (base, DynamicLayerValues { style, transitioning, evaluated })
     }
 
     fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) -> DynamicEvaluatedLayer {
         let paint =
-            self.unevaluated.evaluate_with_previous(self.style.dynamic_type(), parameters, &self.evaluated.paint);
+            self.transitioning.evaluate_with_previous(self.style.dynamic_type(), parameters, &self.evaluated.paint);
         DynamicEvaluatedLayer {
             style: Arc::clone(&self.style),
             paint,
@@ -1612,10 +1612,10 @@ impl RenderLayer for DynamicHosted {
     }
 
     fn transition(&mut self, parameters: &TransitionParameters) {
-        let prior = std::mem::take(&mut self.values.unevaluated);
-        self.values.unevaluated = self.values.style.transitioned_paint(parameters, prior);
+        let prior = std::mem::take(&mut self.values.transitioning);
+        self.values.transitioning = self.values.style.transitioned_paint(parameters, prior);
         self.base.style_dependencies =
-            self.values.unevaluated.dependencies() | self.values.style.base().members().dependencies();
+            self.values.transitioning.dependencies() | self.values.style.base().members().dependencies();
     }
 
     fn evaluate(&mut self, parameters: &PropertyEvaluationParameters) {
@@ -1628,7 +1628,7 @@ impl RenderLayer for DynamicHosted {
     }
 
     fn has_transition(&self) -> bool {
-        self.values.unevaluated.has_transition()
+        self.values.transitioning.has_transition()
     }
 
     fn has_crossfade(&self) -> bool {

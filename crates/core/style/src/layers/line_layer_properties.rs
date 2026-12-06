@@ -3,15 +3,12 @@
 
 use crate::color::Color;
 use crate::expression::Image;
-use crate::property::stage::{
-    Evaluated, PossiblyEvaluated, PropertySet, Stage, Transitionable, Transitioning,
-    Unevaluated,
-};
+use crate::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
 use crate::types::{LayerBlendType, LineCapType, LineJoinType, TranslateAnchorType};
 /// The layout properties of a line layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout, crate = crate)]
-pub struct LineLayout<S: Stage = Unevaluated> {
+pub struct LineLayoutProperties<S: Stage = Unevaluated> {
     #[property(data_driven, default = LineCapType::Butt)]
     pub line_cap: S::Of<LineCapType>,
     #[property(data_driven, default = LineJoinType::Miter)]
@@ -23,20 +20,10 @@ pub struct LineLayout<S: Stage = Unevaluated> {
     #[property(data_driven, interpolated = false, default = 0.0_f32)]
     pub line_sort_key: S::Of<f32>,
 }
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod LineLayoutProperties {
-    pub type Unevaluated = super::LineLayout<super::Unevaluated>;
-    pub type PossiblyEvaluated = super::LineLayout<super::PossiblyEvaluated>;
-    pub type Values = super::LineLayout<super::Evaluated>;
-}
 /// The paint properties of a line layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
-pub struct LinePaint<S: Stage = Transitionable> {
+pub struct LinePaintProperties<S: Stage = Transitionable> {
     #[property(data_driven, default = 0.0_f32)]
     pub line_blur: S::Of<f32>,
     #[property(data_driven, default = Color::black())]
@@ -66,14 +53,4 @@ pub struct LinePaint<S: Stage = Transitionable> {
     /// `line-width` at the integer zoom below.
     #[property(integer_zoom, default = 1.0_f32, derived_from = line_width)]
     pub line_floor_width: S::Derived<f32>,
-}
-/// The set at each of its stages.
-#[expect(
-    non_snake_case,
-    reason = "named as a type: the module stands for the layer's set of properties"
-)]
-pub mod LinePaintProperties {
-    pub type Transitionable = super::LinePaint<super::Transitionable>;
-    pub type Unevaluated = super::LinePaint<super::Transitioning>;
-    pub type PossiblyEvaluated = super::LinePaint<super::PossiblyEvaluated>;
 }
