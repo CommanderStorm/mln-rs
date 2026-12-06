@@ -2673,6 +2673,11 @@ pub const MLN_GESTURE_INPUT_DELTA_CANCEL: mln_gesture_input_type = 8;
  before slop is crossed or in response to MLN_GESTURE_EVENT_DRAG_PENDING.
  Ignored when the pointer is no longer waiting on a decision.*/
 pub const MLN_GESTURE_INPUT_DRAG_DECISION: mln_gesture_input_type = 9;
+/** Confirms a pending tap immediately, reporting MLN_GESTURE_EVENT_SINGLE_TAP
+ now instead of waiting for metrics.double_tap_interval_ms and preventing a
+ later press from pairing with it. Ignored when that tap is no longer
+ pending.*/
+pub const MLN_GESTURE_INPUT_CONFIRM_TAP: mln_gesture_input_type = 10;
 /// The kind of an mln_gesture_input.
 pub type mln_gesture_input_type = u32;
 /** A pointer went down. The host sends no pointer whose buttons mean nothing,
@@ -2773,6 +2778,15 @@ pub struct mln_gesture_drag_decision {
     pub id: u32,
     pub drag_action: mln_gesture_drag_action,
 }
+/** Confirms a pending tap by pointer `id` as an MLN_GESTURE_EVENT_SINGLE_TAP
+ now, so later presses do not pair with it into a double tap or double-tap
+ drag. Confirmations match by pointer `id`, so do not reuse an `id` across
+ taps while an earlier tap's confirmation may still arrive.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_gesture_confirm_tap {
+    pub id: u32,
+}
 /// The input of an mln_gesture_input.
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -2785,6 +2799,7 @@ pub union mln_gesture_input_data {
     pub delta: mln_gesture_delta,
     pub delta_end: mln_gesture_delta_end,
     pub drag_decision: mln_gesture_drag_decision,
+    pub confirm_tap: mln_gesture_confirm_tap,
 }
 /** One input, in logical pixels from the map's top-left corner.
 
@@ -2815,7 +2830,8 @@ pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
 pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
 /** A tap confirmed not to be the first tap of a double tap or double-tap
  drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
- when that interval is zero, or when a later press cannot pair with it).*/
+ when that interval is zero, when the host sends
+ MLN_GESTURE_INPUT_CONFIRM_TAP, or when a later press cannot pair with it).*/
 pub const MLN_GESTURE_EVENT_SINGLE_TAP: mln_gesture_event_type = 6;
 /** A pointer pressed with MLN_GESTURE_DRAG_DEFER crossed its slop and waits
  for MLN_GESTURE_INPUT_DRAG_DECISION, even when panning is disabled.*/
@@ -2882,7 +2898,7 @@ pub const MLN_GESTURE_NEXT_TICK_NONE: mln_gesture_next_tick = 0;
  snap may reach a notch.*/
 pub const MLN_GESTURE_NEXT_TICK_FRAME: mln_gesture_next_tick = 1;
 /** At `next_tick_ms`, on the inputs' clock: when a press becomes a long
- press, or idle deltas end.*/
+ press, a pending tap confirms as a single tap, or idle deltas end.*/
 pub const MLN_GESTURE_NEXT_TICK_AT: mln_gesture_next_tick = 2;
 /// When a gesture recognizer next needs mln_gesture_recognizer_tick().
 pub type mln_gesture_next_tick = u32;

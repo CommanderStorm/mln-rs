@@ -163,6 +163,16 @@ pub enum Input {
         id: u32,
         drag_action: DragAction,
     },
+    /// Confirms a pending tap by pointer `id` immediately: reports it as a
+    /// [`GestureEvent::SingleTap`] now instead of waiting for
+    /// `metrics.double_tap_interval`, and pairs no later press with it.
+    /// Ignored if that tap is no longer pending (it was already confirmed,
+    /// paired with a later press, or cleared). Because confirmations match
+    /// by `id`, do not reuse a pointer `id` across taps while an earlier
+    /// tap's confirmation may still arrive.
+    ConfirmTap {
+        id: u32,
+    },
 }
 
 /// The speeds of a release the platform measured, per second in
@@ -187,8 +197,8 @@ pub enum GestureEvent {
     Tap { id: u32, position: ScreenCoordinate },
     /// A [`Tap`](Self::Tap) confirmed not to be the first tap of a double tap
     /// or double-tap drag, once `metrics.double_tap_interval` elapses (or
-    /// immediately on lift when that interval is zero, or when a later press
-    /// cannot pair with it).
+    /// immediately on lift when that interval is zero, when the host sends
+    /// [`Input::ConfirmTap`], or when a later press cannot pair with it).
     SingleTap { id: u32, position: ScreenCoordinate },
     /// The pointer `id` stayed pressed and still for the long-press timeout;
     /// its lift makes no tap.
